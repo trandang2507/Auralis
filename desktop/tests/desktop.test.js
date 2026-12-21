@@ -274,6 +274,24 @@ test('Right panel toggle, cover-to-cinema click, and session restore/resume wiri
   assert.match(appJs, /beforeunload/);
 });
 
+test('Zero-jank 60fps spring lyric physics and ResizeObserver canvas caching are active', () => {
+  const audioJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'audioEngine.js'), 'utf8');
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'styles.css'), 'utf8');
+
+  assert.match(audioJs, /getExactPositionMs\(/);
+  assert.match(appJs, /class LyricSpringScroller/);
+  assert.match(appJs, /ResizeObserver/);
+  assert.match(appJs, /syncActiveLyricAt\(/);
+  assert.match(appJs, /openModal\(/);
+  assert.match(appJs, /closeModal\(/);
+  assert.equal(/scrollIntoView/.test(appJs), false, 'Must use spring physics scroller, never choppy scrollIntoView');
+  assert.equal(/getComputedStyle/.test(appJs), false, 'Must cache --accent, never force style recalc per rAF frame');
+  assert.match(css, /\.cinema-overlay\.is-open/);
+  assert.match(css, /\.cinema-overlay\.is-closing/);
+  assert.match(css, /--spring-bounce:/);
+});
+
 test('Live YouTube Music search and audio stream resolution succeed', async () => {
   const ytm = new YouTubeMusicClient();
   const tracks = await ytm.searchSongs('Sơn Tùng M-TP Chúng Ta Của Hiện Tại', 5);

@@ -40,6 +40,7 @@
     sleepTimerEndMs: 0,
     updateStatus: null,
     wavePhase: 0,
+    accentColor: 'rgb(120, 176, 255)',
     eqDraggingIdx: -1
   };
 
@@ -48,6 +49,136 @@
   let connectSyncTick = 0;
   let sessionSaveTick = 0;
   let lastWasPlaying = false;
+  let cinemaCloseTimer = null;
+
+  /* ---- 60–120fps Spring Physics Lyric Scroller & GPU Cache ---- */
+  class LyricSpringScroller {
+    constructor(el) {
+      this.el = el;
+      this.pos = 0;
+      this.vel = 0;
+      this.target = 0;
+      this.active = false;
+      this.userPauseUntil = 0;
+      if (el) {
+        const pauseManual = () => {
+          this.userPauseUntil = performance.now() + 3400;
+          this.pos = el.scrollTop;
+          this.target = el.scrollTop;
+          this.vel = 0;
+          this.active = false;
+        };
+        el.addEventListener('wheel', pauseManual, { passive: true });
+        el.addEventListener('touchstart', pauseManual, { passive: true });
+        el.addEventListener('pointerdown', (e) => {
+          if (!e.target.closest('.lyric-line')) pauseManual();
+        }, { passive: true });
+      }
+    }
+
+    scrollToNode(node, instant = false, forceResume = false) {
+      if (!this.el || !node) return;
+      const ch = this.el.clientHeight;
+      if (ch <= 0) return;
+      if (forceResume) this.userPauseUntil = 0;
+      if (!instant && performance.now() < this.userPauseUntil) return;
+
+      const maxScroll = Math.max(0, this.el.scrollHeight - ch);
+      const desired = Math.max(
+        0,
+        Math.min(maxScroll, node.offsetTop - ch * 0.43 + node.offsetHeight * 0.5)
+      );
+
+      if (instant || !state.store?.settings?.motionSprings) {
+        this.pos = desired;
+        this.target = desired;
+        this.vel = 0;
+        this.active = false;
+        this.el.scrollTop = desired;
+        return;
+      }
+
+      if (!this.active) {
+        this.pos = this.el.scrollTop;
+        this.vel = 0;
+      }
+      this.target = desired;
+      this.active = true;
+    }
+
+    step(dt) {
+      if (!this.active || !this.el) return;
+      if (performance.now() < this.userPauseUntil) {
+        this.active = false;
+        return;
+      }
+      // Critically-damped spring (zeta ~ 0.96, silky zero-jerk glide at any refresh rate)
+      const stiffness = 136;
+      const damping = 22.4;
+      const displacement = this.pos - this.target;
+      const accel = -stiffness * displacement - damping * this.vel;
+      this.vel += accel * dt;
+      this.pos += this.vel * dt;
+
+      if (Math.abs(this.pos - this.target) < 0.35 && Math.abs(this.vel) < 1.2) {
+        this.pos = this.target;
+        this.vel = 0;
+        this.active = false;
+      }
+      this.el.scrollTop = this.pos;
+    }
+  }
+
+  const lyricScrollers = new Map();
+  const canvasSizeCache = new WeakMap();
+  const canvasResizeObserver =
+    typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver((entries) => {
+          for (const entry of entries) {
+            const box = entry.contentRect;
+            if (box && box.width > 0 && box.height > 0) {
+              canvasSizeCache.set(entry.target, {
+                w: Math.max(10, Math.round(box.width)),
+                h: Math.max(10, Math.round(box.height))
+              });
+            }
+          }
+        })
+      : null;
+
+  const smoothState = {
+    stageBins: new Float32Array(28),
+    vizBins: new Float32Array(44),
+    eqBins: new Float32Array(36),
+    bass: 0,
+    tiltX: 0,
+    tiltY: 0,
+    tiltScale: 1,
+    targetTiltX: 0,
+    targetTiltY: 0,
+    targetTiltScale: 1,
+    tiltActive: false
+  };
+
+  function openModal(el) {
+    if (!el) return;
+    if (el._closeTimer) {
+      clearTimeout(el._closeTimer);
+      el._closeTimer = null;
+    }
+    el.classList.remove('hidden');
+    requestAnimationFrame(() => el.classList.add('is-open'));
+  }
+
+  function closeModal(el) {
+    if (!el || el.classList.contains('hidden')) return;
+    el.classList.remove('is-open');
+    if (el._closeTimer) clearTimeout(el._closeTimer);
+    el._closeTimer = setTimeout(() => {
+      el.classList.add('hidden');
+      el._closeTimer = null;
+    }, 240);
+  }
 
   const $ = (sel) => document.querySelector(sel);
   const $$ = (sel) => [...document.querySelectorAll(sel)];
@@ -75,9 +206,9 @@
     stack.appendChild(el);
     setTimeout(() => {
       el.style.opacity = '0';
-      el.style.transform = 'translateY(6px)';
-      el.style.transition = 'all 0.25s ease';
-      setTimeout(() => el.remove(), 260);
+      el.style.transform = 'translate3d(16px, 6px, 0) scale(0.95)';
+      el.style.transition = 'transform 0.28s var(--spring), opacity 0.24s ease';
+      setTimeout(() => el.remove(), 290);
     }, 2400);
   }
 
@@ -234,6 +365,7 @@
         document.documentElement.style.setProperty('--accent-r', String(bestR));
         document.documentElement.style.setProperty('--accent-g', String(bestG));
         document.documentElement.style.setProperty('--accent-b', String(bestB));
+        state.accentColor = `rgb(${bestR}, ${bestG}, ${bestB})`;
       } catch {
         // ignore pigment extraction errors
       }
@@ -477,6 +609,21 @@
     }
   }
 
+  function syncActiveLyricAt(positionMs, instant = false) {
+    if (!state.lyrics.hasSynced || !state.lyrics.syncedLines.length) return;
+    const adjustedMs = positionMs + (state.store?.settings?.lyricOffsetMs || 0);
+    const lines = state.lyrics.syncedLines;
+    let active = -1;
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].timeMs <= adjustedMs) active = i;
+      else break;
+    }
+    if (active !== state.activeLyricIdx) {
+      state.activeLyricIdx = active;
+      highlightLyricIndex(active, { instant });
+    }
+  }
+
   function syncPlaybackUI(snap) {
     const playing = Boolean(snap.isPlaying);
     const glyph = playing
@@ -495,18 +642,7 @@
     $('#cinSeek').value = String(Math.round(ratio * 1000));
 
     // Sync active lyric line with user time offset
-    if (state.lyrics.hasSynced && state.lyrics.syncedLines.length) {
-      const adjustedMs = snap.positionMs + (state.store.settings.lyricOffsetMs || 0);
-      let active = -1;
-      for (let i = 0; i < state.lyrics.syncedLines.length; i++) {
-        if (state.lyrics.syncedLines[i].timeMs <= adjustedMs) active = i;
-        else break;
-      }
-      if (active !== state.activeLyricIdx) {
-        state.activeLyricIdx = active;
-        highlightLyricIndex(active);
-      }
-    }
+    syncActiveLyricAt(snap.positionMs, Boolean(snap.primed));
 
     // Throttle LAN Connect status push (~1/s) and persist playback timestamp (~2.5s + on pause)
     const now = Date.now();
@@ -536,12 +672,23 @@
   }
 
   /* ---- Lyrics & Queue Rendering ---- */
+  function getLyricScroller(container) {
+    if (!container) return null;
+    let sc = lyricScrollers.get(container);
+    if (!sc) {
+      sc = new LyricSpringScroller(container);
+      lyricScrollers.set(container, sc);
+    }
+    return sc;
+  }
+
   function renderLyrics() {
     const containers = [$('#stageLyricsList'), $('#cinemaLyrics')];
     const s = state.store.settings;
 
     containers.forEach((el) => {
       if (!el) return;
+      const scroller = getLyricScroller(el);
       if (state.lyrics.hasSynced && state.lyrics.syncedLines.length) {
         el.innerHTML = state.lyrics.syncedLines
           .map(
@@ -552,7 +699,10 @@
         el.querySelectorAll('.lyric-line').forEach((node) => {
           node.addEventListener('click', () => {
             const ms = Number(node.dataset.ms) || 0;
+            const idx = Number(node.dataset.lidx);
             engine.seekToSec(ms / 1000);
+            state.activeLyricIdx = idx;
+            highlightLyricIndex(idx, { instant: false, forceResume: true });
           });
         });
       } else if (state.lyrics.plainLyrics) {
@@ -566,27 +716,59 @@
       } else {
         el.innerHTML = `<div class="empty-state">Chưa có lời bài hát cho bản nhạc này.</div>`;
       }
+      if (scroller) {
+        scroller.pos = 0;
+        scroller.target = 0;
+        scroller.vel = 0;
+        scroller.active = false;
+        el.scrollTop = 0;
+      }
     });
-    if (state.activeLyricIdx >= 0) highlightLyricIndex(state.activeLyricIdx);
+    if (state.activeLyricIdx >= 0) {
+      highlightLyricIndex(state.activeLyricIdx, { instant: true });
+    } else if (engine) {
+      syncActiveLyricAt(engine.getExactPositionMs(), true);
+    }
     syncCinemaRightPanel();
   }
 
-  function highlightLyricIndex(activeIdx) {
+  function highlightLyricIndex(activeIdx, opts = {}) {
+    const { instant = false, forceResume = false } = opts;
     const useBlur = Boolean(state.store.settings.lyricDistanceBlur);
     const useGlow = Boolean(state.store.settings.lyricGlow);
+    const useSprings = Boolean(state.store.settings.motionSprings);
+
     [$('#stageLyricsList'), $('#cinemaLyrics')].forEach((container) => {
       if (!container) return;
       const nodes = container.querySelectorAll('.lyric-line');
-      nodes.forEach((node, i) => {
-        const dist = Math.abs(i - activeIdx);
-        node.classList.toggle('active', i === activeIdx);
-        node.classList.toggle('glow', i === activeIdx && useGlow);
+      if (!nodes.length) return;
+      for (let i = 0; i < nodes.length; i++) {
+        const node = nodes[i];
+        const delta = i - activeIdx;
+        const dist = Math.abs(delta);
+        const isActive = i === activeIdx;
+
+        // Apple-Music wave ripple delay only on nearby visible lines
+        if (!instant && useSprings && dist <= 5) {
+          const delayMs = isActive ? 0 : delta > 0 ? Math.min(165, delta * 34) : Math.min(110, dist * 24);
+          node.style.transitionDelay = `${delayMs}ms`;
+        } else {
+          node.style.transitionDelay = '0ms';
+        }
+
+        node.classList.toggle('active', isActive);
+        node.classList.toggle('past', i < activeIdx);
+        node.classList.toggle('glow', isActive && useGlow);
+
+        // Viewport-culled depth blur: never force GPU blur on off-screen lines (|dist| > 5)
         node.classList.toggle('blur-near', useBlur && dist === 1);
-        node.classList.toggle('blur-far', useBlur && dist >= 2);
-      });
+        node.classList.toggle('blur-mid', useBlur && dist === 2);
+        node.classList.toggle('blur-far', useBlur && dist >= 3 && dist <= 5);
+      }
+
       const activeNode = nodes[activeIdx];
       if (activeNode) {
-        activeNode.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        getLyricScroller(container)?.scrollToNode(activeNode, instant, forceResume);
       }
     });
   }
@@ -717,9 +899,16 @@
   function renderHero() {
     const track = state.heroTracks[state.heroIdx];
     if (!track) return;
-    $('#heroPoster').src = track.artworkUrl || '../assets/auralis.png';
+    const poster = $('#heroPoster');
+    const content = document.querySelector('.hero-content');
+    poster.classList.remove('hero-poster-fade');
+    content?.classList.remove('hero-animate');
+    void poster.offsetWidth;
+    poster.src = track.artworkUrl || '../assets/auralis.png';
+    poster.classList.add('hero-poster-fade');
     $('#heroTitle').textContent = track.title;
     $('#heroArtist').textContent = track.artist;
+    content?.classList.add('hero-animate');
     $('#heroMotionBadge').classList.add('hidden');
     detachVideo($('#heroVideo'));
 
@@ -904,15 +1093,15 @@
         <button id="plCancel" class="btn-glass">Hủy</button>
         <button id="plConfirm" class="btn-primary">Tạo ngay</button>
       </div>`;
-    $('#playlistModal').classList.remove('hidden');
-    $('#newPlName').focus();
-    $('#plCancel').onclick = () => $('#playlistModal').classList.add('hidden');
+    openModal($('#playlistModal'));
+    setTimeout(() => $('#newPlName')?.focus(), 60);
+    $('#plCancel').onclick = () => closeModal($('#playlistModal'));
     $('#plConfirm').onclick = () => {
       const name = $('#newPlName').value.trim();
       if (!name) return;
       const next = [{ id: `pl_${Date.now()}`, name, tracks: [] }, ...state.store.playlists];
       scheduleSave({ playlists: next });
-      $('#playlistModal').classList.add('hidden');
+      closeModal($('#playlistModal'));
       state.activeLibTab = 'playlists';
       if (state.activeView === 'library') renderLibrary();
       showToast(`Đã tạo danh sách "${name}"`);
@@ -939,7 +1128,7 @@
       <div class="modal-actions">
         <button id="plQuickCreate" class="btn-primary">+ Tạo playlist mới</button>
       </div>`;
-    $('#playlistModal').classList.remove('hidden');
+    openModal($('#playlistModal'));
     $('#playlistModalBody').querySelectorAll('[data-addpidx]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const idx = Number(btn.dataset.addpidx);
@@ -948,7 +1137,7 @@
           pl.tracks.push(track);
           scheduleSave({ playlists: [...state.store.playlists] });
         }
-        $('#playlistModal').classList.add('hidden');
+        closeModal($('#playlistModal'));
         showToast(`Đã thêm vào "${pl.name}"`);
       });
     });
@@ -994,6 +1183,9 @@
     state.activeSettingsTab = tab;
     $$('.settings-nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.stab === tab));
     const canvas = $('#settingsCanvas');
+    canvas.classList.remove('tab-animate');
+    void canvas.offsetWidth;
+    canvas.classList.add('tab-animate');
     const s = state.store.settings;
 
     if (tab === 'audio-lab') {
@@ -1665,14 +1857,24 @@
     }
   }
 
-  /* ---- Interactive 6-Band Parametric EQ Canvas + Live FFT ---- */
+  /* ---- Interactive 6-Band Parametric EQ Canvas + Live FFT (Zero-Reflow Cached Sizing) ---- */
   function syncCanvasSize(canvas) {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const cw = Math.max(10, Math.round(canvas.clientWidth));
-    const ch = Math.max(10, Math.round(canvas.clientHeight));
-    if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
-      canvas.width = Math.round(cw * dpr);
-      canvas.height = Math.round(ch * dpr);
+    let cached = canvasSizeCache.get(canvas);
+    if (!cached) {
+      cached = {
+        w: Math.max(10, Math.round(canvas.clientWidth || canvas.width || 300)),
+        h: Math.max(10, Math.round(canvas.clientHeight || canvas.height || 40))
+      };
+      canvasSizeCache.set(canvas, cached);
+      canvasResizeObserver?.observe(canvas);
+    }
+    const { w: cw, h: ch } = cached;
+    const pw = Math.round(cw * dpr);
+    const ph = Math.round(ch * dpr);
+    if (canvas.width !== pw || canvas.height !== ph) {
+      canvas.width = pw;
+      canvas.height = ph;
     }
     return { w: cw, h: ch, dpr };
   }
@@ -1753,7 +1955,7 @@
     const padX = 44;
     const padY = 26;
     const isLight = state.store.settings.themeMode === 'light';
-    const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+    const accent = state.accentColor || 'rgb(120, 176, 255)';
     const bands = state.store.settings.eqBands || [0, 0, 0, 0, 0, 0];
     const eqOn = Boolean(state.store.settings.eqEnabled);
 
@@ -1769,14 +1971,16 @@
       ctx.stroke();
     });
 
-    // Live FFT spectrum glow behind curve
+    // Live FFT spectrum glow behind curve (smoothed)
     const bins = engine ? engine.getSpectrumBins(36) : [];
     const barW = (w - padX * 2) / Math.max(1, bins.length);
     ctx.fillStyle = isLight ? 'rgba(55, 110, 210, 0.14)' : 'rgba(255, 255, 255, 0.10)';
-    bins.forEach((v, i) => {
-      const bh = v * (h - padY * 2) * 0.85;
+    for (let i = 0; i < bins.length; i++) {
+      const target = bins[i] || 0;
+      smoothState.eqBins[i] += (target - smoothState.eqBins[i]) * (target > smoothState.eqBins[i] ? 0.35 : 0.15);
+      const bh = smoothState.eqBins[i] * (h - padY * 2) * 0.85;
       ctx.fillRect(padX + i * barW, h - padY - bh, Math.max(2, barW - 4), bh);
-    });
+    }
 
     const pts = bands.map((db, idx) => ({
       x: padX + (idx / 5) * (w - padX * 2),
@@ -1838,25 +2042,48 @@
     });
   }
 
-  /* ---- Live Animation Loop: Squiggly Seekbar + Stage Spectrum + EQ Canvas ---- */
+  /* ---- 60–120fps Master Visual Loop: Spring Lyrics + Smooth Wave + Liquid FFT + 3D Tilt ---- */
   function startVisualLoop() {
     const waveCanvas = $('#waveSeekCanvas');
     const waveCtx = waveCanvas.getContext('2d');
     const stageCanvas = $('#stageSpectrumCanvas');
     const stageCtx = stageCanvas.getContext('2d');
+    const stagePanel = $('#liveStagePanel');
+    const stageNowPane = $('#stage-now');
+    const cinemaOverlay = $('#cinemaOverlay');
+    const artCard = $('#cinemaArtCard');
+    const halo = $('#cinemaBassHalo');
+    const cinWave = $('#cinWaveCanvas');
+    const vizStage = $('#cinemaVizStage');
+    const vizCanvas = $('#cinemaVizCanvas');
 
-    const frame = () => {
+    let prevTs = performance.now();
+
+    const frame = (ts) => {
+      const dt = Math.min(0.04, Math.max(0.004, (ts - prevTs) / 1000));
+      prevTs = ts;
+
       const snap = engine ? engine.getSnapshot() : { isPlaying: false, positionMs: 0, durationMs: 0 };
-      const ratio = snap.durationMs > 0 ? Math.min(1, snap.positionMs / snap.durationMs) : 0;
-      const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+      const exactPosMs = engine ? engine.getExactPositionMs() : 0;
+      const ratio = snap.durationMs > 0 ? Math.min(1, exactPosMs / snap.durationMs) : 0;
+      const accent = state.accentColor || 'rgb(120, 176, 255)';
       const isLight = state.store?.settings?.themeMode === 'light';
+      const springsOn = Boolean(state.store?.settings?.motionSprings);
+      const attack = 1 - Math.exp(-24 * dt);
+      const release = 1 - Math.exp(-8.5 * dt);
 
-      // 1. Squiggly-wave seekbar (HiDPI crisp)
+      // 0. Frame-accurate lyric highlighting + Critically-damped Spring Scroll step
+      if (snap.isPlaying && state.lyrics.hasSynced) {
+        syncActiveLyricAt(exactPosMs, false);
+      }
+      lyricScrollers.forEach((sc) => sc.step(dt));
+
+      // 1. Squiggly-wave seekbar (dt-normalized, zero-reflow HiDPI)
       const { w: ww, h: wh, dpr: wdpr } = syncCanvasSize(waveCanvas);
       waveCtx.setTransform(wdpr, 0, 0, wdpr, 0, 0);
       const cy = wh / 2;
       const splitX = Math.max(6, Math.min(ww - 6, ratio * ww));
-      if (snap.isPlaying) state.wavePhase += 0.14;
+      if (snap.isPlaying) state.wavePhase += dt * 8.4;
 
       waveCtx.clearRect(0, 0, ww, wh);
       waveCtx.beginPath();
@@ -1867,7 +2094,7 @@
       waveCtx.lineCap = 'round';
       waveCtx.stroke();
 
-      const amp = snap.isPlaying && state.store?.settings?.motionSprings ? 3.2 : 0;
+      const amp = snap.isPlaying && springsOn ? 3.2 : 0;
       waveCtx.beginPath();
       for (let x = 6; x <= splitX; x += 2) {
         const y = cy + Math.sin(x * 0.085 - state.wavePhase) * amp;
@@ -1883,33 +2110,48 @@
       waveCtx.fillStyle = isLight ? '#111520' : '#ffffff';
       waveCtx.fill();
 
-      // 2. Right Stage Live FFT Spectrum (HiDPI crisp)
-      const { w: sw, h: sh, dpr: sdpr } = syncCanvasSize(stageCanvas);
-      stageCtx.setTransform(sdpr, 0, 0, sdpr, 0, 0);
-      stageCtx.clearRect(0, 0, sw, sh);
-      const bins = engine ? engine.getSpectrumBins(28) : new Array(28).fill(0);
-      const bw = (sw - 16) / bins.length;
-      bins.forEach((val, i) => {
-        const hBar = Math.max(4, val * (sh - 14));
-        const x = 8 + i * bw;
-        const y = (sh - hBar) / 2;
+      // 2. Right Stage Live FFT Spectrum (only when visible, liquid LERP smoothing)
+      const stageVisible =
+        stagePanel &&
+        !stagePanel.classList.contains('collapsed') &&
+        stageNowPane &&
+        stageNowPane.classList.contains('active');
+      const cinemaOpen = cinemaOverlay && !cinemaOverlay.classList.contains('hidden');
+      const rawBins =
+        (stageVisible || cinemaOpen) && engine ? engine.getSpectrumBins(28) : null;
+
+      if (stageVisible && rawBins) {
+        const { w: sw, h: sh, dpr: sdpr } = syncCanvasSize(stageCanvas);
+        stageCtx.setTransform(sdpr, 0, 0, sdpr, 0, 0);
+        stageCtx.clearRect(0, 0, sw, sh);
+        const bw = (sw - 16) / rawBins.length;
         stageCtx.fillStyle = snap.isPlaying
           ? accent
           : isLight
             ? 'rgba(15,22,42,0.16)'
             : 'rgba(255,255,255,0.16)';
-        stageCtx.beginPath();
-        stageCtx.roundRect(x, y, Math.max(3, bw - 4), hBar, 3);
-        stageCtx.fill();
-      });
+        for (let i = 0; i < rawBins.length; i++) {
+          const target = rawBins[i] || 0;
+          const prev = smoothState.stageBins[i];
+          const val = prev + (target - prev) * (target > prev ? attack : release);
+          smoothState.stageBins[i] = val;
+          const hBar = Math.max(4, val * (sh - 14));
+          const x = 8 + i * bw;
+          const y = (sh - hBar) / 2;
+          stageCtx.beginPath();
+          stageCtx.roundRect(x, y, Math.max(3, bw - 4), hBar, 3);
+          stageCtx.fill();
+        }
+      }
 
-      // 3. EQ Interactive Canvas (when Audio Lab is open)
-      drawEqCanvas();
+      // 3. EQ Interactive Canvas (only when Audio Lab tab is active)
+      if (state.activeView === 'settings' && state.activeSettingsTab === 'audio-lab') {
+        drawEqCanvas();
+      }
 
-      // 4. Breakthrough Cinema Living Seekbar, Bass-Reactive Halo & Mirror Spectrum Visualizer
-      if (!$('#cinemaOverlay').classList.contains('hidden')) {
+      // 4. Breakthrough Cinema Living Seekbar, Smoothed Bass Halo, Liquid 3D Tilt & Mirror Spectrum
+      if (cinemaOpen) {
         // 4a. Inline Cinema Squiggly Wave Seekbar
-        const cinWave = $('#cinWaveCanvas');
         if (cinWave) {
           const { w: cw, h: ch, dpr: cdpr } = syncCanvasSize(cinWave);
           const cctx = cinWave.getContext('2d');
@@ -1926,7 +2168,7 @@
           cctx.lineCap = 'round';
           cctx.stroke();
 
-          const cAmp = snap.isPlaying && state.store?.settings?.motionSprings ? 2.6 : 0;
+          const cAmp = snap.isPlaying && springsOn ? 2.6 : 0;
           cctx.beginPath();
           for (let x = 4; x <= cSplit; x += 2) {
             const y = ccy + Math.sin(x * 0.085 - state.wavePhase) * cAmp;
@@ -1938,18 +2180,36 @@
           cctx.stroke();
         }
 
-        // 4b. Bass-Reactive Acoustic Halo pulsing subtly behind sleeve
-        const halo = $('#cinemaBassHalo');
-        if (halo) {
-          const bassAvg = (bins[0] + bins[1] + bins[2] + bins[3]) / 4;
-          const haloScale = 1 + bassAvg * 0.24;
-          halo.style.transform = `scale(${haloScale.toFixed(3)})`;
-          halo.style.opacity = String((0.34 + bassAvg * 0.45).toFixed(2));
+        // 4b. Liquid-Smoothed Bass-Reactive Acoustic Halo
+        if (halo && rawBins) {
+          const bassTarget = (rawBins[0] + rawBins[1] + rawBins[2] + rawBins[3]) / 4;
+          const bassAlpha = bassTarget > smoothState.bass ? 1 - Math.exp(-16 * dt) : 1 - Math.exp(-6.5 * dt);
+          smoothState.bass += (bassTarget - smoothState.bass) * bassAlpha;
+          const haloScale = 1 + smoothState.bass * 0.24;
+          halo.style.transform = `scale(${haloScale.toFixed(3)}) translate3d(0, 0, 0)`;
+          halo.style.opacity = (0.34 + smoothState.bass * 0.44).toFixed(3);
         }
 
-        // 4c. Live Mirror-Wave Acoustic Spectrum (when in Viz mode or track has no lyrics)
-        const vizCanvas = $('#cinemaVizCanvas');
-        if (vizCanvas && !$('#cinemaVizStage').classList.contains('hidden')) {
+        // 4c. Velocity-Damped 3D Sleeve Tilt
+        if (artCard && smoothState.tiltActive) {
+          const tiltAlpha = 1 - Math.exp(-14 * dt);
+          smoothState.tiltX += (smoothState.targetTiltX - smoothState.tiltX) * tiltAlpha;
+          smoothState.tiltY += (smoothState.targetTiltY - smoothState.tiltY) * tiltAlpha;
+          smoothState.tiltScale += (smoothState.targetTiltScale - smoothState.tiltScale) * tiltAlpha;
+          artCard.style.transform = `rotateY(${smoothState.tiltY.toFixed(2)}deg) rotateX(${smoothState.tiltX.toFixed(2)}deg) scale(${smoothState.tiltScale.toFixed(4)})`;
+          if (
+            Math.abs(smoothState.tiltX - smoothState.targetTiltX) < 0.02 &&
+            Math.abs(smoothState.tiltY - smoothState.targetTiltY) < 0.02 &&
+            Math.abs(smoothState.tiltScale - smoothState.targetTiltScale) < 0.0005 &&
+            smoothState.targetTiltScale === 1
+          ) {
+            smoothState.tiltActive = false;
+            artCard.style.transform = 'rotateY(0deg) rotateX(0deg) scale(1)';
+          }
+        }
+
+        // 4d. Liquid-Smoothed Mirror-Wave Acoustic Spectrum
+        if (vizCanvas && vizStage && !vizStage.classList.contains('hidden')) {
           const { w: vw, h: vh, dpr: vdpr } = syncCanvasSize(vizCanvas);
           const vctx = vizCanvas.getContext('2d');
           vctx.setTransform(vdpr, 0, 0, vdpr, 0, 0);
@@ -1957,9 +2217,12 @@
           const vBins = engine ? engine.getSpectrumBins(44) : new Array(44).fill(0);
           const step = vw / vBins.length;
           const midY = vh / 2;
-          vBins.forEach((val, idx) => {
+          for (let idx = 0; idx < vBins.length; idx++) {
             const idleWave = 0.08 + 0.06 * Math.sin(state.wavePhase * 0.5 + idx * 0.35);
-            const mag = snap.isPlaying ? Math.max(0.05, val) : idleWave;
+            const target = snap.isPlaying ? Math.max(0.05, vBins[idx] || 0) : idleWave;
+            const prev = smoothState.vizBins[idx];
+            const mag = prev + (target - prev) * (target > prev ? attack : release);
+            smoothState.vizBins[idx] = mag;
             const halfH = Math.max(4, mag * (vh * 0.44));
             const x = idx * step + 3;
             const wBar = Math.max(4, step - 6);
@@ -1971,7 +2234,7 @@
             vctx.beginPath();
             vctx.roundRect(x, midY - halfH, wBar, halfH * 2, 99);
             vctx.fill();
-          });
+          }
         }
       }
 
@@ -1996,6 +2259,10 @@
     $('#cinModeLyricsBtn')?.classList.toggle('active', state.cinemaRightMode === 'lyrics');
     $('#cinModeVizBtn')?.classList.toggle('active', state.cinemaRightMode === 'viz');
     $('#cinQueuePillBtn')?.classList.toggle('active', state.cinemaRightMode === 'queue');
+
+    if (effectiveMode === 'lyrics' && state.activeLyricIdx >= 0) {
+      requestAnimationFrame(() => highlightLyricIndex(state.activeLyricIdx, { instant: true, forceResume: true }));
+    }
   }
 
   function openCinemaMode() {
@@ -2016,8 +2283,19 @@
       }
       if (engine) syncPlaybackUI(engine.getSnapshot());
     }
-    $('#cinemaOverlay').classList.remove('hidden');
+    const overlay = $('#cinemaOverlay');
+    if (cinemaCloseTimer) {
+      clearTimeout(cinemaCloseTimer);
+      cinemaCloseTimer = null;
+    }
+    overlay.classList.remove('hidden', 'is-closing');
     syncCinemaRightPanel();
+    requestAnimationFrame(() => {
+      overlay.classList.add('is-open');
+      if (state.activeLyricIdx >= 0) {
+        highlightLyricIndex(state.activeLyricIdx, { instant: true, forceResume: true });
+      }
+    });
     if (state.currentBanner) {
       attachMotionToVideo($('#cinemaBgVideo'), state.currentBanner);
       attachMotionToVideo($('#cinemaCardVideo'), state.currentBanner);
@@ -2025,17 +2303,26 @@
   }
 
   function closeCinemaMode() {
-    $('#cinemaOverlay').classList.add('hidden');
+    const overlay = $('#cinemaOverlay');
+    if (!overlay || overlay.classList.contains('hidden')) return;
     $('#cinVolPopover')?.classList.add('hidden');
-    detachVideo($('#cinemaBgVideo'));
-    detachVideo($('#cinemaCardVideo'));
+    overlay.classList.remove('is-open');
+    overlay.classList.add('is-closing');
+    if (cinemaCloseTimer) clearTimeout(cinemaCloseTimer);
+    cinemaCloseTimer = setTimeout(() => {
+      overlay.classList.add('hidden');
+      overlay.classList.remove('is-closing');
+      detachVideo($('#cinemaBgVideo'));
+      detachVideo($('#cinemaCardVideo'));
+      cinemaCloseTimer = null;
+    }, 280);
   }
 
   function openImportModal(prefill = '') {
     $('#importTextarea').value = prefill;
     $('#importProgress').classList.add('hidden');
-    $('#importModal').classList.remove('hidden');
-    setTimeout(() => $('#importTextarea').focus(), 40);
+    openModal($('#importModal'));
+    setTimeout(() => $('#importTextarea').focus(), 60);
   }
 
   /* ---- Global Event Wiring ---- */
@@ -2124,7 +2411,7 @@
     $('#libImportBtn').onclick = () => openImportModal();
     $('#openImportModalBtn').onclick = () => openImportModal();
     $('#libNewPlaylistBtn').onclick = () => openCreatePlaylistModal();
-    $('#playlistModalClose').onclick = () => $('#playlistModal').classList.add('hidden');
+    $('#playlistModalClose').onclick = () => closeModal($('#playlistModal'));
 
     // Local music buttons
     $('#localAddFolderBtn').onclick = async () => {
@@ -2145,6 +2432,9 @@
       tab.addEventListener('click', () => {
         $$('.stage-tab').forEach((t) => t.classList.toggle('active', t === tab));
         $$('.stage-pane').forEach((p) => p.classList.toggle('active', p.id === `stage-${tab.dataset.stageTab}`));
+        if (tab.dataset.stageTab === 'lyrics' && state.activeLyricIdx >= 0) {
+          requestAnimationFrame(() => highlightLyricIndex(state.activeLyricIdx, { instant: true, forceResume: true }));
+        }
       });
     });
     $('#clearQueueBtn').onclick = () => {
@@ -2269,16 +2559,22 @@
         const r = artCard.getBoundingClientRect();
         const nx = (e.clientX - r.left) / r.width - 0.5;
         const ny = (e.clientY - r.top) / r.height - 0.5;
-        artCard.style.transform = `rotateY(${(nx * 14).toFixed(2)}deg) rotateX(${(-ny * 14).toFixed(2)}deg) scale(1.015)`;
+        smoothState.targetTiltY = nx * 13;
+        smoothState.targetTiltX = -ny * 13;
+        smoothState.targetTiltScale = 1.018;
+        smoothState.tiltActive = true;
       };
       artCard.onmouseleave = () => {
-        artCard.style.transform = 'rotateY(0deg) rotateX(0deg) scale(1)';
+        smoothState.targetTiltY = 0;
+        smoothState.targetTiltX = 0;
+        smoothState.targetTiltScale = 1;
+        smoothState.tiltActive = true;
       };
     }
 
     // Importer Modal
-    $('#importCloseBtn').onclick = () => $('#importModal').classList.add('hidden');
-    $('#importCancelBtn').onclick = () => $('#importModal').classList.add('hidden');
+    $('#importCloseBtn').onclick = () => closeModal($('#importModal'));
+    $('#importCancelBtn').onclick = () => closeModal($('#importModal'));
     $('#importStartBtn').onclick = async () => {
       const raw = $('#importTextarea').value.trim();
       if (!raw) return;
@@ -2292,7 +2588,7 @@
         const res = await window.auralis.importer.run(raw);
         const pl = { id: `imp_${Date.now()}`, name: res.playlistName, tracks: res.tracks };
         scheduleSave({ playlists: [pl, ...state.store.playlists] });
-        $('#importModal').classList.add('hidden');
+        closeModal($('#importModal'));
         state.activeLibTab = 'playlists';
         switchView('library');
         showToast(`Đã nhập "${pl.name}" (${pl.tracks.length} bài hát)`);
@@ -2324,8 +2620,8 @@
       state.store.settings.onboardingDone = true;
       applyVisualSettings();
       scheduleSave({ profile: state.store.profile, settings: state.store.settings });
-      $('#onboardingOverlay').classList.add('hidden');
-      if (openImport) openImportModal();
+      closeModal($('#onboardingOverlay'));
+      if (openImport) setTimeout(() => openImportModal(), 250);
     };
     $('#onboardDoneBtn').onclick = () => finishOnboarding(false);
     $('#onboardImportBtn').onclick = () => finishOnboarding(true);
@@ -2353,8 +2649,8 @@
       }
       if (e.key === 'Escape') {
         closeCinemaMode();
-        $('#importModal').classList.add('hidden');
-        $('#playlistModal').classList.add('hidden');
+        closeModal($('#importModal'));
+        closeModal($('#playlistModal'));
         return;
       }
       if (typing) return;
@@ -2460,7 +2756,7 @@
 
     if (!state.store.settings.onboardingDone && !boot.skipOnboarding) {
       $('#onboardNameInput').value = state.store.profile.userName || '';
-      $('#onboardingOverlay').classList.remove('hidden');
+      openModal($('#onboardingOverlay'));
     }
 
     if (boot.initialView && boot.initialView !== 'home') {

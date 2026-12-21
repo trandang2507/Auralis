@@ -527,6 +527,14 @@
       return out;
     }
 
+    getExactPositionMs() {
+      if (this._isPrimedOnly && this.currentTrack) return this.primedPositionMs;
+      const deck = this.decks[this.activeIdx];
+      const rawSec = Number.isFinite(deck?.currentTime) ? deck.currentTime : 0;
+      if (this._pendingSeekSec > 0 && rawSec < 0.5) return Math.round(this._pendingSeekSec * 1000);
+      return Math.round(rawSec * 1000);
+    }
+
     getSnapshot() {
       const deck = this.decks[this.activeIdx];
       if (this._isPrimedOnly && this.currentTrack) {
