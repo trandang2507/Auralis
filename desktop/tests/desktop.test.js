@@ -126,7 +126,7 @@ test('animatedBanner prefers 3:4 tall motion cover when requested and matches Vi
   );
 });
 
-test('Live AnimatedBannerService never invents a fake cover MV for Thu Đợi (Wren Evans)', async () => {
+test('Live AnimatedBannerService never invents a fake cover MV for Thu Đợi (Wren Evans)', { skip: Boolean(process.env.CI) }, async () => {
   const ytm = new YouTubeMusicClient();
   const svc = new AnimatedBannerService(ytm);
   const res = await svc.resolveForTrack({
@@ -364,7 +364,7 @@ test('Recommendation engine filters beat/karaoke junk, counts only true >=75% li
   assert.deepEqual(upNext.map((t) => t.id), ['r2', 'r3', 'trueFav', 'r4']);
 });
 
-test('Live YouTube Music search and audio stream resolution succeed', async () => {
+test('Live YouTube Music search and audio stream resolution succeed', { skip: Boolean(process.env.CI) }, async () => {
   const ytm = new YouTubeMusicClient();
   const tracks = await ytm.searchSongs('Sơn Tùng M-TP Chúng Ta Của Hiện Tại', 5);
   assert.ok(tracks.length > 0, 'Expected at least 1 YTM search hit');
