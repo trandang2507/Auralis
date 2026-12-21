@@ -1,14 +1,14 @@
 {
-    "latestVersion":  "1.0.1",
-    "minSupportedVersion":  "1.0.1",
+    "latestVersion":  "1.0.2",
+    "minSupportedVersion":  "1.0.2",
     "forceUpdateWhenOnline":  false,
-    "releaseTag":  "desktop-v1.0.1",
-    "downloadUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.1/Auralis-Desktop-v1.0.1-Setup.exe",
-    "setupUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.1/Auralis-Desktop-v1.0.1-Setup.exe",
-    "portableUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.1/Auralis-Desktop-v1.0.1-Portable.exe",
-    "sha256Setup":  "0693a5ef0b167f07c1e77962c3cab91d1c97aae867a6aed86a9480b63e8996df",
-    "sha256Portable":  "847913cb4c4a37e80ccc08e22fc201992a8edf0c2b3e45ac07c56f349be778fc",
-    "sizeBytesSetup":  81395094,
-    "sizeBytesPortable":  81162314,
-    "changelog":  "• Sửa triệt để lỗi ghép nhầm MV cover/rock/remix/lyric video từ kênh lạ: bắt buộc khớp đúng kênh chính chủ nghệ sĩ + nhãn Official MV + thời lượng chuẩn; bài nào không có MV chính thức sẽ hiển thị bìa đĩa HD gốc sạch đẹp."
+    "releaseTag":  "desktop-v1.0.2",
+    "downloadUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.2/Auralis-Desktop-v1.0.2-Setup.exe",
+    "setupUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.2/Auralis-Desktop-v1.0.2-Setup.exe",
+    "portableUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.2/Auralis-Desktop-v1.0.2-Portable.exe",
+    "sha256Setup":  "283892ca6ec77064918946c18e1a26dd0c3042858a13f263c8d99dfe8c5ff834",
+    "sha256Portable":  "fce3edd49adb40484c37e3bdd9a3f54eef1f3cd0345e78977d93a89fdda1f57b",
+    "sizeBytesSetup":  81404258,
+    "sizeBytesPortable":  81171482,
+    "changelog":  "• Thiết kế lại đột phá màn hình Đang phát Toàn màn hình (Spatial Cinema Stage): bỏ hoàn toàn khung thanh trên/dưới thô cứng, thay bằng nền lỏng chiết xuất màu động, bìa đĩa nổi 3D nghiêng theo chuột với hào quang phản ứng theo bass \u0026 phản chiếu đáy, thanh tua gợn sóng tích hợp ngay dưới bìa, lời bài hát cỡ lớn mờ chiều sâu tràn dọc 100%, chuyển mượt giữa Lời / Sóng âm FFT / Hàng chờ\\n• Giữ trọn bộ sửa lỗi xác thực MV chính chủ nghiêm ngặt từ v1.0.1 (không bao giờ ghép nhầm cover/rock/remix)."
 }

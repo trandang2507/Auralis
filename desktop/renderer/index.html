@@ -333,49 +333,130 @@
     </footer>
   </div>
 
-  <!-- Fullscreen Cinema Stage Overlay (Square Studio Card OR Edge-to-Edge Cinema) -->
-  <div id="cinemaOverlay" class="cinema-overlay hidden" data-style="cinema">
-    <img id="cinemaBgPoster" class="cinema-bg" alt="" />
-    <video id="cinemaBgVideo" class="cinema-bg cinema-video" muted loop playsinline></video>
-    <div class="cinema-vignette"></div>
-
-    <div class="cinema-top">
-      <div class="cinema-brand">
-        <img src="../assets/auralis.png" alt="" />
-        <span id="cinemaBadgeText">Không gian Điện ảnh</span>
-      </div>
-      <div class="cinema-top-actions">
-        <button id="cinemaStyleSwitch" class="btn-glass compact">Đổi bố cục: Tràn viền</button>
-        <button id="cinemaCloseBtn" class="icon-btn">✕</button>
-      </div>
+  <!-- Breakthrough Full-Bleed Spatial Cinema Now Playing Stage -->
+  <div id="cinemaOverlay" class="cinema-overlay hidden" data-style="card" data-right-mode="lyrics">
+    <!-- Living Dual-Layer Fluid Album Atmosphere -->
+    <div class="cinema-bg-layers" aria-hidden="true">
+      <img id="cinemaBgPoster" class="cinema-bg cinema-bg-base" alt="" />
+      <img id="cinemaBgDrift" class="cinema-bg cinema-bg-drift" alt="" />
+      <video id="cinemaBgVideo" class="cinema-bg cinema-video" muted loop playsinline></video>
+      <div class="cinema-fluid-mesh"></div>
+      <div class="cinema-vignette"></div>
     </div>
 
-    <div class="cinema-body">
-      <div class="cinema-left">
-        <div class="cinema-art-card">
-          <img id="cinemaCardPoster" alt="" />
-          <video id="cinemaCardVideo" class="cinema-card-video" muted loop playsinline></video>
+    <!-- Subtle Invisible Drag Region at Top Edge -->
+    <div class="cinema-drag-strip"></div>
+
+    <!-- Minimal Floating Top-Left Controls (Close + OS Fullscreen) -->
+    <div class="cinema-corner-tl">
+      <button id="cinemaCloseBtn" class="cin-float-btn" title="Đóng chế độ Đang phát (Esc)">
+        <svg viewBox="0 0 24 24" class="ico-sm"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+      <button id="cinemaOsFullBtn" class="cin-float-btn" title="Toàn màn hình hệ thống (F11)">
+        <svg viewBox="0 0 24 24" class="ico-sm"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+    </div>
+
+    <!-- Minimal Floating Top-Right Window Controls -->
+    <div class="cinema-corner-tr">
+      <button id="cinWinMin" class="win-btn" title="Thu nhỏ"><svg viewBox="0 0 12 12"><path d="M2 6h8" stroke="currentColor" stroke-width="1.3"/></svg></button>
+      <button id="cinWinMax" class="win-btn" title="Phóng to"><svg viewBox="0 0 12 12"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></button>
+      <button id="cinWinClose" class="win-btn close" title="Đóng"><svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7m0-7l-7 7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>
+    </div>
+
+    <!-- Clean 2-Column Asymmetric Living Stage -->
+    <div class="cinema-stage-grid">
+      <!-- Left: Floating 3D Reactive Sleeve + Inline Living Seekbar + Centered Track Info & Transport -->
+      <div class="cinema-left-deck">
+        <div class="cinema-sleeve-stage">
+          <div id="cinemaBassHalo" class="cinema-bass-halo"></div>
+          <div id="cinemaArtCard" class="cinema-art-card">
+            <img id="cinemaCardPoster" src="../assets/auralis.png" alt="" />
+            <video id="cinemaCardVideo" class="cinema-card-video" muted loop playsinline></video>
+            <div class="cinema-art-glare"></div>
+            <span id="cinemaMotionPill" class="cin-motion-pill hidden">Bìa động</span>
+          </div>
+          <img id="cinemaFloorReflect" class="cinema-floor-reflect" src="../assets/auralis.png" alt="" aria-hidden="true" />
         </div>
-        <h2 id="cinemaTitle">Chưa phát bài hát</h2>
-        <p id="cinemaArtist">Auralis Desktop</p>
+
+        <!-- Inline Living Squiggly Seekbar directly under the cover -->
+        <div class="cinema-inline-seek">
+          <div class="cinema-seek-times">
+            <span id="cinCur" class="time-mono">0:00</span>
+            <span id="cinTot" class="time-mono">0:00</span>
+          </div>
+          <div class="cinema-wave-wrap">
+            <canvas id="cinWaveCanvas" width="420" height="22"></canvas>
+            <input id="cinSeek" type="range" min="0" max="1000" value="0" aria-label="Tua nhạc" />
+          </div>
+        </div>
+
+        <!-- Centered Editorial Track Title & Artist -->
+        <div class="cinema-track-center">
+          <h2 id="cinemaTitle">Chưa phát bài hát</h2>
+          <p id="cinemaArtist">Auralis Desktop</p>
+        </div>
+
+        <!-- Clean Centered 5-Button Transport directly underneath -->
+        <div class="cinema-inline-transport">
+          <button id="cinShuffle" class="cin-ctrl-sub" title="Phát ngẫu nhiên">
+            <svg viewBox="0 0 24 24" class="ico"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <button id="cinPrev" class="cin-ctrl-main" title="Bài trước">
+            <svg viewBox="0 0 24 24" width="30" height="30"><path d="M11 19 2 12l9-7v14Zm11 0-9-7 9-7v14Z" fill="currentColor"/></svg>
+          </button>
+          <button id="cinPlay" class="cin-ctrl-play" title="Phát / Tạm dừng (Space)">
+            <svg id="cinPlayGlyph" viewBox="0 0 24 24" width="34" height="34"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>
+          </button>
+          <button id="cinNext" class="cin-ctrl-main" title="Bài tiếp theo">
+            <svg viewBox="0 0 24 24" width="30" height="30"><path d="m13 19 9-7-9-7v14ZM2 19l9-7-9-7v14Z" fill="currentColor"/></svg>
+          </button>
+          <button id="cinRepeat" class="cin-ctrl-sub" title="Lặp lại">
+            <svg viewBox="0 0 24 24" class="ico"><path d="M17 2l4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
       </div>
 
-      <div class="cinema-right">
+      <!-- Right: Full-Height Edge-Faded Kinetic Lyrics / Live Acoustic Visualizer / Up-Next Queue -->
+      <div class="cinema-right-stage">
         <div id="cinemaLyrics" class="cinema-lyrics-list"></div>
+        <div id="cinemaVizStage" class="cinema-viz-stage hidden">
+          <canvas id="cinemaVizCanvas" width="640" height="340"></canvas>
+          <div class="cinema-viz-caption">Phổ âm thanh thời gian thực • Auralis Studio</div>
+        </div>
+        <div id="cinemaQueueStage" class="cinema-queue-stage hidden">
+          <div class="cinema-queue-title">Bài tiếp theo</div>
+          <div id="cinemaQueueList" class="cinema-queue-list"></div>
+        </div>
       </div>
     </div>
 
-    <div class="cinema-bottom">
-      <div class="cinema-transport">
-        <button id="cinPrev" class="icon-btn">⏮</button>
-        <button id="cinPlay" class="play-capsule">▶</button>
-        <button id="cinNext" class="icon-btn">⏭</button>
+    <!-- Bottom-Right Minimal Floating Utility Stack -->
+    <div class="cinema-corner-br">
+      <div class="cin-vol-wrap">
+        <div id="cinVolPopover" class="cin-vol-popover hidden">
+          <input id="cinVolumeSlider" type="range" min="0" max="100" value="85" aria-label="Âm lượng" />
+        </div>
+        <button id="cinVolBtn" class="cin-float-btn" title="Âm lượng">
+          <svg viewBox="0 0 24 24" class="ico-sm"><path d="M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a9.5 9.5 0 0 1 0 14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
       </div>
-      <div class="cinema-seek">
-        <span id="cinCur" class="time-mono">0:00</span>
-        <input id="cinSeek" type="range" min="0" max="1000" value="0" />
-        <span id="cinTot" class="time-mono">0:00</span>
-      </div>
+      <button id="cinHeartBtn" class="cin-float-btn" title="Yêu thích">♡</button>
+      <button id="cinemaStyleSwitch" class="cin-float-btn" title="Chuyển Thẻ nổi Studio / Tràn viền MV">
+        <svg viewBox="0 0 24 24" class="ico-sm"><rect x="3" y="5" width="18" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M9 9.5v5l4.5-2.5z" fill="currentColor"/></svg>
+      </button>
+      <button id="cinModeLyricsBtn" class="cin-float-btn active" title="Lời bài hát">
+        <svg viewBox="0 0 24 24" class="ico-sm"><path d="M4 6h16M4 12h12M4 18h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+      <button id="cinModeVizBtn" class="cin-float-btn" title="Sóng âm sống động (FFT)">
+        <svg viewBox="0 0 24 24" class="ico-sm"><path d="M4 14v-4M8 17V7M12 20V4M16 17V7M20 14v-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+      <button id="cinQueuePillBtn" class="cin-queue-pill" title="Hàng đợi phát">
+        <span>Hàng chờ</span>
+        <span class="cin-queue-circle">
+          <svg viewBox="0 0 24 24" class="ico-xs"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+        </span>
+      </button>
     </div>
   </div>
 

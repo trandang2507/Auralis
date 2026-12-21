@@ -19,6 +19,7 @@
     connectStatus: { running: false, url: '', hostname: '' },
     activeView: 'home',
     activeSettingsTab: 'audio-lab',
+    cinemaRightMode: 'lyrics', // lyrics | viz | queue
     activeLibTab: 'favorites',
     activeMoodIdx: 0,
     homeSections: [],
@@ -111,8 +112,14 @@
     document.documentElement.style.setProperty('--lyric-scale', String((s.lyricScale || 100) / 100));
     $('#ambientBackdrop').classList.toggle('off', !s.ambientBackdrop);
     $('#cinemaOverlay').setAttribute('data-style', s.playerStyle === 'card' ? 'card' : 'cinema');
-    $('#cinemaStyleSwitch').textContent =
-      s.playerStyle === 'card' ? 'Đổi bố cục: Thẻ nổi Studio' : 'Đổi bố cục: Tràn viền Điện ảnh';
+    const styleBtn = $('#cinemaStyleSwitch');
+    if (styleBtn) {
+      styleBtn.classList.toggle('active', s.playerStyle === 'cinema');
+      styleBtn.title =
+        s.playerStyle === 'cinema'
+          ? 'Đang bật nền MV tràn viền (bấm để đổi về Thẻ nổi Studio)'
+          : 'Đang bật Thẻ nổi Studio (bấm để đổi sang nền MV tràn viền)';
+    }
     $('#dockEqBadge').classList.toggle('active', Boolean(s.eqEnabled));
 
     // Update theme icon sun/moon
@@ -267,7 +274,8 @@
   function updateHeartButtons() {
     const cur = engine?.currentTrack;
     const loved = cur ? isFavorite(cur.id) : false;
-    [$('#dockHeartBtn'), $('#stageHeartBtn')].forEach((b) => {
+    [$('#dockHeartBtn'), $('#stageHeartBtn'), $('#cinHeartBtn')].forEach((b) => {
+      if (!b) return;
       b.textContent = loved ? '♥' : '♡';
       b.classList.toggle('loved', loved);
     });
@@ -345,10 +353,12 @@
     $('#stageArtist').textContent = track.artist;
 
     $('#cinemaBgPoster').src = art;
+    $('#cinemaBgDrift').src = art;
     $('#cinemaCardPoster').src = art;
+    $('#cinemaFloorReflect').src = art;
     $('#cinemaTitle').textContent = track.title;
-    $('#cinemaArtist').textContent = track.artist;
-    $('#cinemaBadgeText').textContent = track.source === 'LOCAL' ? 'Nhạc trên máy • Không gian Điện ảnh' : 'Không gian Điện ảnh';
+    $('#cinemaArtist').textContent = track.album ? `${track.artist} — ${track.album}` : track.artist;
+    $('#cinemaMotionPill').classList.add('hidden');
 
     extractDominantRgb(track.artworkUrl);
     updateHeartButtons();
@@ -389,8 +399,11 @@
       window.auralis.banner.resolve(track, false).then((banner) => {
         if (engine.currentTrack?.id !== track.id || !banner) return;
         state.currentBanner = banner;
-        $('#stageMotionTag').textContent = banner.badgeLabel === 'MV' ? 'MV chính thức' : 'Bìa động';
+        const badgeTxt = banner.badgeLabel === 'MV' ? 'MV chính thức' : 'Bìa động';
+        $('#stageMotionTag').textContent = badgeTxt;
         $('#stageMotionTag').classList.remove('hidden');
+        $('#cinemaMotionPill').textContent = badgeTxt;
+        $('#cinemaMotionPill').classList.remove('hidden');
         attachMotionToVideo($('#stageArtVideo'), banner);
         if (!$('#cinemaOverlay').classList.contains('hidden')) {
           attachMotionToVideo($('#cinemaBgVideo'), banner);
@@ -406,7 +419,7 @@
       ? '<rect x="6.5" y="5" width="4" height="14" rx="1.4" fill="currentColor"/><rect x="13.5" y="5" width="4" height="14" rx="1.4" fill="currentColor"/>'
       : '<path d="M8 5.5v13l11-6.5z" fill="currentColor"/>';
     $('#playGlyph').innerHTML = glyph;
-    $('#cinPlay').textContent = playing ? '⏸' : '▶';
+    $('#cinPlayGlyph').innerHTML = glyph;
 
     $('#timeCurrent').textContent = fmtTime(snap.positionMs);
     $('#timeTotal').textContent = fmtTime(snap.durationMs);
@@ -473,11 +486,14 @@
           .filter(Boolean)
           .map((t) => `<div class="lyric-line" style="opacity:0.8;cursor:default">${escapeHtml(t)}</div>`)
           .join('');
+      } else if (el.id === 'cinemaLyrics') {
+        el.innerHTML = '';
       } else {
         el.innerHTML = `<div class="empty-state">Chưa có lời bài hát cho bản nhạc này.</div>`;
       }
     });
     if (state.activeLyricIdx >= 0) highlightLyricIndex(state.activeLyricIdx);
+    syncCinemaRightPanel();
   }
 
   function highlightLyricIndex(activeIdx) {
@@ -501,17 +517,14 @@
   }
 
   function renderQueue() {
-    const list = $('#stageQueueList');
+    const targets = [$('#stageQueueList'), $('#cinemaQueueList')];
     $('#queueCountLabel').textContent = state.queue.length
       ? `${state.queue.length} bài trong hàng chờ`
       : 'Hàng chờ trống';
-    if (!state.queue.length) {
-      list.innerHTML = `<div class="empty-state">Chọn một bài hát để bắt đầu danh sách phát.</div>`;
-      return;
-    }
-    list.innerHTML = state.queue
-      .map(
-        (t, idx) => `
+    const html = state.queue.length
+      ? state.queue
+          .map(
+            (t, idx) => `
       <div class="queue-item ${idx === state.queueIdx ? 'current' : ''}" data-qidx="${idx}">
         <img src="${escapeHtml(t.artworkUrl || '../assets/auralis.png')}" alt="" loading="lazy" />
         <div class="queue-item-meta">
@@ -519,10 +532,16 @@
           <span>${escapeHtml(t.artist)}</span>
         </div>
       </div>`
-      )
-      .join('');
-    list.querySelectorAll('.queue-item').forEach((el) => {
-      el.addEventListener('click', () => startQueueIndex(Number(el.dataset.qidx)));
+          )
+          .join('')
+      : `<div class="empty-state">Chọn một bài hát để bắt đầu danh sách phát.</div>`;
+
+    targets.forEach((list) => {
+      if (!list) return;
+      list.innerHTML = html;
+      list.querySelectorAll('.queue-item').forEach((el) => {
+        el.addEventListener('click', () => startQueueIndex(Number(el.dataset.qidx)));
+      });
     });
   }
 
@@ -1812,14 +1831,101 @@
       // 3. EQ Interactive Canvas (when Audio Lab is open)
       drawEqCanvas();
 
+      // 4. Breakthrough Cinema Living Seekbar, Bass-Reactive Halo & Mirror Spectrum Visualizer
+      if (!$('#cinemaOverlay').classList.contains('hidden')) {
+        // 4a. Inline Cinema Squiggly Wave Seekbar
+        const cinWave = $('#cinWaveCanvas');
+        if (cinWave) {
+          const { w: cw, h: ch, dpr: cdpr } = syncCanvasSize(cinWave);
+          const cctx = cinWave.getContext('2d');
+          cctx.setTransform(cdpr, 0, 0, cdpr, 0, 0);
+          const ccy = ch / 2;
+          const cSplit = Math.max(4, Math.min(cw - 4, ratio * cw));
+          cctx.clearRect(0, 0, cw, ch);
+
+          cctx.beginPath();
+          cctx.moveTo(cSplit, ccy);
+          cctx.lineTo(cw - 4, ccy);
+          cctx.strokeStyle = 'rgba(255,255,255,0.24)';
+          cctx.lineWidth = 4;
+          cctx.lineCap = 'round';
+          cctx.stroke();
+
+          const cAmp = snap.isPlaying && state.store?.settings?.motionSprings ? 2.6 : 0;
+          cctx.beginPath();
+          for (let x = 4; x <= cSplit; x += 2) {
+            const y = ccy + Math.sin(x * 0.085 - state.wavePhase) * cAmp;
+            if (x === 4) cctx.moveTo(x, y);
+            else cctx.lineTo(x, y);
+          }
+          cctx.strokeStyle = '#ffffff';
+          cctx.lineWidth = 4;
+          cctx.stroke();
+        }
+
+        // 4b. Bass-Reactive Acoustic Halo pulsing subtly behind sleeve
+        const halo = $('#cinemaBassHalo');
+        if (halo) {
+          const bassAvg = (bins[0] + bins[1] + bins[2] + bins[3]) / 4;
+          const haloScale = 1 + bassAvg * 0.24;
+          halo.style.transform = `scale(${haloScale.toFixed(3)})`;
+          halo.style.opacity = String((0.34 + bassAvg * 0.45).toFixed(2));
+        }
+
+        // 4c. Live Mirror-Wave Acoustic Spectrum (when in Viz mode or track has no lyrics)
+        const vizCanvas = $('#cinemaVizCanvas');
+        if (vizCanvas && !$('#cinemaVizStage').classList.contains('hidden')) {
+          const { w: vw, h: vh, dpr: vdpr } = syncCanvasSize(vizCanvas);
+          const vctx = vizCanvas.getContext('2d');
+          vctx.setTransform(vdpr, 0, 0, vdpr, 0, 0);
+          vctx.clearRect(0, 0, vw, vh);
+          const vBins = engine ? engine.getSpectrumBins(44) : new Array(44).fill(0);
+          const step = vw / vBins.length;
+          const midY = vh / 2;
+          vBins.forEach((val, idx) => {
+            const idleWave = 0.08 + 0.06 * Math.sin(state.wavePhase * 0.5 + idx * 0.35);
+            const mag = snap.isPlaying ? Math.max(0.05, val) : idleWave;
+            const halfH = Math.max(4, mag * (vh * 0.44));
+            const x = idx * step + 3;
+            const wBar = Math.max(4, step - 6);
+            const g = vctx.createLinearGradient(0, midY - halfH, 0, midY + halfH);
+            g.addColorStop(0, 'rgba(255,255,255,0.92)');
+            g.addColorStop(0.5, accent);
+            g.addColorStop(1, 'rgba(255,255,255,0.22)');
+            vctx.fillStyle = g;
+            vctx.beginPath();
+            vctx.roundRect(x, midY - halfH, wBar, halfH * 2, 99);
+            vctx.fill();
+          });
+        }
+      }
+
       requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
   }
 
   /* ---- Cinema Mode & Importer ---- */
+  function syncCinemaRightPanel() {
+    const hasLyrics = Boolean(
+      (state.lyrics.hasSynced && state.lyrics.syncedLines.length) || state.lyrics.plainLyrics
+    );
+    const effectiveMode =
+      state.cinemaRightMode === 'lyrics' && !hasLyrics ? 'viz' : state.cinemaRightMode;
+
+    $('#cinemaOverlay').setAttribute('data-right-mode', effectiveMode);
+    $('#cinemaLyrics').classList.toggle('hidden', effectiveMode !== 'lyrics');
+    $('#cinemaVizStage').classList.toggle('hidden', effectiveMode !== 'viz');
+    $('#cinemaQueueStage').classList.toggle('hidden', effectiveMode !== 'queue');
+
+    $('#cinModeLyricsBtn')?.classList.toggle('active', state.cinemaRightMode === 'lyrics');
+    $('#cinModeVizBtn')?.classList.toggle('active', state.cinemaRightMode === 'viz');
+    $('#cinQueuePillBtn')?.classList.toggle('active', state.cinemaRightMode === 'queue');
+  }
+
   function openCinemaMode() {
     $('#cinemaOverlay').classList.remove('hidden');
+    syncCinemaRightPanel();
     if (state.currentBanner) {
       attachMotionToVideo($('#cinemaBgVideo'), state.currentBanner);
       attachMotionToVideo($('#cinemaCardVideo'), state.currentBanner);
@@ -1828,6 +1934,7 @@
 
   function closeCinemaMode() {
     $('#cinemaOverlay').classList.add('hidden');
+    $('#cinVolPopover')?.classList.add('hidden');
     detachVideo($('#cinemaBgVideo'));
     detachVideo($('#cinemaCardVideo'));
   }
@@ -1948,6 +2055,10 @@
     $('#stageAddPlBtn').onclick = () => openAddToPlaylistModal(engine.currentTrack);
     $('#stageOpenEqBtn').onclick = () => switchView('settings', 'audio-lab');
     $('#stageExpandCinemaBtn').onclick = openCinemaMode;
+    $('#stageArtImg').style.cursor = 'pointer';
+    $('#stageArtImg').onclick = openCinemaMode;
+    $('#stageArtVideo').style.cursor = 'pointer';
+    $('#stageArtVideo').onclick = openCinemaMode;
 
     // Dock Transport
     $('#btnPlay').onclick = () => engine.togglePlay();
@@ -1956,12 +2067,14 @@
     $('#btnShuffle').onclick = () => {
       state.shuffle = !state.shuffle;
       $('#btnShuffle').classList.toggle('active', state.shuffle);
+      $('#cinShuffle')?.classList.toggle('active', state.shuffle);
       showToast(state.shuffle ? 'Đã bật phát ngẫu nhiên' : 'Đã tắt phát ngẫu nhiên');
     };
     $('#btnRepeat').onclick = () => {
       const order = ['off', 'all', 'one'];
       state.repeat = order[(order.indexOf(state.repeat) + 1) % order.length];
       $('#btnRepeat').classList.toggle('active', state.repeat !== 'off');
+      $('#cinRepeat')?.classList.toggle('active', state.repeat !== 'off');
       showToast(
         state.repeat === 'one'
           ? 'Lặp lại một bài'
@@ -1984,23 +2097,69 @@
       if (snap.durationMs > 0) engine.seekToSec((Number(e.target.value) / 1000) * (snap.durationMs / 1000));
     };
 
-    $('#volumeSlider').oninput = (e) => engine.setVolume(Number(e.target.value) / 100);
+    $('#volumeSlider').oninput = (e) => {
+      const v = Number(e.target.value) / 100;
+      engine.setVolume(v);
+      if ($('#cinVolumeSlider')) $('#cinVolumeSlider').value = e.target.value;
+    };
+    $('#cinVolumeSlider').oninput = (e) => {
+      const v = Number(e.target.value) / 100;
+      engine.setVolume(v);
+      $('#volumeSlider').value = e.target.value;
+    };
     $('#btnMute').onclick = () => {
       engine.toggleMute();
-      $('#volumeSlider').value = String(Math.round((engine.muted ? 0 : engine.volume) * 100));
+      const val = String(Math.round((engine.muted ? 0 : engine.volume) * 100));
+      $('#volumeSlider').value = val;
+      if ($('#cinVolumeSlider')) $('#cinVolumeSlider').value = val;
     };
 
-    // Cinema controls
+    // Breakthrough Cinema Controls + Interactive 3D Sleeve Tilt
     $('#cinemaCloseBtn').onclick = closeCinemaMode;
+    $('#cinemaOsFullBtn').onclick = () => window.auralis.window.fullscreen();
+    $('#cinWinMin').onclick = () => window.auralis.window.minimize();
+    $('#cinWinMax').onclick = () => window.auralis.window.maximize();
+    $('#cinWinClose').onclick = () => window.auralis.window.close();
     $('#cinPlay').onclick = () => engine.togglePlay();
     $('#cinPrev').onclick = playPrev;
     $('#cinNext').onclick = playNext;
+    $('#cinShuffle').onclick = () => $('#btnShuffle').click();
+    $('#cinRepeat').onclick = () => $('#btnRepeat').click();
+    $('#cinHeartBtn').onclick = () => toggleFavorite(engine.currentTrack);
+    $('#cinVolBtn').onclick = () => $('#cinVolPopover').classList.toggle('hidden');
+    $('#cinModeLyricsBtn').onclick = () => {
+      state.cinemaRightMode = 'lyrics';
+      syncCinemaRightPanel();
+    };
+    $('#cinModeVizBtn').onclick = () => {
+      state.cinemaRightMode = 'viz';
+      syncCinemaRightPanel();
+    };
+    $('#cinQueuePillBtn').onclick = () => {
+      state.cinemaRightMode = state.cinemaRightMode === 'queue' ? 'lyrics' : 'queue';
+      syncCinemaRightPanel();
+    };
     $('#cinemaStyleSwitch').onclick = () => {
       const s = state.store.settings;
       s.playerStyle = s.playerStyle === 'cinema' ? 'card' : 'cinema';
       applyVisualSettings();
       scheduleSave({ settings: s });
+      showToast(s.playerStyle === 'cinema' ? 'Chế độ nền MV tràn viền' : 'Chế độ Thẻ nổi Studio');
     };
+
+    const artCard = $('#cinemaArtCard');
+    if (artCard) {
+      artCard.onmousemove = (e) => {
+        if (!state.store?.settings?.motionSprings) return;
+        const r = artCard.getBoundingClientRect();
+        const nx = (e.clientX - r.left) / r.width - 0.5;
+        const ny = (e.clientY - r.top) / r.height - 0.5;
+        artCard.style.transform = `rotateY(${(nx * 14).toFixed(2)}deg) rotateX(${(-ny * 14).toFixed(2)}deg) scale(1.015)`;
+      };
+      artCard.onmouseleave = () => {
+        artCard.style.transform = 'rotateY(0deg) rotateX(0deg) scale(1)';
+      };
+    }
 
     // Importer Modal
     $('#importCloseBtn').onclick = () => $('#importModal').classList.add('hidden');
@@ -2164,7 +2323,43 @@
     }
 
     if (boot.initialView && boot.initialView !== 'home') {
-      if (boot.initialView.startsWith('settings:')) {
+      if (boot.initialView === 'cinema') {
+        // Populate Cinema showcase cleanly for screenshot/direct entry
+        const previewTrack = ls?.track || {
+          id: 'preview',
+          title: 'Chúng Ta Của Hiện Tại',
+          artist: 'Sơn Tùng M-TP',
+          album: 'M-TP Entertainment',
+          artworkUrl: 'https://i.ytimg.com/vi/psZ1g9fMfeo/maxresdefault.jpg',
+          durationMs: 301000
+        };
+        $('#cinemaBgPoster').src = previewTrack.artworkUrl;
+        $('#cinemaBgDrift').src = previewTrack.artworkUrl;
+        $('#cinemaCardPoster').src = previewTrack.artworkUrl;
+        $('#cinemaFloorReflect').src = previewTrack.artworkUrl;
+        $('#cinemaTitle').textContent = previewTrack.title;
+        $('#cinemaArtist').textContent = previewTrack.album
+          ? `${previewTrack.artist} — ${previewTrack.album}`
+          : previewTrack.artist;
+        $('#cinCur').textContent = '1:24';
+        $('#cinTot').textContent = '5:01';
+        extractDominantRgb(previewTrack.artworkUrl);
+        state.lyrics = {
+          hasSynced: true,
+          syncedLines: [
+            { timeMs: 30000, text: 'Mùa thu mang giấc mơ quay về' },
+            { timeMs: 38000, text: 'Vẫn nguyên vẹn như hôm nào' },
+            { timeMs: 46000, text: 'Lá bay theo gió xôn xao chốn xưa' },
+            { timeMs: 54000, text: 'Cất giữ bao nhiêu kỷ niệm chẳng phai' },
+            { timeMs: 64000, text: 'Điều anh luôn giữ kín trong tim' },
+            { timeMs: 74000, text: 'Thương em đôi mắt ướt nhoà đêm dài' },
+            { timeMs: 84000, text: 'Ngàn năm sau vẫn mãi còn đây' }
+          ]
+        };
+        state.activeLyricIdx = 3;
+        renderLyrics();
+        openCinemaMode();
+      } else if (boot.initialView.startsWith('settings:')) {
         switchView('settings', boot.initialView.split(':')[1]);
       } else {
         switchView(boot.initialView);
