@@ -24,6 +24,57 @@ const STREAM_CLIENTS = [
     }
   },
   {
+    idKey: 'ANDROID_VR:1.43.32',
+    name: 'ANDROID_VR',
+    version: '1.43.32',
+    clientId: '28',
+    apiOrigin: YTM_ORIGIN,
+    userAgent:
+      'com.google.android.apps.youtube.vr.oculus/1.43.32 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/107.0.5284.2)',
+    includeUaInContext: true,
+    extra: {
+      osName: 'Android',
+      osVersion: '12',
+      deviceMake: 'Oculus',
+      deviceModel: 'Quest 3',
+      androidSdkVersion: 32
+    }
+  },
+  {
+    idKey: 'ANDROID_VR:1.61.48',
+    name: 'ANDROID_VR',
+    version: '1.61.48',
+    clientId: '28',
+    apiOrigin: YTM_ORIGIN,
+    userAgent:
+      'com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12; en_US; Oculus Quest 3; Build/SQ3A.220605.009.A1; Cronet/132.0.6808.3)',
+    includeUaInContext: true,
+    extra: {
+      osName: 'Android',
+      osVersion: '12',
+      deviceMake: 'Oculus',
+      deviceModel: 'Quest 3',
+      androidSdkVersion: 32
+    }
+  },
+  {
+    idKey: 'ANDROID_VR:1.65.10',
+    name: 'ANDROID_VR',
+    version: '1.65.10',
+    clientId: '28',
+    apiOrigin: YTM_ORIGIN,
+    userAgent:
+      'com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+    includeUaInContext: true,
+    extra: {
+      osName: 'Android',
+      osVersion: '12L',
+      deviceMake: 'Oculus',
+      deviceModel: 'Quest 3',
+      androidSdkVersion: 32
+    }
+  },
+  {
     idKey: 'IPADOS:21.03.3',
     name: 'IOS',
     version: '21.03.3',
@@ -54,19 +105,18 @@ const STREAM_CLIENTS = [
     }
   },
   {
-    idKey: 'ANDROID_VR:1.43.32',
-    name: 'ANDROID_VR',
-    version: '1.43.32',
-    clientId: '28',
+    idKey: 'VISIONOS:0.1',
+    name: 'VISIONOS',
+    version: '0.1',
+    clientId: '101',
     apiOrigin: YTM_ORIGIN,
     userAgent:
-      'com.google.android.apps.youtube.vr.oculus/1.43.32 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/107.0.5284.2)',
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15',
     extra: {
-      osName: 'Android',
-      osVersion: '12',
-      deviceMake: 'Oculus',
-      deviceModel: 'Quest 3',
-      androidSdkVersion: 32
+      osName: 'visionOS',
+      osVersion: '1.3.21O771',
+      deviceMake: 'Apple',
+      deviceModel: 'RealityDevice14,1'
     }
   }
 ];
@@ -154,6 +204,9 @@ class YouTubeMusicClient {
     this.moodsGenresCache = null;
     this.categoryDetailCache = new Map();
     this.suggestionsCache = new Map();
+    this.clientHealth = new Map(); // idKey -> { score, cooldownUntilMs, proven }
+    this.failedClientsByVideo = new Map(); // videoId -> Set(idKey)
+    this.lastClientByVideo = new Map(); // videoId -> idKey
   }
 
   webRemixContext() {
@@ -713,17 +766,106 @@ class YouTubeMusicClient {
     return backdrop;
   }
 
-  async resolveAudioStream(videoId, targetKbps = 256) {
+  invalidateStreamCache(videoId) {
+    if (!videoId) return;
+    for (const key of this.streamCache.keys()) {
+      if (key.startsWith(`${videoId}_`)) this.streamCache.delete(key);
+    }
+  }
+
+  reportPlaybackFailure(videoId, explicitClientKey = null) {
+    if (!videoId) return;
+    this.invalidateStreamCache(videoId);
+    const failedKey = explicitClientKey || this.lastClientByVideo.get(videoId) || null;
+    if (failedKey) {
+      let failedSet = this.failedClientsByVideo.get(videoId);
+      if (!failedSet) {
+        failedSet = new Set();
+        this.failedClientsByVideo.set(videoId, failedSet);
+      }
+      failedSet.add(failedKey);
+      this._recordClientResult(failedKey, false, false);
+    }
+  }
+
+  _recordClientResult(idKey, ok, botReject = false) {
+    const prev = this.clientHealth.get(idKey) || { score: 0, cooldownUntilMs: 0, proven: false };
+    const now = Date.now();
+    if (ok) {
+      this.clientHealth.set(idKey, {
+        score: Math.min(10, prev.score + 2),
+        cooldownUntilMs: 0,
+        proven: true
+      });
+    } else {
+      this.clientHealth.set(idKey, {
+        score: Math.max(-10, prev.score - (botReject ? 4 : 2)),
+        cooldownUntilMs: now + (botReject ? 4 * 60 * 1000 : 45 * 1000),
+        proven: false
+      });
+    }
+  }
+
+  _orderClientsForVideo(videoId) {
+    const now = Date.now();
+    const excluded = this.failedClientsByVideo.get(videoId) || new Set();
+    const candidates = STREAM_CLIENTS.filter((c) => !excluded.has(c.idKey));
+    const pool = candidates.length ? candidates : [...STREAM_CLIENTS];
+    return pool.sort((a, b) => {
+      const ha = this.clientHealth.get(a.idKey) || { score: 0, cooldownUntilMs: 0 };
+      const hb = this.clientHealth.get(b.idKey) || { score: 0, cooldownUntilMs: 0 };
+      const aCooling = ha.cooldownUntilMs > now ? 1 : 0;
+      const bCooling = hb.cooldownUntilMs > now ? 1 : 0;
+      if (aCooling !== bCooling) return aCooling - bCooling;
+      return hb.score - ha.score;
+    });
+  }
+
+  async probeStreamFast(url, userAgent, contentLength = null) {
+    if (!url) return false;
+    const rangeHeader = contentLength && contentLength > 524288 ? 'bytes=524288-524288' : 'bytes=0-0';
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 2400);
+    try {
+      const resp = await fetch(url, {
+        method: 'GET',
+        headers: { 'User-Agent': userAgent, Range: rangeHeader },
+        signal: ctrl.signal
+      });
+      resp.body?.cancel?.().catch?.(() => {});
+      return resp.status === 200 || resp.status === 206;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async rotateVisitorSession() {
+    this.visitorData = null;
+    this.clientHealth.clear();
+    return this.ensureVisitorData();
+  }
+
+  async resolveAudioStream(videoId, targetKbps = 256, opts = {}) {
     if (!videoId || videoId.length !== 11) return null;
-    const cached = this.getCachedAudioStream(videoId, targetKbps);
-    if (cached) return cached;
+    const forceProbe = Boolean(opts.forceProbe);
+    const allowRotate = opts.allowRotate !== false;
+    const preferredItag = Number(opts.preferredItag || 0) || null;
+    if (!forceProbe && !preferredItag) {
+      const cached = this.getCachedAudioStream(videoId, targetKbps);
+      if (cached) return cached;
+    }
 
     const key = `${videoId}_${targetKbps}`;
-    if (this.inFlight.has(key)) return this.inFlight.get(key);
+    if (!forceProbe && !preferredItag && this.inFlight.has(key)) return this.inFlight.get(key);
 
     const promise = (async () => {
       const vd = await this.ensureVisitorData();
-      for (const client of STREAM_CLIENTS) {
+      const ordered = this._orderClientsForVideo(videoId);
+      let unverifiedFallback = null;
+
+      for (const client of ordered) {
         const body = {
           context: {
             client: {
@@ -731,6 +873,7 @@ class YouTubeMusicClient {
               clientVersion: client.version,
               hl: 'vi',
               gl: 'VN',
+              ...(client.includeUaInContext ? { userAgent: client.userAgent } : {}),
               ...(vd ? { visitorData: vd } : {}),
               ...client.extra
             }
@@ -753,9 +896,17 @@ class YouTubeMusicClient {
           headers,
           8000
         );
-        if (!root) continue;
+        if (!root) {
+          this._recordClientResult(client.idKey, false, false);
+          continue;
+        }
         const status = root?.playabilityStatus?.status;
-        if (status && status !== 'OK') continue;
+        const reason = String(root?.playabilityStatus?.reason || '');
+        if (status && status !== 'OK') {
+          const isBot = status === 'LOGIN_REQUIRED' || /not a bot|sign in/i.test(reason);
+          this._recordClientResult(client.idKey, false, isBot);
+          continue;
+        }
 
         // Harvest H.264 MV backdrop for free from the same response!
         this.extractVideoBackdropFromResponse(videoId, root, client);
@@ -764,19 +915,31 @@ class YouTubeMusicClient {
         const audioFormats = adaptive.filter(
           (f) => typeof f.url === 'string' && f.url && /^audio\//i.test(f.mimeType || '')
         );
-        if (!audioFormats.length) continue;
+        if (!audioFormats.length) {
+          this._recordClientResult(client.idKey, false, false);
+          continue;
+        }
 
         const targetBps = targetKbps * 1000;
-        const mp4Audio = audioFormats.filter((f) => /^audio\/mp4/i.test(f.mimeType || ''));
-        const pool = mp4Audio.length ? mp4Audio : audioFormats;
-        pool.sort((a, b) => {
-          if (targetKbps >= 200) return Number(b.bitrate || 0) - Number(a.bitrate || 0);
-          return Math.abs(Number(a.bitrate || 0) - targetBps) - Math.abs(Number(b.bitrate || 0) - targetBps);
-        });
-        const chosen = pool[0];
+        let chosen = preferredItag
+          ? audioFormats.find((f) => Number(f.itag) === preferredItag) || null
+          : null;
+        if (!chosen) {
+          if (preferredItag) continue;
+          // Prefer high-efficiency Opus WebM or standard AAC MP4 cleanly (both supported natively by Electron 35)
+          const mp4Audio = audioFormats.filter((f) => /^audio\/mp4/i.test(f.mimeType || ''));
+          const webmAudio = audioFormats.filter((f) => /^audio\/webm/i.test(f.mimeType || ''));
+          const pool = targetKbps >= 200 && webmAudio.length ? [...webmAudio, ...mp4Audio] : mp4Audio.length ? mp4Audio : audioFormats;
+          pool.sort((a, b) => {
+            if (targetKbps >= 200) return Number(b.bitrate || 0) - Number(a.bitrate || 0);
+            return Math.abs(Number(a.bitrate || 0) - targetBps) - Math.abs(Number(b.bitrate || 0) - targetBps);
+          });
+          chosen = pool[0];
+        }
         const resolved = {
           videoId,
           url: chosen.url,
+          itag: Number(chosen.itag || 0) || null,
           mimeType: String(chosen.mimeType || 'audio/mp4').split(';')[0].trim(),
           bitrate: Number(chosen.bitrate || 128000),
           contentLength: Number(chosen.contentLength || 0) || null,
@@ -784,17 +947,38 @@ class YouTubeMusicClient {
           clientName: client.idKey,
           resolvedAtMs: Date.now()
         };
-        this.streamCache.set(key, resolved);
-        return resolved;
+
+        const health = this.clientHealth.get(client.idKey);
+        const skipProbe = !forceProbe && Boolean(health?.proven);
+        const probeOk = skipProbe || (await this.probeStreamFast(resolved.url, resolved.userAgent, resolved.contentLength));
+        if (probeOk) {
+          this._recordClientResult(client.idKey, true, false);
+          this.lastClientByVideo.set(videoId, client.idKey);
+          this.streamCache.set(key, resolved);
+          return resolved;
+        }
+
+        this._recordClientResult(client.idKey, false, false);
+        if (!unverifiedFallback) unverifiedFallback = resolved;
       }
-      return null;
+
+      if (allowRotate && !unverifiedFallback) {
+        this.failedClientsByVideo.delete(videoId);
+        await this.rotateVisitorSession();
+        return this.resolveAudioStream(videoId, targetKbps, { forceProbe: true, allowRotate: false });
+      }
+      if (unverifiedFallback) {
+        this.lastClientByVideo.set(videoId, unverifiedFallback.clientName);
+        this.streamCache.set(key, unverifiedFallback);
+      }
+      return unverifiedFallback;
     })();
 
-    this.inFlight.set(key, promise);
+    if (!forceProbe) this.inFlight.set(key, promise);
     try {
       return await promise;
     } finally {
-      this.inFlight.delete(key);
+      if (!forceProbe) this.inFlight.delete(key);
     }
   }
 

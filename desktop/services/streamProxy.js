@@ -4,6 +4,8 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
+const BOUNDED_CHUNK_BYTES = 512 * 1024; // 512 KB — safely under YouTube CDN's 1 MB bounded-Range ceiling!
+
 const LOCAL_MIME_TYPES = {
   '.mp3': 'audio/mpeg',
   '.flac': 'audio/flac',
@@ -15,11 +17,31 @@ const LOCAL_MIME_TYPES = {
   '.webm': 'audio/webm'
 };
 
+function parseHttpRange(rangeHeader) {
+  if (!rangeHeader || typeof rangeHeader !== 'string') return null;
+  const m = rangeHeader.match(/bytes=(\d+)-(\d*)/i);
+  if (!m) return null;
+  const start = Number.parseInt(m[1], 10);
+  const end = m[2] ? Number.parseInt(m[2], 10) : null;
+  if (!Number.isFinite(start) || start < 0) return null;
+  if (end !== null && (!Number.isFinite(end) || end < start)) return null;
+  return { start, end };
+}
+
+function parseTotalFromContentRange(headerVal) {
+  if (!headerVal || typeof headerVal !== 'string') return null;
+  const m = headerVal.match(/bytes\s+\d+-\d+\/(\d+)/i);
+  if (!m) return null;
+  const total = Number.parseInt(m[1], 10);
+  return Number.isFinite(total) && total > 0 ? total : null;
+}
+
 /**
  * Localhost HTTP proxy that:
- *  - Injects exact User-Agent + Range headers for YouTube audio & MV video streams
- *  - Emits CORS Access-Control-Allow-Origin: * so Web Audio API 6-Band Parametric EQ & FFT Analyzer
- *    work cleanly on every online & local track with zero CORS taint!
+ *  - Translates Chromium's open-ended (`Range: bytes=0-`) or no-Range requests into seamless
+ *    512 KB bounded-Range upstream chunks so YouTube CDN NEVER returns 403 Forbidden!
+ *  - Automatically fails over across healthy YouTube clients when an upstream chunk hits 403/410
+ *  - Emits CORS Access-Control-Allow-Origin: * so Web Audio 6-Band EQ & live FFT work taint-free
  *  - Streams local Windows audio files with full 206 Partial Content seeking
  */
 class StreamProxyServer {
@@ -34,7 +56,7 @@ class StreamProxyServer {
     this.server = http.createServer((req, res) => {
       this.handleRequest(req, res).catch(() => {
         if (!res.headersSent) res.writeHead(502);
-        res.end();
+        if (!res.writableEnded) res.end();
       });
     });
     await new Promise((resolve, reject) => {
@@ -76,13 +98,29 @@ class StreamProxyServer {
     if (pathname === '/stream/audio') {
       const videoId = urlObj.searchParams.get('id');
       const quality = Number.parseInt(urlObj.searchParams.get('q') || '256', 10) || 256;
-      const stream = await this.ytmClient.resolveAudioStream(videoId, quality);
+      const forceRefresh = urlObj.searchParams.get('retry') === '1';
+      if (forceRefresh && typeof this.ytmClient.reportPlaybackFailure === 'function') {
+        this.ytmClient.reportPlaybackFailure(videoId);
+      }
+      const stream = await this.ytmClient.resolveAudioStream(videoId, quality, { forceProbe: forceRefresh });
       if (!stream) {
         res.writeHead(404);
         res.end('Stream not found');
         return;
       }
-      await this.pipeRemote(req, res, stream.url, stream.userAgent, stream.mimeType);
+      await this.pipeBoundedRemote(req, res, {
+        initialStream: stream,
+        fallbackMime: stream.mimeType || 'audio/mp4',
+        onRecover: async (failedStream, { midStream } = {}) => {
+          if (typeof this.ytmClient.reportPlaybackFailure === 'function') {
+            this.ytmClient.reportPlaybackFailure(videoId, failedStream?.clientName || null);
+          }
+          return this.ytmClient.resolveAudioStream(videoId, quality, {
+            forceProbe: true,
+            preferredItag: midStream && failedStream?.itag ? failedStream.itag : null
+          });
+        }
+      });
       return;
     }
 
@@ -94,7 +132,11 @@ class StreamProxyServer {
         res.end();
         return;
       }
-      await this.pipeRemote(req, res, target, ua, 'video/mp4');
+      await this.pipeBoundedRemote(req, res, {
+        initialStream: { url: target, userAgent: ua, mimeType: 'video/mp4', contentLength: null },
+        fallbackMime: 'video/mp4',
+        onRecover: null
+      });
       return;
     }
 
@@ -160,45 +202,255 @@ class StreamProxyServer {
     res.end();
   }
 
-  async pipeRemote(req, res, remoteUrl, userAgent, fallbackMime) {
-    const headers = { 'User-Agent': userAgent };
-    if (req.headers.range) headers.Range = req.headers.range;
-    const ctrl = new AbortController();
-    req.on('close', () => ctrl.abort());
-    const upstream = await fetch(remoteUrl, {
-      method: req.method === 'HEAD' ? 'HEAD' : 'GET',
-      headers,
-      signal: ctrl.signal
-    });
-    const outHeaders = {
-      'Content-Type': upstream.headers.get('content-type') || fallbackMime,
-      'Accept-Ranges': 'bytes'
-    };
-    const len = upstream.headers.get('content-length');
-    const cr = upstream.headers.get('content-range');
-    if (len) outHeaders['Content-Length'] = len;
-    if (cr) outHeaders['Content-Range'] = cr;
+  /**
+   * Streams remote media in bounded <= 512 KB Range chunks so Chromium `<audio>`/`<video>`
+   * open-ended (`Range: bytes=0-`) or full GET requests never trip YouTube CDN's 403 wall,
+   * with transparent client failover on 403/410 mid-stream or on first byte.
+   */
+  async pipeBoundedRemote(req, res, { initialStream, fallbackMime, onRecover }) {
+    let activeStream = initialStream;
+    let clientClosed = false;
+    let activeCtrl = null;
 
-    res.writeHead(upstream.status, outHeaders);
-    if (req.method === 'HEAD' || !upstream.body) {
+    const abortUpstream = () => {
+      clientClosed = true;
+      try { activeCtrl?.abort(); } catch { /* ignore */ }
+    };
+    req.on('aborted', abortUpstream);
+    res.on('close', () => {
+      if (!res.writableEnded) abortUpstream();
+    });
+
+    const parsedRange = parseHttpRange(req.headers.range);
+    const hadRangeHeader = Boolean(parsedRange);
+    const reqStart = parsedRange ? parsedRange.start : 0;
+    let totalLength = Number(activeStream.contentLength) > 0 ? Number(activeStream.contentLength) : null;
+
+    const canSwapMidStream = (prevStream, nextStream, midStream) => {
+      if (!nextStream || !nextStream.url) return false;
+      if (!midStream) return true;
+      if (prevStream?.itag && nextStream.itag && prevStream.itag !== nextStream.itag) return false;
+      if (prevStream?.mimeType && nextStream.mimeType && prevStream.mimeType !== nextStream.mimeType) return false;
+      if (totalLength && nextStream.contentLength && Number(nextStream.contentLength) !== totalLength) return false;
+      return true;
+    };
+
+    const fetchChunkWithRecovery = async (chunkStart, chunkEnd, maxRecoveries = 2, midStream = false) => {
+      let sameUrlRetried = false;
+      for (let attempt = 0; attempt <= maxRecoveries; attempt++) {
+        if (clientClosed) return null;
+        activeCtrl = new AbortController();
+        const chunkTimer = setTimeout(() => {
+          try { activeCtrl?.abort(); } catch { /* ignore */ }
+        }, 12000);
+        const rangeStr = `bytes=${chunkStart}-${chunkEnd}`;
+        try {
+          const resp = await fetch(activeStream.url, {
+            method: 'GET',
+            headers: {
+              'User-Agent': activeStream.userAgent || 'Mozilla/5.0',
+              Range: rangeStr
+            },
+            signal: activeCtrl.signal
+          });
+          clearTimeout(chunkTimer);
+          if (resp.status === 206 || resp.status === 200) {
+            return resp;
+          }
+          resp.body?.cancel?.().catch?.(() => {});
+          if (resp.status >= 500 && !sameUrlRetried) {
+            sameUrlRetried = true;
+            attempt--;
+            continue;
+          }
+          if ((resp.status === 403 || resp.status === 410 || resp.status === 404 || resp.status >= 500) &&
+              typeof onRecover === 'function' && attempt < maxRecoveries) {
+            const fresh = await onRecover(activeStream, { midStream });
+            if (canSwapMidStream(activeStream, fresh, midStream)) {
+              activeStream = fresh;
+              sameUrlRetried = false;
+              if (!midStream && Number(fresh.contentLength) > 0) totalLength = Number(fresh.contentLength);
+              continue;
+            }
+          }
+          return resp;
+        } catch {
+          clearTimeout(chunkTimer);
+          if (clientClosed) return null;
+          if (!sameUrlRetried) {
+            sameUrlRetried = true;
+            attempt--;
+            continue;
+          }
+          if (typeof onRecover === 'function' && attempt < maxRecoveries) {
+            const fresh = await onRecover(activeStream, { midStream });
+            if (canSwapMidStream(activeStream, fresh, midStream)) {
+              activeStream = fresh;
+              sameUrlRetried = false;
+              if (!midStream && Number(fresh.contentLength) > 0) totalLength = Number(fresh.contentLength);
+              continue;
+            }
+          }
+          return null;
+        }
+      }
+      return null;
+    };
+
+    const writeWithBackpressure = async (buf) => {
+      if (clientClosed || res.writableEnded || res.destroyed) return false;
+      const ok = res.write(buf);
+      if (!ok && !clientClosed && !res.destroyed) {
+        await new Promise((resolve) => {
+          const done = () => {
+            res.off('drain', done);
+            res.off('close', done);
+            res.off('error', done);
+            resolve();
+          };
+          res.once('drain', done);
+          res.once('close', done);
+          res.once('error', done);
+        });
+      }
+      return !clientClosed && !res.destroyed && !res.writableEnded;
+    };
+
+    // Fast HEAD response using a 1-byte bounded probe
+    if (req.method === 'HEAD') {
+      const probe = await fetchChunkWithRecovery(0, 0, 2);
+      if (!probe || (probe.status !== 206 && probe.status !== 200)) {
+        res.writeHead(probe?.status || 502);
+        res.end();
+        return;
+      }
+      probe.body?.cancel?.().catch?.(() => {});
+      const detectedTotal = parseTotalFromContentRange(probe.headers.get('content-range')) || totalLength;
+      const outHeaders = {
+        'Content-Type': probe.headers.get('content-type') || fallbackMime,
+        'Accept-Ranges': 'bytes'
+      };
+      if (detectedTotal) outHeaders['Content-Length'] = detectedTotal;
+      res.writeHead(200, outHeaders);
       res.end();
       return;
     }
 
-    const reader = upstream.body.getReader();
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (res.writableEnded || res.destroyed) break;
-        res.write(Buffer.from(value));
-      }
-    } catch {
-      // Client aborted/seeked cleanly
-    } finally {
+    // Fetch first bounded chunk (<= 512 KB)
+    const firstChunkMax = totalLength ? Math.min(reqStart + BOUNDED_CHUNK_BYTES - 1, totalLength - 1) : reqStart + BOUNDED_CHUNK_BYTES - 1;
+    const firstChunkEnd = parsedRange?.end !== null && parsedRange?.end !== undefined
+      ? Math.min(parsedRange.end, firstChunkMax)
+      : firstChunkMax;
+
+    const firstResp = await fetchChunkWithRecovery(reqStart, Math.max(reqStart, firstChunkEnd), 2);
+    if (clientClosed) return;
+    if (!firstResp || (firstResp.status !== 206 && firstResp.status !== 200)) {
+      if (!res.headersSent) res.writeHead(firstResp?.status || 502);
       if (!res.writableEnded) res.end();
+      return;
+    }
+
+    const contentType = firstResp.headers.get('content-type') || fallbackMime;
+    const crTotal = parseTotalFromContentRange(firstResp.headers.get('content-range'));
+    if (crTotal) totalLength = crTotal;
+    else if (firstResp.status === 200) {
+      const cl = Number.parseInt(firstResp.headers.get('content-length') || '0', 10);
+      if (cl > 0) totalLength = cl;
+    }
+
+    // If upstream ignored Range and returned 200 full body, just pipe it straight through
+    if (firstResp.status === 200) {
+      const outHeaders = { 'Content-Type': contentType, 'Accept-Ranges': 'bytes' };
+      if (totalLength) outHeaders['Content-Length'] = totalLength;
+      res.writeHead(200, outHeaders);
+      const reader = firstResp.body?.getReader?.();
+      if (reader) {
+        try {
+          while (!clientClosed) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!(await writeWithBackpressure(Buffer.from(value)))) break;
+          }
+        } catch { /* aborted */ } finally {
+          reader.cancel?.().catch?.(() => {});
+        }
+      }
+      if (!res.writableEnded) res.end();
+      return;
+    }
+
+    const finalEnd = totalLength
+      ? (parsedRange?.end !== null && parsedRange?.end !== undefined
+          ? Math.min(parsedRange.end, totalLength - 1)
+          : totalLength - 1)
+      : firstChunkEnd;
+
+    if (totalLength && reqStart >= totalLength) {
+      res.writeHead(416, { 'Content-Range': `bytes */${totalLength}` });
+      res.end();
+      return;
+    }
+
+    const totalToSend = finalEnd - reqStart + 1;
+    const outHeaders = {
+      'Content-Type': contentType,
+      'Accept-Ranges': 'bytes',
+      'Content-Length': totalToSend
+    };
+    if (hadRangeHeader && totalLength) {
+      outHeaders['Content-Range'] = `bytes ${reqStart}-${finalEnd}/${totalLength}`;
+      res.writeHead(206, outHeaders);
+    } else {
+      res.writeHead(200, outHeaders);
+    }
+
+    let cursor = reqStart;
+    const pipeReader = async (resp) => {
+      const reader = resp.body?.getReader?.();
+      if (!reader) return 0;
+      let written = 0;
+      try {
+        while (!clientClosed) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const chunk = Buffer.from(value);
+          written += chunk.length;
+          if (!(await writeWithBackpressure(chunk))) break;
+        }
+      } catch {
+        // client aborted or upstream reset
+      } finally {
+        reader.cancel?.().catch?.(() => {});
+      }
+      return written;
+    };
+
+    try {
+      const gotFirst = await pipeReader(firstResp);
+      cursor += gotFirst;
+
+      let zeroByteRetries = 0;
+      while (!clientClosed && cursor <= finalEnd) {
+        const nextEnd = Math.min(cursor + BOUNDED_CHUNK_BYTES - 1, finalEnd);
+        const nextResp = await fetchChunkWithRecovery(cursor, nextEnd, 2, true);
+        if (!nextResp || (nextResp.status !== 206 && nextResp.status !== 200)) break;
+        const got = await pipeReader(nextResp);
+        if (got <= 0) {
+          zeroByteRetries++;
+          if (zeroByteRetries > 2) break;
+          continue;
+        }
+        zeroByteRetries = 0;
+        cursor += got;
+      }
+    } finally {
+      if (!clientClosed && cursor <= finalEnd && !res.destroyed) {
+        res.destroy();
+      } else if (!res.writableEnded) {
+        res.end();
+      }
     }
   }
 }
 
-module.exports = { StreamProxyServer };
+module.exports = { StreamProxyServer, BOUNDED_CHUNK_BYTES, parseHttpRange, parseTotalFromContentRange };

@@ -56,6 +56,7 @@
       this._isPrimedOnly = false;
       this.primedPositionMs = 0;
       this._pendingSeekSec = 0;
+      this._retryTrackId = null;
       this._loadedMetaHandlers = [null, null];
       this.crossfading = false;
       this.crossfadeTimer = null;
@@ -175,12 +176,13 @@
       });
     }
 
-    buildStreamUrl(track) {
+    buildStreamUrl(track, retry = false) {
       if (!track || !this.proxyBaseUrl) return '';
       if (track.source === 'LOCAL' && track.localPath) {
         return `${this.proxyBaseUrl}/stream/local?path=${encodeURIComponent(track.localPath)}`;
       }
-      return `${this.proxyBaseUrl}/stream/audio?id=${encodeURIComponent(track.id)}&q=${this.audioQuality}`;
+      const suffix = retry ? `&retry=1&t=${Date.now()}` : '';
+      return `${this.proxyBaseUrl}/stream/audio?id=${encodeURIComponent(track.id)}&q=${this.audioQuality}${suffix}`;
     }
 
     _bindDeckEvents(idx) {
@@ -196,7 +198,9 @@
       });
       deck.addEventListener('playing', () => {
         if (idx === this.activeIdx) {
+          this._retryTrackId = null;
           this.cb.onLoadingChange?.(false);
+          this.cb.onPlaybackRecovered?.();
           this.cb.onStateChange?.(this.getSnapshot());
         }
       });
@@ -209,10 +213,27 @@
         }
       });
       deck.addEventListener('error', () => {
-        if (idx === this.activeIdx) {
-          this.cb.onLoadingChange?.(false);
-          this.cb.onError?.('Không thể phát luồng âm thanh bài này, đang thử bài tiếp theo...');
+        if (idx !== this.activeIdx || !this.currentTrack || !deck.getAttribute('src')) return;
+        // Transparent one-shot failover retry via fresh YouTube client before ever skipping track!
+        if (this.currentTrack.source !== 'LOCAL' && this._retryTrackId !== this.currentTrack.id) {
+          const retryingId = this.currentTrack.id;
+          this._retryTrackId = retryingId;
+          const resumeAt = Number.isFinite(deck.currentTime) && deck.currentTime > 1 ? deck.currentTime : this._pendingSeekSec;
+          this.cb.onLoadingChange?.(true);
+          deck.src = this.buildStreamUrl(this.currentTrack, true);
+          deck.playbackRate = this.playbackRate;
+          if (resumeAt > 0.5) {
+            deck.addEventListener('loadedmetadata', () => {
+              if (this.currentTrack?.id !== retryingId) return;
+              try { deck.currentTime = resumeAt; } catch { /* ignore */ }
+            }, { once: true });
+          }
+          deck.load();
+          deck.play().catch(() => {});
+          return;
         }
+        this.cb.onLoadingChange?.(false);
+        this.cb.onError?.('Không thể phát luồng âm thanh bài này, đang thử bài tiếp theo...');
       });
     }
 
@@ -264,6 +285,7 @@
       this.standbyTrack = null;
       this._isPrimedOnly = false;
       this.primedPositionMs = 0;
+      this._retryTrackId = null;
       this.silenceFrames = 0;
 
       const deck = this.decks[this.activeIdx];

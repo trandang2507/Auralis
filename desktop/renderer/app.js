@@ -4013,10 +4013,19 @@
 
     $('#titlebarVersion').textContent = `v${state.version}`;
 
+    let consecutivePlayErrors = 0;
+    let errorSkipTimer = null;
     engine = new window.AuralisAudioEngine({
       onStateChange: syncPlaybackUI,
       onTimeTick: syncPlaybackUI,
       onLoadingChange: (loading) => $('#dockBuffering').classList.toggle('hidden', !loading),
+      onPlaybackRecovered: () => {
+        consecutivePlayErrors = 0;
+        if (errorSkipTimer) {
+          clearTimeout(errorSkipTimer);
+          errorSkipTimer = null;
+        }
+      },
       onTrackEnded: () => playNext(true),
       onMediaNext: () => playNext(false),
       onMediaPrev: playPrev,
@@ -4041,8 +4050,18 @@
         persistSessionSnapshot(false);
       },
       onError: (msg) => {
+        consecutivePlayErrors++;
+        if (errorSkipTimer) clearTimeout(errorSkipTimer);
+        if (consecutivePlayErrors >= 3) {
+          consecutivePlayErrors = 0;
+          showToast('Nguồn phát đang tạm gián đoạn — hãy kiểm tra mạng rồi bấm Phát lại.');
+          return;
+        }
         showToast(msg);
-        setTimeout(() => playNext(false), 900);
+        errorSkipTimer = setTimeout(() => {
+          errorSkipTimer = null;
+          playNext(false);
+        }, 1100);
       }
     });
     engine.setProxyBaseUrl(state.proxyBaseUrl);

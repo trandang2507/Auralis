@@ -30,7 +30,13 @@ const {
   buildTaskSchedulerLaunchScript,
   detectPortableExecutablePath
 } = require('../services/desktopUpdater');
-const { StreamProxyServer } = require('../services/streamProxy');
+const http = require('node:http');
+const {
+  StreamProxyServer,
+  BOUNDED_CHUNK_BYTES,
+  parseHttpRange,
+  parseTotalFromContentRange
+} = require('../services/streamProxy');
 const { AuralisConnectServer } = require('../services/connectServer');
 const { scanFoldersRecursive } = require('../services/localMusic');
 const {
@@ -250,6 +256,196 @@ test('StreamProxyServer serves CORS headers and 206 Partial Content for local au
     proxy.stop();
     if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
   }
+});
+
+test('StreamProxyServer defeats YouTube CDN 1MB Range 403 wall via 512KB chunking and transparent client failover', async () => {
+  assert.deepEqual(parseHttpRange('bytes=0-'), { start: 0, end: null });
+  assert.deepEqual(parseHttpRange('bytes=524288-1048575'), { start: 524288, end: 1048575 });
+  assert.equal(parseHttpRange('invalid'), null);
+  assert.equal(parseTotalFromContentRange('bytes 0-524287/1638400'), 1638400);
+
+  // Build deterministic 1.6 MB audio buffer (> 3 bounded 512 KB chunks)
+  const payload = Buffer.alloc(1600 * 1024);
+  for (let i = 0; i < payload.length; i++) payload[i] = (i * 31 + 17) & 0xff;
+
+  const seenRanges = [];
+  let badClientHits = 0;
+  let midStreamFailOnce = true;
+
+  // Strict mock YouTube CDN: rejects no-Range, open-ended `bytes=0-`, or >1MB ranges with 403!
+  const cdn = http.createServer((req, res) => {
+    const r = req.headers.range;
+    seenRanges.push({ url: req.url, range: r || null });
+    if (req.url === '/dead') {
+      badClientHits++;
+      res.writeHead(403);
+      res.end('Forbidden');
+      return;
+    }
+    const m = r && r.match(/^bytes=(\d+)-(\d+)$/);
+    if (!m) {
+      res.writeHead(403);
+      res.end('Open-ended or missing Range forbidden');
+      return;
+    }
+    const start = Number.parseInt(m[1], 10);
+    const end = Number.parseInt(m[2], 10);
+    const len = end - start + 1;
+    if (len > 1024 * 1024) {
+      res.writeHead(403);
+      res.end('Range > 1MB forbidden');
+      return;
+    }
+    // Simulate mid-stream 403 on chunk 2 of /flaky so proxy must failover seamlessly to /good!
+    if (req.url === '/flaky' && start >= BOUNDED_CHUNK_BYTES && midStreamFailOnce) {
+      midStreamFailOnce = false;
+      res.writeHead(403);
+      res.end('Expired mid-stream');
+      return;
+    }
+    const clampedEnd = Math.min(end, payload.length - 1);
+    const slice = payload.subarray(start, clampedEnd + 1);
+    res.writeHead(206, {
+      'Content-Type': 'audio/webm',
+      'Content-Range': `bytes ${start}-${clampedEnd}/${payload.length}`,
+      'Content-Length': slice.length,
+      'Accept-Ranges': 'bytes'
+    });
+    res.end(slice);
+  });
+
+  await new Promise((resolve) => cdn.listen(0, '127.0.0.1', resolve));
+  const cdnPort = cdn.address().port;
+
+  let failoverCalls = 0;
+  const failedReports = [];
+  const mockYtm = {
+    reportPlaybackFailure(videoId, clientName) {
+      failedReports.push({ videoId, clientName });
+    },
+    async resolveAudioStream(videoId, _kbps, opts = {}) {
+      if (videoId === 'FAILOVER111') {
+        failoverCalls++;
+        if (failoverCalls === 1) {
+          return {
+            videoId,
+            url: `http://127.0.0.1:${cdnPort}/dead`,
+            itag: 251,
+            mimeType: 'audio/webm',
+            contentLength: payload.length,
+            userAgent: 'TestUA',
+            clientName: 'VISIONOS:1.02'
+          };
+        }
+        return {
+          videoId,
+          url: `http://127.0.0.1:${cdnPort}/good`,
+          itag: 251,
+          mimeType: 'audio/webm',
+          contentLength: payload.length,
+          userAgent: 'TestUA',
+          clientName: 'ANDROID_VR:1.43.32'
+        };
+      }
+      if (videoId === 'MIDFAIL2222') {
+        const useGood = Boolean(opts.preferredItag);
+        return {
+          videoId,
+          url: `http://127.0.0.1:${cdnPort}/${useGood ? 'good' : 'flaky'}`,
+          itag: 251,
+          mimeType: 'audio/webm',
+          contentLength: payload.length,
+          userAgent: 'TestUA',
+          clientName: useGood ? 'ANDROID_VR:1.61.48' : 'VISIONOS:1.02'
+        };
+      }
+      return {
+        videoId,
+        url: `http://127.0.0.1:${cdnPort}/good`,
+        itag: 251,
+        mimeType: 'audio/webm',
+        contentLength: payload.length,
+        userAgent: 'TestUA',
+        clientName: 'ANDROID_VR:1.43.32'
+      };
+    }
+  };
+
+  const proxy = new StreamProxyServer(mockYtm);
+  try {
+    await proxy.start();
+    const base = proxy.getBaseUrl();
+
+    // 1. Chromium-style open-ended Range: bytes=0- -> 206 + full exact 1.6MB bytes in <=512KB upstream chunks
+    const openResp = await fetch(`${base}/stream/audio?id=GOODTRACK01&q=256`, {
+      headers: { Range: 'bytes=0-' }
+    });
+    assert.equal(openResp.status, 206);
+    assert.equal(openResp.headers.get('content-range'), `bytes 0-${payload.length - 1}/${payload.length}`);
+    const openBuf = Buffer.from(await openResp.arrayBuffer());
+    assert.equal(openBuf.length, payload.length);
+    assert.ok(openBuf.equals(payload), 'Streamed bytes must match source byte-for-byte');
+
+    // 2. No-Range GET -> 200 + full exact 1.6MB bytes
+    const fullResp = await fetch(`${base}/stream/audio?id=GOODTRACK01&q=256`);
+    assert.equal(fullResp.status, 200);
+    const fullBuf = Buffer.from(await fullResp.arrayBuffer());
+    assert.ok(fullBuf.equals(payload));
+
+    // 3. Mid-file seek Range -> 206 exact slice across chunk boundary
+    const seekResp = await fetch(`${base}/stream/audio?id=GOODTRACK01&q=256`, {
+      headers: { Range: 'bytes=400000-1100000' }
+    });
+    assert.equal(seekResp.status, 206);
+    const seekBuf = Buffer.from(await seekResp.arrayBuffer());
+    assert.ok(seekBuf.equals(payload.subarray(400000, 1100001)));
+
+    // 4. HEAD -> 200 with Content-Length
+    const headResp = await fetch(`${base}/stream/audio?id=GOODTRACK01&q=256`, { method: 'HEAD' });
+    assert.equal(headResp.status, 200);
+    assert.equal(Number(headResp.headers.get('content-length')), payload.length);
+
+    // 5. Initial 403 -> transparent client failover on chunk 1
+    const foResp = await fetch(`${base}/stream/audio?id=FAILOVER111&q=256`, {
+      headers: { Range: 'bytes=0-' }
+    });
+    assert.equal(foResp.status, 206);
+    assert.equal(badClientHits, 1);
+    assert.ok(Buffer.from(await foResp.arrayBuffer()).equals(payload));
+    assert.ok(failedReports.some((r) => r.videoId === 'FAILOVER111' && r.clientName === 'VISIONOS:1.02'));
+
+    // 6. Mid-stream 403 on chunk 2 -> transparent failover with exact matching itag
+    const midResp = await fetch(`${base}/stream/audio?id=MIDFAIL2222&q=256`, {
+      headers: { Range: 'bytes=0-' }
+    });
+    assert.equal(midResp.status, 206);
+    assert.ok(Buffer.from(await midResp.arrayBuffer()).equals(payload));
+    assert.ok(failedReports.some((r) => r.videoId === 'MIDFAIL2222' && r.clientName === 'VISIONOS:1.02'));
+
+    // Verify EVERY single upstream request sent by proxy had a bounded Range <= 512 KB
+    for (const reqInfo of seenRanges) {
+      assert.match(String(reqInfo.range), /^bytes=\d+-\d+$/, `Upstream must always send bounded Range, got ${reqInfo.range}`);
+      const [, s, e] = reqInfo.range.match(/^bytes=(\d+)-(\d+)$/);
+      assert.ok(Number(e) - Number(s) + 1 <= BOUNDED_CHUNK_BYTES, `Chunk exceeded 512KB: ${reqInfo.range}`);
+    }
+  } finally {
+    proxy.stop();
+    await new Promise((resolve) => cdn.close(resolve));
+  }
+});
+
+test('YouTubeMusicClient tracks client health, rotates failed clients out, and recovers', () => {
+  const ytm = new YouTubeMusicClient();
+  const initialOrder = ytm._orderClientsForVideo('TESTVID1234');
+  assert.ok(initialOrder.length >= 7, 'Expected full 7-client Tier-1 roster');
+  const firstClient = initialOrder[0].idKey;
+
+  ytm.reportPlaybackFailure('TESTVID1234', firstClient);
+  const afterFail = ytm._orderClientsForVideo('TESTVID1234');
+  assert.equal(afterFail.some((c) => c.idKey === firstClient), false, 'Failed client must be excluded for that video');
+
+  const otherVideoOrder = ytm._orderClientsForVideo('OTHERVID999');
+  assert.notEqual(otherVideoOrder[0].idKey, firstClient, 'Cooling-down client must be deprioritized globally');
 });
 
 test('AuralisConnectServer exposes state API, HTML UI, and forwards remote commands', async () => {
