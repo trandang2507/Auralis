@@ -36,13 +36,19 @@ class AnimatedBannerResolverTest {
     }
 
     @Test
-    fun matchesVietnameseAndGlobalOfficialMvTitlesAccurately() {
+    fun matchesVietnameseAndGlobalOfficialMvTitlesWithRealArtistChannel() {
+        assertEquals(
+            listOf("Wren Evans", "itsnk"),
+            AnimatedBannerResolver.splitCreditedArtists("Wren Evans và itsnk")
+        )
         assertTrue(
-            AnimatedBannerResolver.isStrongTrackMatch(
+            AnimatedBannerResolver.isStrictOfficialMvMatch(
                 targetTitle = "Lạc Trôi",
                 targetArtist = "Sơn Tùng M-TP - Topic",
                 candidateTitle = "LẠC TRÔI | OFFICIAL MUSIC VIDEO | SƠN TÙNG M-TP",
-                candidateArtist = "Sơn Tùng M-TP Official"
+                candidateChannel = "Sơn Tùng M-TP Official",
+                targetDurationMs = 233_000L,
+                candidateDurationSec = 272L
             )
         )
         assertTrue(
@@ -56,7 +62,48 @@ class AnimatedBannerResolverTest {
     }
 
     @Test
-    fun rejectsKaraokeCoversAndUnrelatedVideos() {
+    fun rejectsFanCoversRockRemixesLyricVideosAndWrongChannels() {
+        // Exact regression case: "Thu Đợi" (Wren Evans và itsnk) MUST NEVER match rock covers or fan uploads!
+        assertFalse(
+            AnimatedBannerResolver.isStrictOfficialMvMatch(
+                targetTitle = "Thu Đợi",
+                targetArtist = "Wren Evans và itsnk",
+                candidateTitle = "THU ĐỢI - Wren Evans (Cover Rock)",
+                candidateChannel = "Rock Cover VN",
+                targetDurationMs = 311_000L,
+                candidateDurationSec = 290L
+            )
+        )
+        assertFalse(
+            AnimatedBannerResolver.isStrictOfficialMvMatch(
+                targetTitle = "Thu Đợi",
+                targetArtist = "Wren Evans và itsnk",
+                candidateTitle = "THU ĐỢI | Wren Evans Rock Version",
+                candidateChannel = "Wren Evans Fan Channel",
+                targetDurationMs = 311_000L,
+                candidateDurationSec = 300L
+            )
+        )
+        assertFalse(
+            AnimatedBannerResolver.isStrictOfficialMvMatch(
+                targetTitle = "Thu Đợi",
+                targetArtist = "Wren Evans và itsnk",
+                candidateTitle = "WREN EVANS - THU ĐỢI | OFFICIAL LYRICS VIDEO (ft. itsnk)",
+                candidateChannel = "Wren Evans Official",
+                targetDurationMs = 311_000L,
+                candidateDurationSec = 311L
+            )
+        )
+        assertFalse(
+            AnimatedBannerResolver.isStrictOfficialMvMatch(
+                targetTitle = "Thu Đợi",
+                targetArtist = "Wren Evans và itsnk",
+                candidateTitle = "Thu Đợi Official MV",
+                candidateChannel = "Random Reup Channel",
+                targetDurationMs = 311_000L,
+                candidateDurationSec = 311L
+            )
+        )
         assertFalse(
             AnimatedBannerResolver.isStrongTrackMatch(
                 targetTitle = "Lạc Trôi",

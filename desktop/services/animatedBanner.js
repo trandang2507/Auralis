@@ -3,9 +3,19 @@
 const SAFARI_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15';
 const APPLE_M3U8_REGEX = /https:\/\/mvod\.itunes\.apple\.com\/[^\s"'\\<>]+\.m3u8/gi;
-const MV_TITLE_HINT = /\b(official\s*(music\s*)?video|official\s*mv|mv\s*official|m\/v|\bmv\b|visualizer)\b/i;
-const NOISE_TITLE = /\b(karaoke|cover|sped\s*up|slowed|reverb|nightcore|8d|1\s*hour|reaction|tutorial)\b/i;
-const PAREN_CLEAN = /[\(\[\{][^)\]\}]*(official|audio|lyric|lyrics|mv|m\/v|video|hd|4k|prod\.|feat\.|ft\.)[^)\]\}]*[\)\]\}]/gi;
+
+// Explicit Official Music Video marker required for paired YouTube MVs
+const OFFICIAL_MV_CUE = /\b(official\s*(music\s*)?video|official\s*mv|mv\s*official|m\/v|\bmv\b)\b/i;
+
+// Derivative / fan-made / cover / remix / lyric-video noise rejected strictly unless user's own track asks for it
+const STRICT_NOISE_REGEX =
+  /\b(karaoke|cover|rock|metal|remix|mashup|sped\s*up|slowed|reverb|nightcore|8d|lofi|lo-fi|acoustic|piano|guitar|violin|drum|live|fancam|stage|concert|reaction|tutorial|non-official|unofficial|fanmade|fan\s*made|fan\s*video|amv|vietsub|engsub|lyric|lyrics|1\s*hour|loop|edit|tiktok|shorts|parody|tribute|beat|instrumental|ai\s*(cover|rock|version|music)|version|ver\.)\b/i;
+
+const FAN_CHANNEL_REGEX =
+  /\b(karaoke|cover|slowed|reverb|nightcore|remix|lyrics|vietsub|engsub|fanmade|edits|radio|beats|instrumental|ai\s*music)\b/i;
+
+const PAREN_CLEAN =
+  /[\(\[\{][^)\]\}]*(official|audio|lyric|lyrics|mv|m\/v|video|hd|4k|prod\.|feat\.|ft\.)[^)\]\}]*[\)\]\}]/gi;
 
 function normalizeForMatch(raw) {
   return String(raw || '')
@@ -22,18 +32,77 @@ function cleanTitleForSearch(title) {
   return (
     String(title || '')
       .replace(PAREN_CLEAN, ' ')
-      .replace(/\s*-\s*(official|mv|music video|lyric video).*$/i, '')
+      .replace(/\s*[-|]\s*(official|mv|music video|lyric video|lyrics).*$/i, '')
       .replace(/\s+/g, ' ')
       .trim() || String(title || '').trim()
   );
 }
 
-function cleanArtistForSearch(artist) {
+function splitCreditedArtists(artist) {
   return String(artist || '')
     .replace(/ - Topic$/i, '')
-    .replace(/ Official$/i, '')
-    .split(/,|&|\s+x\s+|\s+feat\.|\s+ft\./i)[0]
-    .trim();
+    .split(/,|&|\/|•|\s+x\s+|\s+feat\.?\s+|\s+ft\.?\s+|\s+và\s+|\s+cùng với\s+|\s+với\s+/i)
+    .map((s) =>
+      s
+        .replace(/\s+official$/i, '')
+        .replace(/vevo$/i, '')
+        .trim()
+    )
+    .filter((s) => {
+      const norm = normalizeForMatch(s);
+      return norm.length >= 2 && norm !== 'auralis' && norm !== 'unknown artist' && norm !== 'various artists';
+    });
+}
+
+function cleanArtistForSearch(artist) {
+  return splitCreditedArtists(artist)[0] || '';
+}
+
+function channelMatchesAnyCreditedArtist(creditedArtists, candidateChannel) {
+  if (!creditedArtists.length) return false;
+  const normChan = normalizeForMatch(candidateChannel);
+  if (!normChan) return false;
+  const compactChan = normChan.replace(/\s+/g, '');
+
+  return creditedArtists.some((artist) => {
+    const normArt = normalizeForMatch(artist);
+    if (normArt.length < 2) return false;
+    const compactArt = normArt.replace(/\s+/g, '');
+    // Match exact/contained full artist name (e.g. "Sơn Tùng M-TP Official", "Wren Evans Official", "TheWeekndVEVO")
+    if (normChan.includes(normArt) || compactChan.includes(compactArt)) return true;
+    const artTokens = normArt.split(' ').filter((t) => t.length >= 2);
+    return artTokens.length >= 2 && artTokens.every((t) => normChan.includes(t));
+  });
+}
+
+function titleMatchesStrict(targetTitle, candidateTitle) {
+  const normTarget = normalizeForMatch(cleanTitleForSearch(targetTitle));
+  const normCand = normalizeForMatch(candidateTitle);
+  if (!normTarget || !normCand) return false;
+
+  const tokens = normTarget.split(' ').filter((t) => t.length >= 2);
+  if (!tokens.length) return normCand.includes(normTarget);
+
+  const matched = tokens.filter((t) => normCand.includes(t)).length;
+  // Short titles (1-3 words like "Thu Đợi", "Lạc Trôi") must match 100% of words; longer titles >= 85%
+  const requiredRatio = tokens.length <= 3 ? 1.0 : 0.85;
+  return matched / tokens.length >= requiredRatio;
+}
+
+function hasDisallowedNoise(targetTitle, candidateTitle, candidateChannel = '') {
+  const normTarget = normalizeForMatch(targetTitle);
+  const checkStr = `${candidateTitle || ''} ${candidateChannel || ''}`;
+  const matches = checkStr.match(new RegExp(STRICT_NOISE_REGEX.source, 'gi')) || [];
+  for (const m of matches) {
+    const normNoise = normalizeForMatch(m);
+    if (normNoise && !normTarget.includes(normNoise)) {
+      return true;
+    }
+  }
+  if (candidateChannel && FAN_CHANNEL_REGEX.test(candidateChannel) && !FAN_CHANNEL_REGEX.test(targetTitle)) {
+    return true;
+  }
+  return false;
 }
 
 function extractPreferredAppleMotionUrl(html, preferTall = true) {
@@ -53,23 +122,51 @@ function extractPreferredAppleMotionUrl(html, preferTall = true) {
   return preferTall ? tallUrl || squareUrl : squareUrl || tallUrl;
 }
 
+/**
+ * Strict matcher for Apple Music iTunes lookup (must match exact title + credited artist on artistName field).
+ */
 function isStrongTrackMatch(targetTitle, targetArtist, candidateTitle, candidateArtist) {
-  const normTarget = normalizeForMatch(cleanTitleForSearch(targetTitle));
-  const normCand = normalizeForMatch(candidateTitle);
-  if (!normTarget || !normCand) return false;
-  if (NOISE_TITLE.test(candidateTitle) && !NOISE_TITLE.test(targetTitle)) return false;
+  if (!titleMatchesStrict(targetTitle, candidateTitle)) return false;
+  if (hasDisallowedNoise(targetTitle, candidateTitle, candidateArtist)) return false;
+  const credited = splitCreditedArtists(targetArtist);
+  if (!credited.length) return false;
+  return channelMatchesAnyCreditedArtist(credited, candidateArtist);
+}
 
-  const tokens = normTarget.split(' ').filter((t) => t.length >= 2);
-  const titleOk = tokens.length
-    ? tokens.filter((t) => normCand.includes(t)).length / tokens.length >= 0.65
-    : normCand.includes(normTarget);
-  if (!titleOk) return false;
+/**
+ * Zero-hallucination verifier for paired YouTube Official MVs:
+ *  - Rejects covers, rock/remix/slowed/AI versions, lyric videos, and fan reuploads
+ *  - Requires explicit Official MV cue in the title
+ *  - Requires channel/uploader ownership matching the real credited artist (never just artist name in title!)
+ *  - Enforces duration sanity against the song length
+ * If no genuine Official MV exists, returns false so the UI cleanly displays the HD cover art.
+ */
+function isStrictOfficialMvMatch(
+  targetTitle,
+  targetArtist,
+  candidateTitle,
+  candidateChannel,
+  targetDurationMs = 0,
+  candidateDurationSec = 0
+) {
+  if (!titleMatchesStrict(targetTitle, candidateTitle)) return false;
+  if (hasDisallowedNoise(targetTitle, candidateTitle, candidateChannel)) return false;
+  if (!OFFICIAL_MV_CUE.test(candidateTitle)) return false;
 
-  const normArtist = normalizeForMatch(cleanArtistForSearch(targetArtist));
-  if (!normArtist || normArtist === 'auralis' || normArtist === 'unknown artist') return true;
-  const combined = normalizeForMatch(`${candidateTitle} ${candidateArtist}`);
-  const artistTokens = normArtist.split(' ').filter((t) => t.length >= 2);
-  return artistTokens.length ? artistTokens.some((t) => combined.includes(t)) : true;
+  const credited = splitCreditedArtists(targetArtist);
+  if (!credited.length) return false;
+  if (!channelMatchesAnyCreditedArtist(credited, candidateChannel)) return false;
+
+  if (candidateDurationSec > 0) {
+    if (candidateDurationSec < 60 || candidateDurationSec > 900) return false;
+    if (targetDurationMs >= 30_000) {
+      const targetSec = targetDurationMs / 1000;
+      if (candidateDurationSec < targetSec * 0.65 || candidateDurationSec > targetSec * 1.85) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 class AnimatedBannerService {
@@ -91,7 +188,7 @@ class AnimatedBannerService {
 
   async resolveInternal(track, preferTall) {
     const isYt = track.source === 'YOUTUBE' && track.id.length === 11;
-    const explicitMv = MV_TITLE_HINT.test(track.title || '');
+    const explicitMv = OFFICIAL_MV_CUE.test(track.title || '') && !STRICT_NOISE_REGEX.test(track.title || '');
 
     const [directBackdrop, appleUrl] = await Promise.all([
       isYt ? this.ytmClient.resolveVideoBackdrop(track.id).catch(() => null) : Promise.resolve(null),
@@ -123,43 +220,67 @@ class AnimatedBannerService {
     }
 
     if (directBackdrop && directBackdrop.isLikelyMotionVideo) {
+      const realDirectMv =
+        OFFICIAL_MV_CUE.test(directBackdrop.videoTitle || track.title || '') &&
+        !hasDisallowedNoise(track.title, directBackdrop.videoTitle || '', directBackdrop.author || '');
+      if (realDirectMv) {
+        return {
+          trackId: track.id,
+          videoUrl: directBackdrop.url,
+          userAgent: directBackdrop.userAgent,
+          isHls: false,
+          syncToAudio: true,
+          startOffsetMs: 0,
+          badgeLabel: 'MV'
+        };
+      }
+    }
+
+    // Strict Paired Official MV lookup — if the song has NO verified Official MV from its real artist, return null!
+    const primaryArtist = cleanArtistForSearch(track.artist);
+    const cleanTitle = cleanTitleForSearch(track.title);
+    if (!cleanTitle || !primaryArtist) return null;
+
+    const q = `${cleanTitle} ${primaryArtist} Official MV`;
+    const candidates = await this.ytmClient.searchMusicVideos(q, 6);
+    for (const cand of candidates) {
+      if (!cand || cand.id === track.id || cand.id.length !== 11) continue;
+      // Pre-check candidate title & channel before even fetching player metadata
+      if (hasDisallowedNoise(track.title, cand.title, cand.artist)) continue;
+      if (!titleMatchesStrict(track.title, cand.title)) continue;
+
+      const paired = await this.ytmClient.resolveVideoBackdrop(cand.id);
+      if (!paired || !paired.isLikelyMotionVideo) continue;
+
+      // Authoritative gate against YouTube's actual videoDetails.title, videoDetails.author & durationSec
+      const verified = isStrictOfficialMvMatch(
+        track.title,
+        track.artist,
+        paired.videoTitle || cand.title,
+        paired.author || cand.artist,
+        track.durationMs || 0,
+        paired.durationSec || 0
+      );
+      if (!verified) continue;
+
       return {
         trackId: track.id,
-        videoUrl: directBackdrop.url,
-        userAgent: directBackdrop.userAgent,
+        videoUrl: paired.url,
+        userAgent: paired.userAgent,
         isHls: false,
-        syncToAudio: true,
-        startOffsetMs: 0,
+        syncToAudio: false,
+        startOffsetMs: paired.durationSec >= 90 ? 14000 : 0,
         badgeLabel: 'MV'
       };
     }
 
-    // Paired Official MV for static "- Topic" audio tracks or local files
-    const q = [cleanTitleForSearch(track.title), cleanArtistForSearch(track.artist)]
-      .filter(Boolean)
-      .join(' ');
-    if (!q) return null;
-    const candidates = await this.ytmClient.searchMusicVideos(q, 6);
-    const match = candidates.find(
-      (c) => c.id !== track.id && isStrongTrackMatch(track.title, track.artist, c.title, c.artist)
-    );
-    if (!match) return null;
-
-    const paired = await this.ytmClient.resolveVideoBackdrop(match.id);
-    if (!paired || !paired.isLikelyMotionVideo) return null;
-    return {
-      trackId: track.id,
-      videoUrl: paired.url,
-      userAgent: paired.userAgent,
-      isHls: false,
-      syncToAudio: false,
-      startOffsetMs: paired.durationSec >= 90 ? 14000 : 0,
-      badgeLabel: 'MV'
-    };
+    return null;
   }
 
   async resolveAppleMusicMotionCover(title, artist, preferTall) {
-    const q = [cleanTitleForSearch(title), cleanArtistForSearch(artist)].filter(Boolean).join(' ').trim();
+    const cleanTitle = cleanTitleForSearch(title);
+    const primaryArtist = cleanArtistForSearch(artist);
+    const q = [cleanTitle, primaryArtist].filter(Boolean).join(' ').trim();
     if (q.length < 2) return null;
 
     for (const country of ['vn', 'us']) {
@@ -191,5 +312,7 @@ module.exports = {
   AnimatedBannerService,
   extractPreferredAppleMotionUrl,
   isStrongTrackMatch,
+  isStrictOfficialMvMatch,
+  splitCreditedArtists,
   normalizeForMatch
 };

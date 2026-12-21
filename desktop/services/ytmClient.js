@@ -481,6 +481,7 @@ class YouTubeMusicClient {
 
   extractVideoBackdropFromResponse(videoId, root, client) {
     const details = root?.videoDetails || {};
+    const videoTitle = String(details.title || '');
     const author = String(details.author || '');
     const desc = String(details.shortDescription || '');
     const mvType = String(details.musicVideoType || '');
@@ -520,6 +521,8 @@ class YouTubeMusicClient {
     const chosen = pool[0];
     const backdrop = {
       videoId,
+      videoTitle,
+      author,
       url: chosen.url,
       userAgent: client.userAgent,
       width: chosen.width,

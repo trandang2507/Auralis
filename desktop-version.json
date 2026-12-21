@@ -1,14 +1,14 @@
 {
-    "downloadUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.0/Auralis-Desktop-v1.0.0-Setup.exe",
-    "setupUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.0/Auralis-Desktop-v1.0.0-Setup.exe",
-    "changelog":  "Phát hành đầu tiên Auralis Desktop v1.0.0 — Spatial Acoustic Studio: EQ 6 băng tần + FFT trực tiếp, Dual-Deck Equal-Power Crossfade, Bìa động Apple Motion \u0026 MV YouTube, Lời bài hát đồng bộ (cỡ chữ, bù trễ, chiều sâu mờ), Nhạc trên máy, Thẻ thành viên 3D, Auralis Connect LAN Remote và Sao lưu JSON.",
-    "sha256Portable":  "7267928ca909b79f5ff49f92d30d3aa0c62215aadc4dfc94c2ba3d528f68626f",
-    "latestVersion":  "1.0.0",
-    "portableUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.0/Auralis-Desktop-v1.0.0-Portable.exe",
-    "minSupportedVersion":  "1.0.0",
-    "sizeBytesPortable":  81166693,
-    "sha256Setup":  "2fa7bec749f6e31117dd4ce5d97fa3af0f182484a5d0e30d7088aa06c8c18065",
-    "releaseTag":  "desktop-v1.0.0",
-    "sizeBytesSetup":  81399493,
-    "forceUpdateWhenOnline":  false
+    "latestVersion":  "1.0.1",
+    "minSupportedVersion":  "1.0.1",
+    "forceUpdateWhenOnline":  false,
+    "releaseTag":  "desktop-v1.0.1",
+    "downloadUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.1/Auralis-Desktop-v1.0.1-Setup.exe",
+    "setupUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.1/Auralis-Desktop-v1.0.1-Setup.exe",
+    "portableUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.1/Auralis-Desktop-v1.0.1-Portable.exe",
+    "sha256Setup":  "0693a5ef0b167f07c1e77962c3cab91d1c97aae867a6aed86a9480b63e8996df",
+    "sha256Portable":  "847913cb4c4a37e80ccc08e22fc201992a8edf0c2b3e45ac07c56f349be778fc",
+    "sizeBytesSetup":  81395094,
+    "sizeBytesPortable":  81162314,
+    "changelog":  "• Sửa triệt để lỗi ghép nhầm MV cover/rock/remix/lyric video từ kênh lạ: bắt buộc khớp đúng kênh chính chủ nghệ sĩ + nhãn Official MV + thời lượng chuẩn; bài nào không có MV chính thức sẽ hiển thị bìa đĩa HD gốc sạch đẹp."
 }

@@ -13,8 +13,11 @@ const {
   extractVideoIdFromUrl
 } = require('../services/ytmClient');
 const {
+  AnimatedBannerService,
   extractPreferredAppleMotionUrl,
   isStrongTrackMatch,
+  isStrictOfficialMvMatch,
+  splitCreditedArtists,
   normalizeForMatch
 } = require('../services/animatedBanner');
 const { parseLrc } = require('../services/lyricsService');
@@ -48,9 +51,62 @@ test('animatedBanner prefers 3:4 tall motion cover when requested and matches Vi
   );
 
   assert.equal(normalizeForMatch('Chúng Ta Của Hiện Tại'), 'chung ta cua hien tai');
+  assert.deepEqual(splitCreditedArtists('Wren Evans và itsnk'), ['Wren Evans', 'itsnk']);
   assert.equal(
-    isStrongTrackMatch('Chúng Ta Của Hiện Tại', 'Sơn Tùng M-TP', 'CHÚNG TA CỦA HIỆN TẠI (OFFICIAL MV)', 'Sơn Tùng M-TP Official'),
+    isStrictOfficialMvMatch(
+      'Chúng Ta Của Hiện Tại',
+      'Sơn Tùng M-TP',
+      'CHÚNG TA CỦA HIỆN TẠI (OFFICIAL MV)',
+      'Sơn Tùng M-TP Official',
+      300000,
+      310
+    ),
     true
+  );
+  // Must REJECT fan rock covers, slowed mixes, lyric videos, and wrong channels!
+  assert.equal(
+    isStrictOfficialMvMatch(
+      'Thu Đợi',
+      'Wren Evans và itsnk',
+      'THU ĐỢI - Wren Evans (Cover Rock)',
+      'Rock Cover VN',
+      311000,
+      290
+    ),
+    false
+  );
+  assert.equal(
+    isStrictOfficialMvMatch(
+      'Thu Đợi',
+      'Wren Evans và itsnk',
+      'THU ĐỢI - Wren Evans | Rock Version',
+      'AI Rock Music',
+      311000,
+      290
+    ),
+    false
+  );
+  assert.equal(
+    isStrictOfficialMvMatch(
+      'Thu Đợi',
+      'Wren Evans và itsnk',
+      'WREN EVANS - THU ĐỢI | OFFICIAL LYRICS VIDEO (ft. itsnk)',
+      'Wren Evans Official',
+      311000,
+      311
+    ),
+    false
+  );
+  assert.equal(
+    isStrictOfficialMvMatch(
+      'Thu Đợi',
+      'Wren Evans và itsnk',
+      'Thu Đợi Official MV',
+      'Random Reup Channel',
+      311000,
+      311
+    ),
+    false
   );
   assert.equal(
     isStrongTrackMatch('Chúng Ta Của Hiện Tại', 'Sơn Tùng M-TP', 'Chúng Ta Của Hiện Tại Karaoke Beat', 'Karaoke'),
@@ -60,6 +116,22 @@ test('animatedBanner prefers 3:4 tall motion cover when requested and matches Vi
     isStrongTrackMatch('Lạc Trôi', 'Sơn Tùng M-TP', 'Lạc Trôi Sped Up Reverb', 'Nightcore'),
     false
   );
+});
+
+test('Live AnimatedBannerService never invents a fake cover MV for Thu Đợi (Wren Evans)', async () => {
+  const ytm = new YouTubeMusicClient();
+  const svc = new AnimatedBannerService(ytm);
+  const res = await svc.resolveForTrack({
+    id: 'BIbgncfLpl0',
+    title: 'Thu Đợi',
+    artist: 'Wren Evans và itsnk',
+    durationMs: 311000,
+    source: 'YOUTUBE'
+  });
+  // Either genuine Apple Motion cover (MOTION) or null — NEVER a fake fan MV!
+  if (res !== null) {
+    assert.equal(res.badgeLabel, 'MOTION', `Expected MOTION or null for Thu Đợi, got ${JSON.stringify(res)}`);
+  }
 });
 
 test('lyricsService parses and sorts synced LRC lines', () => {

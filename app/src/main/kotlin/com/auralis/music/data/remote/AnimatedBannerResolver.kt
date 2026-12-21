@@ -37,11 +37,12 @@ data class AnimatedBannerMedia(
 )
 
 /**
- * 3-Tier Flagship Animated Cover / MV Banner Resolver:
- *  1) Direct YouTube Official MV (lip-synced 720p/480p H.264) when playing an MV directly
- *  2) Apple Music Animated Motion Cover (bespoke 3:4 portrait / 1:1 HLS looping studio artwork)
- *  3) Paired Official YouTube MV (looping canvas highlight past dark intro logos) for "- Topic" audio tracks
- *  4) Graceful null fallback -> Now Playing displays crisp 1200px HD cover with subtle cinema breathing drift
+ * Zero-Hallucination 3-Tier Animated Cover / Official MV Resolver:
+ *  1) Direct YouTube Official MV (lip-synced 720p/480p H.264) when playing an Official MV directly
+ *  2) Apple Music Animated Motion Cover (3:4 portrait / 1:1 HLS looping studio artwork)
+ *  3) Strictly verified Paired Official YouTube MV (must carry Official MV cue, belong to the real
+ *     credited artist's channel, match title/duration, and contain zero cover/rock/remix/lyric noise)
+ *  4) Clean null fallback -> Now Playing displays crisp 1200px HD album art without inventing fake MVs.
  */
 class AnimatedBannerResolver(
     baseHttpClient: OkHttpClient,
@@ -69,48 +70,107 @@ class AnimatedBannerResolver(
 
         private val APPLE_M3U8_REGEX =
             Regex("""https://mvod\.itunes\.apple\.com/[^\s"'\\<>]+\.m3u8""", RegexOption.IGNORE_CASE)
-        private val MV_TITLE_HINT_REGEX =
-            Regex("""\b(official\s*(music\s*)?video|official\s*mv|mv\s*official|m/v|\bmv\b|visualizer)\b""", RegexOption.IGNORE_CASE)
-        private val NOISE_TITLE_REGEX =
-            Regex("""\b(karaoke|cover|sped\s*up|slowed|reverb|nightcore|8d|1\s*hour|reaction|guitar\s*tutorial|piano\s*tutorial)\b""", RegexOption.IGNORE_CASE)
+        private val OFFICIAL_MV_CUE_REGEX =
+            Regex("""\b(official\s*(music\s*)?video|official\s*mv|mv\s*official|m/v|\bmv\b)\b""", RegexOption.IGNORE_CASE)
+        private val STRICT_NOISE_REGEX = Regex(
+            """\b(karaoke|cover|rock|metal|remix|mashup|sped\s*up|slowed|reverb|nightcore|8d|lofi|lo-fi|acoustic|piano|guitar|violin|drum|live|fancam|stage|concert|reaction|tutorial|non-official|unofficial|fanmade|fan\s*made|fan\s*video|amv|vietsub|engsub|lyric|lyrics|1\s*hour|loop|edit|tiktok|shorts|parody|tribute|beat|instrumental|ai\s*(cover|rock|version|music)|version|ver\.)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        private val FAN_CHANNEL_REGEX = Regex(
+            """\b(karaoke|cover|slowed|reverb|nightcore|remix|lyrics|vietsub|engsub|fanmade|edits|radio|beats|instrumental|ai\s*music)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        private val ARTIST_SPLIT_REGEX = Regex(
+            """(,|&|/|•|\s+x\s+|\s+feat\.?\s+|\s+ft\.?\s+|\s+và\s+|\s+cùng với\s+|\s+với\s+)""",
+            RegexOption.IGNORE_CASE
+        )
         private val PAREN_CLEAN_REGEX =
             Regex("""[\(\[\{][^)\]\}]*(official|audio|lyric|lyrics|mv|m/v|video|hd|4k|prod\.|feat\.|ft\.)[^)\]\}]*[\)\]\}]""", RegexOption.IGNORE_CASE)
 
         fun normalizeForMatch(raw: String): String {
             val decomposed = Normalizer.normalize(raw.lowercase(), Normalizer.Form.NFD)
-            val stripped = decomposed
+            return decomposed
                 .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
                 .replace('đ', 'd')
                 .replace(Regex("[^a-z0-9\\s]"), " ")
                 .replace(Regex("\\s+"), " ")
                 .trim()
-            return stripped
         }
 
         fun cleanTitleForSearch(title: String): String {
             return title
                 .replace(PAREN_CLEAN_REGEX, " ")
-                .replace(Regex("""\s*-\s*(official|mv|music video|lyric video).*$""", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("""\s*[-|]\s*(official|mv|music video|lyric video|lyrics).*$""", RegexOption.IGNORE_CASE), "")
                 .replace(Regex("\\s+"), " ")
                 .trim()
                 .ifBlank { title.trim() }
         }
 
-        fun cleanArtistForSearch(artist: String): String {
+        fun splitCreditedArtists(artist: String): List<String> {
             return artist
-                .removeSuffix(" - Topic")
-                .removeSuffix(" Official")
-                .split(",", "&", " x ", " X ", " feat.", " ft.")
-                .firstOrNull()
-                ?.trim()
-                .orEmpty()
+                .replace(Regex(" - Topic$", RegexOption.IGNORE_CASE), "")
+                .split(ARTIST_SPLIT_REGEX)
+                .map {
+                    it.replace(Regex("\\s+official$", RegexOption.IGNORE_CASE), "")
+                        .replace(Regex("vevo$", RegexOption.IGNORE_CASE), "")
+                        .trim()
+                }
+                .filter { seg ->
+                    val norm = normalizeForMatch(seg)
+                    norm.length >= 2 && norm != "auralis" && norm != "unknown artist" && norm != "various artists"
+                }
         }
 
-        /**
-         * Extracts Apple Music animated cover HLS `.m3u8` URLs from an Apple Music album HTML page.
-         * Prioritizes the 3:4 tall portrait motion artwork (`motionDetailTall` / `width":2048`)
-         * crafted specifically for full-bleed mobile Now Playing screens over the 1:1 square loop.
-         */
+        fun cleanArtistForSearch(artist: String): String =
+            splitCreditedArtists(artist).firstOrNull().orEmpty()
+
+        private fun channelMatchesAnyCreditedArtist(creditedArtists: List<String>, candidateChannel: String): Boolean {
+            if (creditedArtists.isEmpty()) return false
+            val normChan = normalizeForMatch(candidateChannel)
+            if (normChan.isBlank()) return false
+            val compactChan = normChan.replace(" ", "")
+
+            return creditedArtists.any { artist ->
+                val normArt = normalizeForMatch(artist)
+                if (normArt.length < 2) return@any false
+                val compactArt = normArt.replace(" ", "")
+                if (normChan.contains(normArt) || compactChan.contains(compactArt)) return@any true
+                val artTokens = normArt.split(" ").filter { it.length >= 2 }
+                artTokens.size >= 2 && artTokens.all { normChan.contains(it) }
+            }
+        }
+
+        private fun titleMatchesStrict(targetTitle: String, candidateTitle: String): Boolean {
+            val normTarget = normalizeForMatch(cleanTitleForSearch(targetTitle))
+            val normCand = normalizeForMatch(candidateTitle)
+            if (normTarget.isBlank() || normCand.isBlank()) return false
+
+            val tokens = normTarget.split(" ").filter { it.length >= 2 }
+            if (tokens.isEmpty()) return normCand.contains(normTarget)
+
+            val matched = tokens.count { normCand.contains(it) }
+            val requiredRatio = if (tokens.size <= 3) 1.0f else 0.85f
+            return matched.toFloat() / tokens.size.toFloat() >= requiredRatio
+        }
+
+        private fun hasDisallowedNoise(targetTitle: String, candidateTitle: String, candidateChannel: String = ""): Boolean {
+            val normTarget = normalizeForMatch(targetTitle)
+            val combined = "$candidateTitle $candidateChannel"
+            for (m in STRICT_NOISE_REGEX.findAll(combined)) {
+                val normNoise = normalizeForMatch(m.value)
+                if (normNoise.isNotBlank() && !normTarget.contains(normNoise)) {
+                    return true
+                }
+            }
+            if (candidateChannel.isNotBlank() &&
+                FAN_CHANNEL_REGEX.containsMatchIn(candidateChannel) &&
+                !FAN_CHANNEL_REGEX.containsMatchIn(targetTitle)
+            ) {
+                return true
+            }
+            return false
+        }
+
         fun extractPreferredAppleMotionUrl(html: String): String? {
             val matches = APPLE_M3U8_REGEX.findAll(html).toList()
             if (matches.isEmpty()) return null
@@ -137,8 +197,7 @@ class AnimatedBannerResolver(
         }
 
         /**
-         * Verifies that a candidate MV / iTunes track actually matches the playing song
-         * (prevents showing unrelated videos, karaoke tracks, or random covers).
+         * Strict matcher for Apple Music catalog songs & exact artist verification.
          */
         fun isStrongTrackMatch(
             targetTitle: String,
@@ -146,34 +205,44 @@ class AnimatedBannerResolver(
             candidateTitle: String,
             candidateArtist: String
         ): Boolean {
-            val normTargetTitle = normalizeForMatch(cleanTitleForSearch(targetTitle))
-            val normCandTitle = normalizeForMatch(candidateTitle)
-            if (normTargetTitle.isBlank() || normCandTitle.isBlank()) return false
+            if (!titleMatchesStrict(targetTitle, candidateTitle)) return false
+            if (hasDisallowedNoise(targetTitle, candidateTitle, candidateArtist)) return false
+            val credited = splitCreditedArtists(targetArtist)
+            if (credited.isEmpty()) return false
+            return channelMatchesAnyCreditedArtist(credited, candidateArtist)
+        }
 
-            // Reject karaoke / cover / sped-up / tutorial unless the user's own track asks for it
-            if (NOISE_TITLE_REGEX.containsMatchIn(candidateTitle) &&
-                !NOISE_TITLE_REGEX.containsMatchIn(targetTitle)
-            ) {
-                return false
-            }
+        /**
+         * Zero-hallucination verifier for paired YouTube Official MVs:
+         * requires explicit Official MV cue, real artist channel ownership, zero cover/rock/remix/lyric
+         * noise, and realistic duration match — returns false otherwise so we never fake an MV.
+         */
+        fun isStrictOfficialMvMatch(
+            targetTitle: String,
+            targetArtist: String,
+            candidateTitle: String,
+            candidateChannel: String,
+            targetDurationMs: Long = 0L,
+            candidateDurationSec: Long = 0L
+        ): Boolean {
+            if (!titleMatchesStrict(targetTitle, candidateTitle)) return false
+            if (hasDisallowedNoise(targetTitle, candidateTitle, candidateChannel)) return false
+            if (!OFFICIAL_MV_CUE_REGEX.containsMatchIn(candidateTitle)) return false
 
-            val titleTokens = normTargetTitle.split(" ").filter { it.length >= 2 }
-            val titleHit = if (titleTokens.isEmpty()) {
-                normCandTitle.contains(normTargetTitle)
-            } else {
-                val matched = titleTokens.count { normCandTitle.contains(it) }
-                matched.toFloat() / titleTokens.size.toFloat() >= 0.65f
-            }
-            if (!titleHit) return false
+            val credited = splitCreditedArtists(targetArtist)
+            if (credited.isEmpty()) return false
+            if (!channelMatchesAnyCreditedArtist(credited, candidateChannel)) return false
 
-            val normTargetArtist = normalizeForMatch(cleanArtistForSearch(targetArtist))
-            if (normTargetArtist.isBlank() || normTargetArtist == "auralis" || normTargetArtist == "unknown artist") {
-                return true
+            if (candidateDurationSec > 0L) {
+                if (candidateDurationSec < 60L || candidateDurationSec > 900L) return false
+                if (targetDurationMs >= 30_000L) {
+                    val targetSec = targetDurationMs / 1000.0
+                    if (candidateDurationSec < targetSec * 0.65 || candidateDurationSec > targetSec * 1.85) {
+                        return false
+                    }
+                }
             }
-            val combinedCand = normalizeForMatch("$candidateTitle $candidateArtist")
-            val artistTokens = normTargetArtist.split(" ").filter { it.length >= 2 }
-            if (artistTokens.isEmpty()) return true
-            return artistTokens.any { combinedCand.contains(it) }
+            return true
         }
     }
 
@@ -193,22 +262,21 @@ class AnimatedBannerResolver(
 
     private suspend fun resolveInternal(track: Track): AnimatedBannerMedia? = coroutineScope {
         val isYtTrack = track.source == TrackSource.YOUTUBE && track.id.length == 11
-        val titleExplicitlyMv = MV_TITLE_HINT_REGEX.containsMatchIn(track.title)
+        val titleExplicitlyMv =
+            OFFICIAL_MV_CUE_REGEX.containsMatchIn(track.title) && !STRICT_NOISE_REGEX.containsMatchIn(track.title)
 
-        // Check direct YouTube video stream (already cached during audio playback = 0ms!)
         val directBackdropDeferred = async {
             if (!isYtTrack) null
             else ytClient.getCachedVideoBackdrop(track.id) ?: ytClient.resolveVideoBackdrop(track.id)
         }
 
-        // Check Apple Music Animated Motion Cover in parallel
         val appleMotionDeferred = async {
             runCatching { resolveAppleMusicMotionCover(track.title, track.displayArtist) }.getOrNull()
         }
 
         val directBackdrop = directBackdropDeferred.await()
 
-        // 1) If playing a direct Official MV whose title explicitly marks MV/Video -> prioritize real lip-synced MV!
+        // 1) Playing a direct Official MV directly -> lip-synced MV
         if (directBackdrop != null && directBackdrop.isLikelyMotionVideo && titleExplicitlyMv) {
             appleMotionDeferred.cancel()
             return@coroutineScope AnimatedBannerMedia(
@@ -222,7 +290,7 @@ class AnimatedBannerResolver(
             )
         }
 
-        // 2) Apple Music bespoke studio Animated Motion Cover (3:4 tall portrait / 1:1 looping artwork)
+        // 2) Apple Music studio Animated Motion Cover (3:4 tall portrait / 1:1 looping artwork)
         val appleUrl = appleMotionDeferred.await()
         if (!appleUrl.isNullOrBlank()) {
             return@coroutineScope AnimatedBannerMedia(
@@ -236,46 +304,60 @@ class AnimatedBannerResolver(
             )
         }
 
-        // 3) Direct YouTube motion video / visualizer / live performance (not a static "- Topic" Art Track!)
+        // 3) Direct YouTube Official MV (verified by real videoDetails title & zero noise)
         if (directBackdrop != null && directBackdrop.isLikelyMotionVideo) {
-            return@coroutineScope AnimatedBannerMedia(
-                trackId = track.id,
-                videoUrl = directBackdrop.url,
-                userAgent = directBackdrop.userAgent,
-                isHls = false,
-                syncToAudio = true,
-                startOffsetMs = 0L,
-                kind = AnimatedBannerKind.YOUTUBE_DIRECT_MV
-            )
+            val realDirectMv = OFFICIAL_MV_CUE_REGEX.containsMatchIn(directBackdrop.videoTitle.ifBlank { track.title }) &&
+                !hasDisallowedNoise(track.title, directBackdrop.videoTitle, directBackdrop.author)
+            if (realDirectMv) {
+                return@coroutineScope AnimatedBannerMedia(
+                    trackId = track.id,
+                    videoUrl = directBackdrop.url,
+                    userAgent = directBackdrop.userAgent,
+                    isHls = false,
+                    syncToAudio = true,
+                    startOffsetMs = 0L,
+                    kind = AnimatedBannerKind.YOUTUBE_DIRECT_MV
+                )
+            }
         }
 
-        // 4) Static "- Topic" Audio Track or Local Track -> find paired Official Music Video on YouTube Music!
+        // 4) Strict Paired Official MV lookup — if no verified Official MV from the real artist exists, return null!
         val cleanTitle = cleanTitleForSearch(track.title)
-        val cleanArtist = cleanArtistForSearch(track.displayArtist)
-        val searchQuery = listOf(cleanTitle, cleanArtist).filter { it.isNotBlank() }.joinToString(" ")
-        if (searchQuery.isBlank()) return@coroutineScope null
+        val primaryArtist = cleanArtistForSearch(track.displayArtist)
+        if (cleanTitle.isBlank() || primaryArtist.isBlank()) return@coroutineScope null
 
+        val searchQuery = "$cleanTitle $primaryArtist Official MV"
         val mvCandidates = runCatching { ytClient.searchMusicVideos(searchQuery, limit = 6) }.getOrDefault(emptyList())
-        val bestMv = mvCandidates.firstOrNull { cand ->
-            cand.id != track.id &&
-                cand.id.length == 11 &&
-                isStrongTrackMatch(track.title, track.displayArtist, cand.title, cand.displayArtist)
-        } ?: return@coroutineScope null
+        for (cand in mvCandidates) {
+            if (cand.id == track.id || cand.id.length != 11) continue
+            if (hasDisallowedNoise(track.title, cand.title, cand.displayArtist)) continue
+            if (!titleMatchesStrict(track.title, cand.title)) continue
 
-        val pairedBackdrop = ytClient.resolveVideoBackdrop(bestMv.id) ?: return@coroutineScope null
-        if (!pairedBackdrop.isLikelyMotionVideo) return@coroutineScope null
+            val pairedBackdrop = ytClient.resolveVideoBackdrop(cand.id) ?: continue
+            if (!pairedBackdrop.isLikelyMotionVideo) continue
 
-        // Skip dark studio intro logos on paired MVs so dynamic motion appears immediately
-        val startOffset = if (pairedBackdrop.durationSec >= 90L) 14_000L else 0L
-        AnimatedBannerMedia(
-            trackId = track.id,
-            videoUrl = pairedBackdrop.url,
-            userAgent = pairedBackdrop.userAgent,
-            isHls = false,
-            syncToAudio = false,
-            startOffsetMs = startOffset,
-            kind = AnimatedBannerKind.YOUTUBE_PAIRED_MV
-        )
+            val verified = isStrictOfficialMvMatch(
+                targetTitle = track.title,
+                targetArtist = track.displayArtist,
+                candidateTitle = pairedBackdrop.videoTitle.ifBlank { cand.title },
+                candidateChannel = pairedBackdrop.author.ifBlank { cand.displayArtist },
+                targetDurationMs = track.durationMs,
+                candidateDurationSec = pairedBackdrop.durationSec
+            )
+            if (!verified) continue
+
+            val startOffset = if (pairedBackdrop.durationSec >= 90L) 14_000L else 0L
+            return@coroutineScope AnimatedBannerMedia(
+                trackId = track.id,
+                videoUrl = pairedBackdrop.url,
+                userAgent = pairedBackdrop.userAgent,
+                isHls = false,
+                syncToAudio = false,
+                startOffsetMs = startOffset,
+                kind = AnimatedBannerKind.YOUTUBE_PAIRED_MV
+            )
+        }
+        null
     }
 
     private fun resolveAppleMusicMotionCover(title: String, artist: String): String? {
@@ -285,7 +367,6 @@ class AnimatedBannerResolver(
         if (query.length < 2) return null
 
         val encoded = URLEncoder.encode(query, "UTF-8")
-        // Search Vietnam catalog first (best for V-Pop), then US catalog fallback
         for (country in listOf("vn", "us")) {
             val url = "https://itunes.apple.com/search?term=$encoded&media=music&entity=song&country=$country&limit=5"
             val body = fetchText(url) ?: continue

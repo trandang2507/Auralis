@@ -47,6 +47,8 @@ data class ResolvedVideoBackdrop(
     val videoId: String,
     val url: String,
     val userAgent: String,
+    val videoTitle: String = "",
+    val author: String = "",
     val width: Int = 0,
     val height: Int = 0,
     val durationSec: Long = 0L,
@@ -922,6 +924,7 @@ class YouTubeMusicClient(
         poToken: com.auralis.music.data.remote.yt.AuralisPoToken?
     ): ResolvedVideoBackdrop? {
         val details = root["videoDetails"]?.jsonObject
+        val videoTitle = details?.get("title")?.jsonPrimitive?.contentOrNull.orEmpty()
         val author = details?.get("author")?.jsonPrimitive?.contentOrNull.orEmpty()
         val desc = details?.get("shortDescription")?.jsonPrimitive?.contentOrNull.orEmpty()
         val musicVideoType = details?.get("musicVideoType")?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -992,6 +995,8 @@ class YouTubeMusicClient(
             videoId = videoId,
             url = finalUrl,
             userAgent = client.userAgent,
+            videoTitle = videoTitle,
+            author = author,
             width = chosen.width,
             height = chosen.height,
             durationSec = durationSec,
