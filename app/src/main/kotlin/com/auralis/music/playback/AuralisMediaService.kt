@@ -43,10 +43,13 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.guava.future
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.io.File
@@ -111,11 +114,83 @@ class AuralisMediaService : MediaLibraryService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var player: ExoPlayer
+    private var standbyPlayer: ExoPlayer? = null
+    private lateinit var sharedMediaSourceFactory: DefaultMediaSourceFactory
+    private lateinit var sharedAudioAttributes: AudioAttributes
     private var mediaLibrarySession: MediaLibrarySession? = null
     private val audioEffects = AudioEffectsController()
     @Volatile private var cachedAudioQuality: AudioQualityPref = AudioQualityPref.HIGH
+    @Volatile private var crossfadeEnabled: Boolean = false
+    @Volatile private var crossfadeDurationSec: Int = CrossfadeMath.DEFAULT_SECONDS
     @Volatile private var favoriteIdSet: Set<String> = emptySet()
     private var announcedAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+
+    // Dual-deck equal-power crossfade state
+    private var crossfadeMonitorJob: Job? = null
+    private var crossfadeRampJob: Job? = null
+    private var isCrossfading: Boolean = false
+    private var suppressNextTransitionCancel: Boolean = false
+    private var armedNextMediaId: String? = null
+    private var armedNextIndex: Int = C.INDEX_UNSET
+    private var armedQueueCount: Int = 0
+    private var lastCrossfadeSourceTrackKey: String? = null
+
+    private val primaryPlayerListener = object : Player.Listener {
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            activeAudioSessionId = audioSessionId
+            audioEffects.attachToSession(audioSessionId)
+            announceAudioEffectSession(audioSessionId)
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying && player.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
+                activeAudioSessionId = player.audioSessionId
+                audioEffects.attachToSession(player.audioSessionId)
+                announceAudioEffectSession(player.audioSessionId)
+            }
+            if (!isPlaying && isCrossfading) {
+                cancelActiveCrossfade()
+            }
+            broadcastWidgetState()
+            broadcastSystemMusicState(metaChanged = false)
+        }
+
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+            disarmStandbyDeck()
+            updateSystemNotificationButtons()
+        }
+
+        override fun onRepeatModeChanged(repeatMode: Int) {
+            disarmStandbyDeck()
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int
+        ) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK && isCrossfading) {
+                cancelActiveCrossfade()
+            }
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (suppressNextTransitionCancel) {
+                suppressNextTransitionCancel = false
+            } else {
+                if (isCrossfading) cancelActiveCrossfade()
+                disarmStandbyDeck()
+            }
+            mediaItem?.mediaId?.let { id ->
+                serviceScope.launch(Dispatchers.IO) {
+                    runCatching { appContainer.database.dao().recordPlay(id) }
+                }
+            }
+            updateSystemNotificationButtons()
+            broadcastWidgetState()
+            broadcastSystemMusicState(metaChanged = true)
+        }
+    }
 
     private val appContainer
         get() = (application as AuralisApp).container
@@ -222,63 +297,15 @@ class AuralisMediaService : MediaLibraryService() {
             }
         }
 
-        // Fast-start LoadControl inspired by Mochy-Music: starts audio in ~800ms instead of ExoPlayer's 2500ms default
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                /* minBufferMs = */ 15_000,
-                /* maxBufferMs = */ 50_000,
-                /* bufferForPlaybackMs = */ 800,
-                /* bufferForPlaybackAfterRebufferMs = */ 1_500
-            )
-            .setTargetBufferBytes(6 * 1024 * 1024)
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .build()
-
-        val audioAttributes = AudioAttributes.Builder()
+        sharedMediaSourceFactory = DefaultMediaSourceFactory(resolvingFactory)
+        sharedAudioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        player = ExoPlayer.Builder(this)
-            .setLoadControl(loadControl)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(resolvingFactory))
-            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
-            .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_NETWORK)
-            .build()
-
-        player.addListener(object : Player.Listener {
-            override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                activeAudioSessionId = audioSessionId
-                audioEffects.attachToSession(audioSessionId)
-                announceAudioEffectSession(audioSessionId)
-            }
-
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying && player.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
-                    activeAudioSessionId = player.audioSessionId
-                    audioEffects.attachToSession(player.audioSessionId)
-                    announceAudioEffectSession(player.audioSessionId)
-                }
-                broadcastWidgetState()
-                broadcastSystemMusicState(metaChanged = false)
-            }
-
-            override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
-                updateSystemNotificationButtons()
-            }
-
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                mediaItem?.mediaId?.let { id ->
-                    serviceScope.launch(Dispatchers.IO) {
-                        runCatching { appContainer.database.dao().recordPlay(id) }
-                    }
-                }
-                updateSystemNotificationButtons()
-                broadcastWidgetState()
-                broadcastSystemMusicState(metaChanged = true)
-            }
-        })
+        player = buildAudioDeck(handleAudioFocus = true)
+        player.addListener(primaryPlayerListener)
+        startCrossfadeMonitor()
 
         // Keep favorite heart icon on Origin Island / Lock Screen / System Media Card live-synced with Room DB
         serviceScope.launch {
@@ -288,11 +315,18 @@ class AuralisMediaService : MediaLibraryService() {
             }
         }
 
-        // Keep quality, EQ, Bass & playback speed synced reactively without blocking ExoPlayer threads
+        // Keep quality, crossfade, EQ, Bass & playback speed synced reactively without blocking ExoPlayer threads
         serviceScope.launch {
             var appliedInitial = false
             appContainer.preferences.preferencesFlow.collect { prefs ->
                 cachedAudioQuality = prefs.audioQuality
+                val prevCrossfade = crossfadeEnabled
+                crossfadeEnabled = prefs.crossfadeEnabled
+                crossfadeDurationSec = CrossfadeMath.clampSeconds(prefs.crossfadeDurationSec)
+                if (prevCrossfade && !crossfadeEnabled) {
+                    cancelActiveCrossfade()
+                    disarmStandbyDeck()
+                }
                 if (!appliedInitial) {
                     appliedInitial = true
                     audioEffects.applyPreset(prefs.eqPreset)
@@ -485,9 +519,15 @@ class AuralisMediaService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        crossfadeMonitorJob?.cancel()
+        crossfadeRampJob?.cancel()
         closeAudioEffectSession()
         activeAudioSessionId = C.AUDIO_SESSION_ID_UNSET
         audioEffects.release()
+        runCatching {
+            standbyPlayer?.release()
+            standbyPlayer = null
+        }
         mediaLibrarySession?.run {
             player.release()
             release()
@@ -495,6 +535,222 @@ class AuralisMediaService : MediaLibraryService() {
         }
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    /**
+     * Builds an ExoPlayer audio deck sharing our fast-start LoadControl and YouTube/local
+     * ResolvingDataSource + 128MB SimpleCache pipeline.
+     */
+    private fun buildAudioDeck(handleAudioFocus: Boolean): ExoPlayer {
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 15_000,
+                /* maxBufferMs = */ 50_000,
+                /* bufferForPlaybackMs = */ 800,
+                /* bufferForPlaybackAfterRebufferMs = */ 1_500
+            )
+            .setTargetBufferBytes(6 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
+        return ExoPlayer.Builder(this)
+            .setLoadControl(loadControl)
+            .setMediaSourceFactory(sharedMediaSourceFactory)
+            .setAudioAttributes(sharedAudioAttributes, handleAudioFocus)
+            .setHandleAudioBecomingNoisy(handleAudioFocus)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
+    }
+
+    private fun ensureStandbyDeck(): ExoPlayer {
+        standbyPlayer?.let { return it }
+        return buildAudioDeck(handleAudioFocus = false).also { standbyPlayer = it }
+    }
+
+    private fun disarmStandbyDeck() {
+        armedNextMediaId = null
+        armedNextIndex = C.INDEX_UNSET
+        armedQueueCount = 0
+        if (!isCrossfading) {
+            standbyPlayer?.let { deck ->
+                runCatching {
+                    deck.playWhenReady = false
+                    deck.stop()
+                    deck.clearMediaItems()
+                    deck.volume = 0f
+                }
+            }
+        }
+    }
+
+    private fun cancelActiveCrossfade() {
+        crossfadeRampJob?.cancel()
+        crossfadeRampJob = null
+        isCrossfading = false
+        if (::player.isInitialized) {
+            player.volume = 1f
+        }
+        standbyPlayer?.let { deck ->
+            runCatching {
+                deck.volume = 0f
+                deck.playWhenReady = false
+                deck.stop()
+                deck.clearMediaItems()
+            }
+        }
+        armedNextMediaId = null
+        armedNextIndex = C.INDEX_UNSET
+        armedQueueCount = 0
+    }
+
+    private fun startCrossfadeMonitor() {
+        crossfadeMonitorJob?.cancel()
+        crossfadeMonitorJob = serviceScope.launch {
+            while (isActive) {
+                if (!crossfadeEnabled || isCrossfading || !player.isPlaying) {
+                    delay(300L)
+                    continue
+                }
+
+                val duration = player.duration
+                val position = player.currentPosition
+                val effectiveMs = CrossfadeMath.computeEffectiveCrossfadeMs(duration, crossfadeDurationSec)
+                val nextIdx = player.nextMediaItemIndex
+
+                if (effectiveMs <= 0L ||
+                    player.repeatMode == Player.REPEAT_MODE_ONE ||
+                    nextIdx == C.INDEX_UNSET ||
+                    nextIdx < 0 ||
+                    nextIdx >= player.mediaItemCount
+                ) {
+                    disarmStandbyDeck()
+                    delay(350L)
+                    continue
+                }
+
+                val remaining = duration - position
+                val nextItem = player.getMediaItemAt(nextIdx)
+                val currentKey = "${player.currentMediaItemIndex}_${player.currentMediaItem?.mediaId}"
+
+                if (!CrossfadeMath.shouldPreArm(remaining, effectiveMs)) {
+                    if (armedNextMediaId != null && remaining > effectiveMs + CrossfadeMath.PRE_ARM_LEAD_MS + 2_500L) {
+                        disarmStandbyDeck()
+                    }
+                    delay(if (remaining > effectiveMs + 15_000L) 400L else 120L)
+                    continue
+                }
+
+                // Pre-arm standby deck with the full queue starting at nextIdx so Song B buffers to STATE_READY early
+                if (armedNextMediaId != nextItem.mediaId ||
+                    armedNextIndex != nextIdx ||
+                    armedQueueCount != player.mediaItemCount
+                ) {
+                    val deck = ensureStandbyDeck()
+                    val queueItems = (0 until player.mediaItemCount).map { idx -> player.getMediaItemAt(idx) }
+                    deck.setAudioAttributes(sharedAudioAttributes, /* handleAudioFocus = */ false)
+                    deck.volume = 0f
+                    deck.playWhenReady = false
+                    deck.repeatMode = player.repeatMode
+                    deck.shuffleModeEnabled = player.shuffleModeEnabled
+                    deck.playbackParameters = player.playbackParameters
+                    deck.setMediaItems(queueItems, nextIdx, 0L)
+                    deck.prepare()
+                    armedNextMediaId = nextItem.mediaId
+                    armedNextIndex = nextIdx
+                    armedQueueCount = queueItems.size
+                }
+
+                // Trigger seamless dual-deck equal-power swap once inside crossfade window & Song B is buffered
+                val readyDeck = standbyPlayer
+                if (CrossfadeMath.shouldTriggerSwap(remaining, effectiveMs) &&
+                    readyDeck != null &&
+                    readyDeck.playbackState == Player.STATE_READY &&
+                    lastCrossfadeSourceTrackKey != currentKey
+                ) {
+                    lastCrossfadeSourceTrackKey = currentKey
+                    executeDualDeckCrossfade(
+                        incomingDeck = readyDeck,
+                        crossfadeMs = remaining.coerceIn(1_000L, effectiveMs)
+                    )
+                    delay(150L)
+                } else {
+                    delay(60L)
+                }
+            }
+        }
+    }
+
+    /**
+     * Performs a true zero-seam dual-deck equal-power crossfade:
+     *  - Outgoing deck keeps playing Song A continuously without seeking, fading along cos(π/2 * t).
+     *  - Incoming deck (already buffered to STATE_READY at 0:00) takes over MediaLibrarySession & AudioFocus,
+     *    fading Song B along sin(π/2 * t) for constant studio loudness.
+     */
+    private fun executeDualDeckCrossfade(incomingDeck: ExoPlayer, crossfadeMs: Long) {
+        val outgoingDeck = player
+        isCrossfading = true
+        armedNextMediaId = null
+        armedNextIndex = C.INDEX_UNSET
+        armedQueueCount = 0
+
+        // Hand off AudioFocus cleanly before starting incomingDeck so Android never pauses outgoingDeck
+        outgoingDeck.setAudioAttributes(sharedAudioAttributes, /* handleAudioFocus = */ false)
+        outgoingDeck.setHandleAudioBecomingNoisy(false)
+        outgoingDeck.removeListener(primaryPlayerListener)
+
+        incomingDeck.setAudioAttributes(sharedAudioAttributes, /* handleAudioFocus = */ true)
+        incomingDeck.setHandleAudioBecomingNoisy(true)
+        incomingDeck.volume = 0f
+        suppressNextTransitionCancel = true
+        incomingDeck.addListener(primaryPlayerListener)
+
+        // Swap primary deck & rebind MediaLibrarySession seamlessly (keeps same session token & Origin Island!)
+        player = incomingDeck
+        standbyPlayer = outgoingDeck
+        mediaLibrarySession?.setPlayer(incomingDeck)
+
+        incomingDeck.play()
+
+        // Sync audio effects, Room play history, Origin Island & widget to incoming Song B immediately
+        if (incomingDeck.audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
+            activeAudioSessionId = incomingDeck.audioSessionId
+            audioEffects.attachToSession(incomingDeck.audioSessionId)
+            announceAudioEffectSession(incomingDeck.audioSessionId)
+        }
+        incomingDeck.currentMediaItem?.mediaId?.let { id ->
+            serviceScope.launch(Dispatchers.IO) {
+                runCatching { appContainer.database.dao().recordPlay(id) }
+            }
+        }
+        updateSystemNotificationButtons()
+        broadcastWidgetState()
+        broadcastSystemMusicState(metaChanged = true)
+
+        crossfadeRampJob?.cancel()
+        crossfadeRampJob = serviceScope.launch {
+            val startTime = android.os.SystemClock.elapsedRealtime()
+            try {
+                while (isActive && isCrossfading) {
+                    val elapsed = android.os.SystemClock.elapsedRealtime() - startTime
+                    val progress = (elapsed.toFloat() / crossfadeMs.toFloat()).coerceIn(0f, 1f)
+                    val (outVol, inVol) = CrossfadeMath.equalPowerVolumes(progress)
+                    outgoingDeck.volume = outVol
+                    incomingDeck.volume = inVol
+                    if (progress >= 1f) break
+                    delay(30L)
+                }
+            } finally {
+                incomingDeck.volume = 1f
+                runCatching {
+                    outgoingDeck.volume = 0f
+                    outgoingDeck.playWhenReady = false
+                    outgoingDeck.stop()
+                    outgoingDeck.clearMediaItems()
+                }
+                isCrossfading = false
+                suppressNextTransitionCancel = false
+                lastCrossfadeSourceTrackKey = null
+            }
+        }
     }
 
     private inner class AuralisLibraryCallback : MediaLibrarySession.Callback {

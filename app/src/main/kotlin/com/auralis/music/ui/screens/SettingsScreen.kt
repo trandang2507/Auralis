@@ -33,17 +33,21 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -79,7 +83,7 @@ import com.auralis.music.ui.effects.HapticCue
 import com.auralis.music.ui.effects.LocalAuralisHaptics
 import com.auralis.music.ui.theme.LocalAuralisColors
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     prefs: UserPreferences,
@@ -98,12 +102,15 @@ fun SettingsScreen(
     onSetEqPreset: (EqPreset) -> Unit,
     onSetBassBoost: (Int) -> Unit,
     onSetPlaybackSpeed: (Float) -> Unit,
+    onSetCrossfadeEnabled: (Boolean) -> Unit = {},
+    onSetCrossfadeDurationSec: (Int) -> Unit = {},
     isCheckingUpdate: Boolean = false,
     onCheckForUpdate: () -> Unit = {}
 ) {
     val ext = LocalAuralisColors.current
     val haptics = LocalAuralisHaptics.current
     var showEditNameDialog by remember { mutableStateOf(false) }
+    var showCrossfadeDurationSheet by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -425,6 +432,88 @@ fun SettingsScreen(
                         )
                     }
                 }
+
+                HorizontalDivider(color = ext.chromeHairline, modifier = Modifier.padding(vertical = 14.dp))
+
+                // True Dual-Deck Equal-Power Crossfade ("Chuyển bài mượt mà (BETA)")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CompareArrows,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f),
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Chuyển bài mượt mà (BETA)",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Chuyển tiếp mượt mà giữa các bài hát bằng cách làm mờ dần bài hát hiện tại trong khi hòa dần bài hát tiếp theo.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ext.subtleText
+                        )
+                    }
+                    Switch(
+                        checked = prefs.crossfadeEnabled,
+                        onCheckedChange = {
+                            haptics.trigger(HapticCue.TOGGLE)
+                            onSetCrossfadeEnabled(it)
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = ext.chipSelectedFg,
+                            checkedTrackColor = ext.chipSelectedBg,
+                            uncheckedThumbColor = ext.subtleText,
+                            uncheckedTrackColor = ext.chipFill,
+                            uncheckedBorderColor = ext.chromeHairline
+                        )
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ext.chipFill)
+                        .clickable {
+                            haptics.trigger(HapticCue.TAP)
+                            showCrossfadeDurationSheet = true
+                        }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Timer,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface.copy(
+                            alpha = if (prefs.crossfadeEnabled) 0.90f else 0.50f
+                        ),
+                        modifier = Modifier.size(21.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Thời gian chuyển bài",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface.copy(
+                                alpha = if (prefs.crossfadeEnabled) 1f else 0.60f
+                            )
+                        )
+                        Text(
+                            text = "${prefs.crossfadeDurationSec}s",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = ext.subtleText
+                        )
+                    }
+                    Icon(Icons.Rounded.ChevronRight, null, tint = ext.subtleText)
+                }
             }
         }
 
@@ -672,6 +761,94 @@ fun SettingsScreen(
                 TextButton(onClick = { showEditNameDialog = false }) { Text("Hủy") }
             }
         )
+    }
+
+    if (showCrossfadeDurationSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showCrossfadeDurationSheet = false },
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp)
+                    .padding(bottom = 32.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Thời gian chuyển bài",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(ext.chipSelectedBg)
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = "${prefs.crossfadeDurationSec}s",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = ext.chipSelectedFg
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Thời lượng hòa âm Equal-Power giữa cuối bài hiện tại và đầu bài tiếp theo (1s – 12s).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ext.subtleText
+                )
+                Spacer(Modifier.height(16.dp))
+                Slider(
+                    value = prefs.crossfadeDurationSec.toFloat(),
+                    onValueChange = { value ->
+                        val sec = kotlin.math.round(value).toInt().coerceIn(1, 12)
+                        if (sec != prefs.crossfadeDurationSec) {
+                            haptics.trigger(HapticCue.TICK)
+                            onSetCrossfadeDurationSec(sec)
+                        }
+                    },
+                    valueRange = 1f..12f,
+                    steps = 10,
+                    colors = SliderDefaults.colors(
+                        thumbColor = ext.chipSelectedBg,
+                        activeTrackColor = ext.chipSelectedBg,
+                        inactiveTrackColor = ext.chipFill
+                    )
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("1s", style = MaterialTheme.typography.labelSmall, color = ext.subtleText)
+                    Text("5s", style = MaterialTheme.typography.labelSmall, color = ext.subtleText)
+                    Text("12s", style = MaterialTheme.typography.labelSmall, color = ext.subtleText)
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(2, 3, 5, 8, 12).forEach { sec ->
+                        SelectablePill(
+                            text = "${sec}s",
+                            selected = prefs.crossfadeDurationSec == sec,
+                            onClick = {
+                                haptics.trigger(HapticCue.TAP)
+                                onSetCrossfadeDurationSec(sec)
+                                if (!prefs.crossfadeEnabled) onSetCrossfadeEnabled(true)
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -566,6 +566,14 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
         }
     }
 
+    fun setCrossfadeEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setCrossfadeEnabled(enabled) }
+    }
+
+    fun setCrossfadeDurationSec(seconds: Int) {
+        viewModelScope.launch { container.preferences.setCrossfadeDurationSec(seconds) }
+    }
+
     // Intent handlers (System Open-With audio, YouTube links, Assistant Voice Search)
     fun handleExternalAudioUri(uri: Uri) {
         viewModelScope.launch {

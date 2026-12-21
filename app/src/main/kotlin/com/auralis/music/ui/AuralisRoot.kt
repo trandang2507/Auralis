@@ -443,6 +443,8 @@ fun AuralisRoot(
                                                 onSetEqPreset = { viewModel.setEqPreset(it) },
                                                 onSetBassBoost = { viewModel.setBassBoost(it) },
                                                 onSetPlaybackSpeed = { viewModel.setPlaybackSpeed(it) },
+                                                onSetCrossfadeEnabled = { viewModel.setCrossfadeEnabled(it) },
+                                                onSetCrossfadeDurationSec = { viewModel.setCrossfadeDurationSec(it) },
                                                 isCheckingUpdate = updateState.phase == com.auralis.music.update.UpdateDownloadPhase.CHECKING,
                                                 onCheckForUpdate = { viewModel.checkForUpdate(manual = true) }
                                             )

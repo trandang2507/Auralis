@@ -39,6 +39,8 @@ data class UserPreferences(
     val eqPreset: EqPreset = EqPreset.AURORA_WIDE,
     val bassBoostStrength: Int = 250,
     val playbackSpeed: Float = 1.0f,
+    val crossfadeEnabled: Boolean = false,
+    val crossfadeDurationSec: Int = 5,
     val recentSearches: List<String> = emptyList()
 )
 
@@ -60,6 +62,8 @@ class PreferencesRepository(private val context: Context) {
         val EQ_PRESET = stringPreferencesKey("eq_preset")
         val BASS_BOOST = intPreferencesKey("bass_boost")
         val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
+        val CROSSFADE_ENABLED = booleanPreferencesKey("crossfade_enabled")
+        val CROSSFADE_DURATION_SEC = intPreferencesKey("crossfade_duration_sec")
         val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
     }
 
@@ -102,6 +106,8 @@ class PreferencesRepository(private val context: Context) {
                 ?: EqPreset.AURORA_WIDE,
             bassBoostStrength = (prefs[Keys.BASS_BOOST] ?: 250).coerceIn(0, 1000),
             playbackSpeed = (prefs[Keys.PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 2.0f),
+            crossfadeEnabled = prefs[Keys.CROSSFADE_ENABLED] ?: false,
+            crossfadeDurationSec = (prefs[Keys.CROSSFADE_DURATION_SEC] ?: 5).coerceIn(1, 12),
             recentSearches = prefs[Keys.RECENT_SEARCHES]
                 ?.split("\u001F")
                 ?.filter { it.isNotBlank() }
@@ -173,6 +179,14 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setPlaybackSpeed(speed: Float) {
         context.auralisDataStore.edit { it[Keys.PLAYBACK_SPEED] = speed.coerceIn(0.5f, 2.0f) }
+    }
+
+    suspend fun setCrossfadeEnabled(enabled: Boolean) {
+        context.auralisDataStore.edit { it[Keys.CROSSFADE_ENABLED] = enabled }
+    }
+
+    suspend fun setCrossfadeDurationSec(seconds: Int) {
+        context.auralisDataStore.edit { it[Keys.CROSSFADE_DURATION_SEC] = seconds.coerceIn(1, 12) }
     }
 
     suspend fun addRecentSearch(query: String) {

@@ -1,23 +1,23 @@
 {
-    "latestVersionCode":  230,
-    "latestVersionName":  "2.3.0",
-    "minRequiredVersionCode":  230,
+    "latestVersionCode":  240,
+    "latestVersionName":  "2.4.0",
+    "minRequiredVersionCode":  240,
     "forceUpdateWhenOnline":  true,
-    "changelog":  "• Ưu tiên hiển thị Banner động (Apple Music Motion Cover 3:4) \u0026 MV chính thức tắt tiếng trên cả Màn hình phát nhạc và Hero trang Khám phá\n• Tự động đồng bộ khung hình theo nhịp bài hát cho MV, kèm hiệu ứng Ken Burns dịu nhẹ cho ảnh bìa tĩnh\n• Thêm nút pill MOTION / MV chạm đổi nhanh ngay bên cạnh nhãn OPUS và công tắc bật/tắt trong Cài đặt",
-    "apkUrl":  "https://github.com/trandang2507/Auralis/releases/download/v2.3.0/Auralis-v2.3.0.apk",
-    "sha256":  "308befd98c3fca6ec04d7e3b7b27ed7b0bec7ee50735aa7cd6dc43ac1915cbe3",
-    "sizeBytes":  18513005,
+    "changelog":  "• Thêm chế độ Chuyển bài mượt mà (BETA) dùng lõi hòa âm 2 deck Equal-Power (cos/sin giữ âm lượng đều không bị hụt tiếng ở giữa)\n• Tùy chỉnh Thời gian chuyển bài từ 1s đến 12s (mặc định 5s) ngay trong Cài đặt → Âm thanh \u0026 Equalizer Hi-Fi\n• Tự động pre-buffer bài tiếp theo trước 5.5s, giữ liền mạch Đảo Origin / Màn hình khóa / EQ và tự ngắt sạch khi tạm dừng hoặc tua tay",
+    "apkUrl":  "https://github.com/trandang2507/Auralis/releases/download/v2.4.0/Auralis-v2.4.0.apk",
+    "sha256":  "252f927e595aa60aeaa60be996d83e0cab38ade147af7412fcd9c87b7f4a6b5b",
+    "sizeBytes":  18529389,
     "apk":  {
                 "originos":  {
-                                 "url":  "https://github.com/trandang2507/Auralis/releases/download/v2.3.0/Auralis-v2.3.0.apk",
-                                 "sha256":  "308befd98c3fca6ec04d7e3b7b27ed7b0bec7ee50735aa7cd6dc43ac1915cbe3",
-                                 "sizeBytes":  18513005
+                                 "url":  "https://github.com/trandang2507/Auralis/releases/download/v2.4.0/Auralis-v2.4.0.apk",
+                                 "sha256":  "252f927e595aa60aeaa60be996d83e0cab38ade147af7412fcd9c87b7f4a6b5b",
+                                 "sizeBytes":  18529389
                              },
                 "standard":  {
-                                 "url":  "https://github.com/trandang2507/Auralis/releases/download/v2.3.0/Auralis-v2.3.0.apk",
-                                 "sha256":  "308befd98c3fca6ec04d7e3b7b27ed7b0bec7ee50735aa7cd6dc43ac1915cbe3",
-                                 "sizeBytes":  18513005
+                                 "url":  "https://github.com/trandang2507/Auralis/releases/download/v2.4.0/Auralis-v2.4.0.apk",
+                                 "sha256":  "252f927e595aa60aeaa60be996d83e0cab38ade147af7412fcd9c87b7f4a6b5b",
+                                 "sizeBytes":  18529389
                              }
             },
-    "fallbackUrl":  "https://github.com/trandang2507/Auralis/releases/tag/v2.3.0"
+    "fallbackUrl":  "https://github.com/trandang2507/Auralis/releases/tag/v2.4.0"
 }
