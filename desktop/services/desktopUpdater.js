@@ -4,10 +4,17 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 
 const MANIFEST_URL = 'https://raw.githubusercontent.com/trandang2507/Auralis/main/desktop-version.json';
 const RELEASES_URL = 'https://github.com/trandang2507/Auralis/releases';
+const SELF_UPDATE_TASK_NAME = 'AuralisDesktopSelfUpdate';
+
+function getWindowsPowerShellPath() {
+  const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+  const full = path.join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  return fs.existsSync(full) ? full : 'powershell.exe';
+}
 
 function compareSemver(a, b) {
   const pa = String(a || '0.0.0').replace(/^v/i, '').split('.').map((n) => Number.parseInt(n, 10) || 0);
@@ -181,38 +188,70 @@ function escapePsSingle(str) {
   return String(str || '').replace(/'/g, "''");
 }
 
-function buildUpdateHandoffScript({ downloadedPath, isPortable, targetPortablePath, installedExePath, currentPid }) {
+function buildUpdateHandoffScript({
+  downloadedPath,
+  isPortable,
+  targetPortablePath,
+  installedExePath,
+  currentPid,
+  taskName = SELF_UPDATE_TASK_NAME
+}) {
   const dl = escapePsSingle(downloadedPath);
   const pid = Number(currentPid) || 0;
+  const tName = escapePsSingle(taskName);
+  const logPath = escapePsSingle(path.join(path.dirname(downloadedPath || os.tmpdir()), 'last-update.log'));
+
+  const taskCleanupLines = [
+    'try {',
+    '  $svc = New-Object -ComObject Schedule.Service',
+    '  $svc.Connect()',
+    `  $svc.GetFolder('\\').DeleteTask('${tName}', 0)`,
+    '} catch {}'
+  ];
 
   if (isPortable && targetPortablePath) {
     const target = escapePsSingle(targetPortablePath);
     return [
       "$ErrorActionPreference = 'SilentlyContinue'",
+      `$log = '${logPath}'`,
       `$pidToWait = ${pid}`,
       `$src = '${dl}'`,
       `$dst = '${target}'`,
-      'for ($i = 0; $i -lt 60; $i++) {',
+      `$tmpDst = "$dst.updating"`,
+      '"[$(Get-Date -Format s)] START portable pid=$pidToWait src=$src dst=$dst" | Out-File -LiteralPath $log -Encoding UTF8',
+      'for ($i = 0; $i -lt 80; $i++) {',
       '  if ($pidToWait -gt 0 -and -not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) { break }',
-      '  Start-Sleep -Milliseconds 350',
+      '  Start-Sleep -Milliseconds 250',
       '}',
-      'Start-Sleep -Milliseconds 800',
+      '# Also wait for the NSIS Portable outer stub (which shares the target filename) to exit and unlock $dst',
+      'Start-Sleep -Milliseconds 900',
       '$replaced = $false',
-      'for ($retry = 0; $retry -lt 25; $retry++) {',
+      'for ($retry = 0; $retry -lt 40; $retry++) {',
       '  try {',
-      '    Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop',
+      '    Copy-Item -LiteralPath $src -Destination $tmpDst -Force -ErrorAction Stop',
+      '    Move-Item -LiteralPath $tmpDst -Destination $dst -Force -ErrorAction Stop',
       '    $replaced = $true',
       '    break',
       '  } catch {',
-      '    Start-Sleep -Milliseconds 400',
+      '    Remove-Item -LiteralPath $tmpDst -Force -ErrorAction SilentlyContinue',
+      '    try {',
+      '      Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop',
+      '      $replaced = $true',
+      '      break',
+      '    } catch {',
+      '      Start-Sleep -Milliseconds 350',
+      '    }',
       '  }',
       '}',
       'if ($replaced) {',
+      '  "[$(Get-Date -Format s)] REPLACED_OK dst=$dst" | Out-File -LiteralPath $log -Append -Encoding UTF8',
       '  Remove-Item -LiteralPath $src -Force -ErrorAction SilentlyContinue',
       '  Start-Process -FilePath $dst',
       '} else {',
+      '  "[$(Get-Date -Format s)] REPLACE_FAILED_FALLBACK src=$src" | Out-File -LiteralPath $log -Append -Encoding UTF8',
       '  Start-Process -FilePath $src',
       '}',
+      ...taskCleanupLines,
       'Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue'
     ].join('\r\n');
   }
@@ -220,21 +259,87 @@ function buildUpdateHandoffScript({ downloadedPath, isPortable, targetPortablePa
   const relaunch = escapePsSingle(installedExePath);
   return [
     "$ErrorActionPreference = 'SilentlyContinue'",
+    `$log = '${logPath}'`,
     `$pidToWait = ${pid}`,
     `$installer = '${dl}'`,
     `$appExe = '${relaunch}'`,
-    'for ($i = 0; $i -lt 50; $i++) {',
+    '"[$(Get-Date -Format s)] START nsis pid=$pidToWait installer=$installer" | Out-File -LiteralPath $log -Encoding UTF8',
+    'for ($i = 0; $i -lt 60; $i++) {',
     '  if ($pidToWait -gt 0 -and -not (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue)) { break }',
-    '  Start-Sleep -Milliseconds 300',
+    '  Start-Sleep -Milliseconds 250',
     '}',
-    'Start-Sleep -Milliseconds 500',
+    'Start-Sleep -Milliseconds 600',
     'Start-Process -FilePath $installer -ArgumentList "/S" -Wait',
     'Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue',
     'if ($appExe -and (Test-Path -LiteralPath $appExe)) {',
+    '  "[$(Get-Date -Format s)] NSIS_RELAUNCH app=$appExe" | Out-File -LiteralPath $log -Append -Encoding UTF8',
     '  Start-Process -FilePath $appExe',
     '}',
+    ...taskCleanupLines,
     'Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue'
   ].join('\r\n');
+}
+
+function buildTaskSchedulerLaunchScript({ psExePath, handoffScriptPath, taskName = SELF_UPDATE_TASK_NAME }) {
+  const ps = escapePsSingle(psExePath);
+  const script = escapePsSingle(handoffScriptPath);
+  const tName = escapePsSingle(taskName);
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    '$svc = New-Object -ComObject Schedule.Service',
+    '$svc.Connect()',
+    "$folder = $svc.GetFolder('\\')",
+    '$td = $svc.NewTask(0)',
+    '$td.Settings.Enabled = $true',
+    '$td.Settings.AllowDemandStart = $true',
+    '$td.Settings.Hidden = $true',
+    '$td.Settings.StartWhenAvailable = $true',
+    '$td.Settings.DisallowStartIfOnBatteries = $false',
+    '$td.Settings.StopIfGoingOnBatteries = $false',
+    '$act = $td.Actions.Create(0)',
+    `$act.Path = '${ps}'`,
+    `$act.Arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${script}"'`,
+    `$reg = $folder.RegisterTaskDefinition('${tName}', $td, 6, $null, $null, 3)`,
+    '$reg.Run($null) | Out-Null'
+  ].join('\r\n');
+}
+
+function launchOutOfProcessHandoff(handoffScriptPath, taskName = SELF_UPDATE_TASK_NAME) {
+  const psExe = getWindowsPowerShellPath();
+  // Primary: Windows Task Scheduler COM (runs via svchost outside NSIS Portable's KILL_ON_JOB_CLOSE Job Object!)
+  if (process.platform === 'win32') {
+    const registerScriptPath = path.join(path.dirname(handoffScriptPath), `schedule-auralis-update-${Date.now()}.ps1`);
+    try {
+      const regScript = buildTaskSchedulerLaunchScript({
+        psExePath: psExe,
+        handoffScriptPath,
+        taskName
+      });
+      fs.writeFileSync(registerScriptPath, regScript, 'utf8');
+      execFileSync(
+        psExe,
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', registerScriptPath],
+        { windowsHide: true, timeout: 8000, stdio: 'ignore' }
+      );
+      try { fs.unlinkSync(registerScriptPath); } catch { /* ignore */ }
+      return 'task-scheduler';
+    } catch {
+      try { fs.unlinkSync(registerScriptPath); } catch { /* ignore */ }
+    }
+  }
+
+  // Fallback for environments where Task Scheduler service is disabled
+  const child = spawn(
+    psExe,
+    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', handoffScriptPath],
+    {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true
+    }
+  );
+  child.unref();
+  return 'detached-spawn';
 }
 
 function launchSelfUpdateAndQuit({ downloadedPath, isPortable, currentExePath, onBeforeQuit }) {
@@ -247,25 +352,21 @@ function launchSelfUpdateAndQuit({ downloadedPath, isPortable, currentExePath, o
     isPortable: Boolean(isPortable && targetPortablePath),
     targetPortablePath,
     installedExePath: currentExePath,
-    currentPid: process.pid
+    currentPid: process.pid,
+    taskName: SELF_UPDATE_TASK_NAME
   });
   fs.writeFileSync(scriptPath, script, 'utf8');
 
-  const child = spawn(
-    'powershell.exe',
-    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
-    {
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true
-    }
-  );
-  child.unref();
+  const launcher = launchOutOfProcessHandoff(scriptPath, SELF_UPDATE_TASK_NAME);
 
   if (typeof onBeforeQuit === 'function') {
     setTimeout(() => onBeforeQuit(), 220);
   }
-  return { scriptPath, mode: isPortable && targetPortablePath ? 'portable-inplace' : 'nsis-silent' };
+  return {
+    scriptPath,
+    launcher,
+    mode: isPortable && targetPortablePath ? 'portable-inplace' : 'nsis-silent'
+  };
 }
 
 module.exports = {
@@ -276,5 +377,7 @@ module.exports = {
   computeFileSha256,
   downloadAndVerifyUpdate,
   buildUpdateHandoffScript,
+  buildTaskSchedulerLaunchScript,
+  launchOutOfProcessHandoff,
   launchSelfUpdateAndQuit
 };

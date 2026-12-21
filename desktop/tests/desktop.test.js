@@ -27,6 +27,7 @@ const {
   compareSemver,
   selectUpdateAsset,
   buildUpdateHandoffScript,
+  buildTaskSchedulerLaunchScript,
   detectPortableExecutablePath
 } = require('../services/desktopUpdater');
 const { StreamProxyServer } = require('../services/streamProxy');
@@ -191,8 +192,18 @@ test('desktopUpdater compares semver, picks matching Portable/Setup asset, and b
     installedExePath: 'C:\\Temp\\extract\\Auralis.exe',
     currentPid: 1234
   });
+  assert.match(portScript, /Move-Item -LiteralPath \$tmpDst -Destination \$dst -Force/);
   assert.match(portScript, /Copy-Item -LiteralPath \$src -Destination \$dst -Force/);
   assert.match(portScript, /Start-Process -FilePath \$dst/);
+  assert.match(portScript, /DeleteTask\('AuralisDesktopSelfUpdate', 0\)/);
+
+  const schedScript = buildTaskSchedulerLaunchScript({
+    psExePath: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+    handoffScriptPath: 'C:\\Temp\\apply.ps1'
+  });
+  assert.match(schedScript, /Schedule\.Service/);
+  assert.match(schedScript, /RegisterTaskDefinition\('AuralisDesktopSelfUpdate'/);
+  assert.match(schedScript, /\$reg\.Run\(\$null\)/);
 
   const nsisScript = buildUpdateHandoffScript({
     downloadedPath: 'C:\\Temp\\Setup.exe',
@@ -203,6 +214,7 @@ test('desktopUpdater compares semver, picks matching Portable/Setup asset, and b
   });
   assert.match(nsisScript, /ArgumentList "\/S" -Wait/);
   assert.match(nsisScript, /Start-Process -FilePath \$appExe/);
+  assert.match(nsisScript, /DeleteTask\('AuralisDesktopSelfUpdate', 0\)/);
 });
 
 test('Equal-Power Crossfade obeys constant acoustic power cos^2 + sin^2 = 1', () => {

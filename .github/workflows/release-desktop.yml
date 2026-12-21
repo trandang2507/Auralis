@@ -50,7 +50,8 @@ jobs:
           $ver = $pkg.version
           $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
           $manifest = Get-Content ..\desktop-version.json -Raw | ConvertFrom-Json
-          $notes = $manifest.changelog -replace '\\n', "`n"
+          $tagNotes = (git tag -l --format="%(contents)" $tag | Out-String).Trim()
+          $notes = if ($tagNotes.Length -gt 5) { $tagNotes } else { $manifest.changelog -replace '\\n', "`n" }
 
           $setupFile = Get-Item "dist\Auralis-Desktop-v$ver-Setup.exe"
           $portFile  = Get-Item "dist\Auralis-Desktop-v$ver-Portable.exe"
@@ -89,9 +90,11 @@ jobs:
           git fetch origin main
           git checkout main
           $m = Get-Content desktop-version.json -Raw | ConvertFrom-Json
+          $freshNotes = (Get-Content release-notes-desktop.md -Raw).Trim()
           $m.latestVersion = $ver
           $m.minSupportedVersion = $ver
           $m.releaseTag = $tag
+          if ($freshNotes.Length -gt 5) { $m.changelog = $freshNotes }
           $m.downloadUrl = $setupUrl
           $m.setupUrl = $setupUrl
           $m.portableUrl = $portUrl
