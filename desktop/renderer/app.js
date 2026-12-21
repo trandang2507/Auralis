@@ -307,10 +307,8 @@
     const styleBtn = $('#cinemaStyleSwitch');
     if (styleBtn) {
       styleBtn.classList.toggle('active', s.playerStyle === 'cinema');
-      styleBtn.title =
-        s.playerStyle === 'cinema'
-          ? 'Đang bật nền MV tràn viền (bấm để đổi về Thẻ nổi Studio)'
-          : 'Đang bật Thẻ nổi Studio (bấm để đổi sang nền MV tràn viền)';
+      const lbl = $('#cinStyleLabel');
+      if (lbl) lbl.textContent = s.playerStyle === 'cinema' ? 'Nền MV' : 'Thẻ nổi';
     }
     $('#dockEqBadge').classList.toggle('active', Boolean(s.eqEnabled));
 
@@ -527,11 +525,17 @@
   function updateHeartButtons() {
     const cur = engine?.currentTrack;
     const loved = cur ? isFavorite(cur.id) : false;
-    [$('#dockHeartBtn'), $('#stageHeartBtn'), $('#cinHeartBtn')].forEach((b) => {
+    [$('#dockHeartBtn'), $('#stageHeartBtn')].forEach((b) => {
       if (!b) return;
       b.textContent = loved ? '♥' : '♡';
       b.classList.toggle('loved', loved);
     });
+    const cinHeart = $('#cinHeartBtn');
+    if (cinHeart) {
+      cinHeart.classList.toggle('loved', loved);
+      if ($('#cinHeartIcon')) $('#cinHeartIcon').textContent = loved ? '♥' : '♡';
+      if ($('#cinHeartLabel')) $('#cinHeartLabel').textContent = loved ? 'Đã thích' : 'Yêu thích';
+    }
   }
 
   /* ---- True-Completion Listening Tracker & Smart Radio Queue ---- */
@@ -2635,6 +2639,7 @@
     const overlay = $('#cinemaOverlay');
     if (!overlay || overlay.classList.contains('hidden')) return;
     $('#cinVolPopover')?.classList.add('hidden');
+    $('#cinVolWrap')?.classList.remove('popover-open');
     overlay.classList.remove('is-open');
     overlay.classList.add('is-closing');
     if (cinemaCloseTimer) clearTimeout(cinemaCloseTimer);
@@ -2925,7 +2930,11 @@
     $('#cinShuffle').onclick = () => $('#btnShuffle').click();
     $('#cinRepeat').onclick = () => $('#btnRepeat').click();
     $('#cinHeartBtn').onclick = () => toggleFavorite(engine.currentTrack);
-    $('#cinVolBtn').onclick = () => $('#cinVolPopover').classList.toggle('hidden');
+    $('#cinVolBtn').onclick = () => {
+      const pop = $('#cinVolPopover');
+      const nowHidden = pop.classList.toggle('hidden');
+      $('#cinVolWrap')?.classList.toggle('popover-open', !nowHidden);
+    };
     $('#cinModeLyricsBtn').onclick = () => {
       state.cinemaRightMode = 'lyrics';
       syncCinemaRightPanel();

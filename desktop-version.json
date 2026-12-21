@@ -1,14 +1,14 @@
 {
-  "latestVersion": "1.0.9",
-  "minSupportedVersion": "1.0.9",
-  "forceUpdateWhenOnline": false,
-  "releaseTag": "desktop-v1.0.9",
-  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.9/Auralis-Desktop-v1.0.9-Setup.exe",
-  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.9/Auralis-Desktop-v1.0.9-Setup.exe",
-  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.9/Auralis-Desktop-v1.0.9-Portable.exe",
-  "sha256Setup": "5d3c94ffdf6ca093416ad716a647e85c6c4a2526e7d2205b19c34c1ecd9a51f6",
-  "sha256Portable": "59e0fddb649a2ec444d9770d609efa916a7df2357d13a5cd12d59b6e48f53461",
-  "sizeBytesSetup": 81420534,
-  "sizeBytesPortable": 81187757,
-  "changelog": "• Tích hợp hệ thống tự cập nhật trực tiếp ngay trong ứng dụng (In-App Self-Updater): tự động kiểm tra bản mới, tải trong nền có thanh tiến độ, xác thực toàn vẹn SHA-256, tự cập nhật đè tại chỗ và tự mở lại Auralis — không còn sinh nhiều file cài đặt rác ngoài màn hình Desktop\\n• Tự động đồng bộ bản phát hành Windows (Setup & Portable) và manifest cập nhật qua GitHub Actions."
+    "latestVersion":  "1.0.9",
+    "minSupportedVersion":  "1.0.9",
+    "forceUpdateWhenOnline":  false,
+    "releaseTag":  "desktop-v1.0.9",
+    "downloadUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.9/Auralis-Desktop-v1.0.9-Setup.exe",
+    "setupUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.9/Auralis-Desktop-v1.0.9-Setup.exe",
+    "portableUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.9/Auralis-Desktop-v1.0.9-Portable.exe",
+    "sha256Setup":  "5d3c94ffdf6ca093416ad716a647e85c6c4a2526e7d2205b19c34c1ecd9a51f6",
+    "sha256Portable":  "59e0fddb649a2ec444d9770d609efa916a7df2357d13a5cd12d59b6e48f53461",
+    "sizeBytesSetup":  81420534,
+    "sizeBytesPortable":  81187757,
+    "changelog":  "• Đồng bộ toàn bộ 6 nút điều khiển góc phải dưới trong Toàn màn hình Điện ảnh (Âm lượng, Yêu thích, Nền MV, Lời bài hát, Sóng âm, Hàng chờ) thành kiểu viên thuốc kính trượt chữ mượt khi rê chuột vào và gỡ bỏ hoàn toàn tooltip đen mặc định của Windows."
 }

@@ -2228,7 +2228,7 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
   accent-color: #fff;
   cursor: pointer;
 }
-.cin-queue-pill {
+.cin-pill-btn {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
@@ -2251,9 +2251,10 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
     gap 0.34s var(--spring),
     background-color 0.24s ease,
     border-color 0.24s ease,
+    color 0.2s ease,
     transform 0.24s var(--spring);
 }
-.cin-queue-label {
+.cin-pill-label {
   max-width: 0;
   opacity: 0;
   white-space: nowrap;
@@ -2264,24 +2265,7 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
     opacity 0.26s var(--ease-fluid),
     transform 0.34s var(--spring);
 }
-.cin-queue-pill:hover,
-.cin-queue-pill.active {
-  padding: 0 3px 0 14px;
-  gap: 8px;
-  background: rgba(255, 255, 255, 0.2);
-  border-color: rgba(255, 255, 255, 0.34);
-  color: #fff;
-}
-.cin-queue-pill:hover .cin-queue-label,
-.cin-queue-pill.active .cin-queue-label {
-  max-width: 84px;
-  opacity: 1;
-  transform: translate3d(0, 0, 0);
-}
-.cin-queue-pill:active {
-  transform: scale(0.95);
-}
-.cin-queue-circle {
+.cin-pill-circle {
   width: 30px;
   height: 30px;
   border-radius: 50%;
@@ -2289,11 +2273,45 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
   display: grid;
   place-items: center;
   flex-shrink: 0;
-  transition: background-color 0.24s ease;
+  font-size: 16px;
+  line-height: 1;
+  transition: background-color 0.24s ease, color 0.2s ease;
 }
-.cin-queue-pill:hover .cin-queue-circle,
-.cin-queue-pill.active .cin-queue-circle {
+.cin-pill-btn:hover {
+  padding: 0 3px 0 14px;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.34);
+  color: #fff;
+}
+.cin-pill-btn:hover .cin-pill-label {
+  max-width: 112px;
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+.cin-pill-btn:hover .cin-pill-circle {
   background: rgba(255, 255, 255, 0.16);
+}
+.cin-pill-btn.active {
+  background: rgba(255, 255, 255, 0.24);
+  border-color: rgba(255, 255, 255, 0.36);
+  color: #fff;
+}
+.cin-pill-btn.loved .cin-pill-circle {
+  color: #ff6083;
+  animation: heartPop 0.36s var(--spring-bounce);
+}
+.cin-pill-btn:active {
+  transform: scale(0.95);
+}
+/* Keep volume button compact while its horizontal slider popover is open */
+.cin-vol-wrap.popover-open .cin-pill-btn:hover {
+  padding: 0 3px;
+  gap: 0;
+}
+.cin-vol-wrap.popover-open .cin-pill-btn:hover .cin-pill-label {
+  max-width: 0;
+  opacity: 0;
 }
 
 /* Modals & Onboarding (Two-Way Spring Reveal) */

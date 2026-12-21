@@ -347,7 +347,8 @@ test('Zero-jank 60fps spring lyric physics and ResizeObserver canvas caching are
   assert.match(appJs, /function drawAudioSpectrumSeekbar/);
   assert.match(appJs, /seekBins:\s*new Float32Array/);
   assert.match(appJs, /function syncMvVideoToAudio/);
-  assert.match(css, /\.cin-queue-label/);
+  assert.match(css, /\.cin-pill-btn/);
+  assert.match(css, /\.cin-pill-label/);
   assert.equal(/stageMotionTag|cinemaMotionPill|heroMotionBadge/.test(fs.readFileSync(path.join(__dirname, '..', 'renderer', 'index.html'), 'utf8')), false, 'Cover badge labels must be removed');
   assert.equal(estimatePairedMvIntroOffsetSec(272, 238000, 33.9), 33.9);
   assert.ok(estimatePairedMvIntroOffsetSec(326, 279000, null) >= 30, 'Paired MV longer than audio should skip cinematic intro');
