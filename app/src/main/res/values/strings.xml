@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Auralis</string>
+    <string name="widget_label">Auralis Mini Player</string>
+    <string name="shortcut_search">Tìm nhạc</string>
+    <string name="shortcut_library">Thư viện</string>
+    <string name="shortcut_local">Nhạc trên máy</string>
+    <string name="notification_channel_name">Phát nhạc Auralis</string>
+    <string name="notification_channel_desc">Điều khiển phát nhạc nền và màn hình khóa</string>
+</resources>

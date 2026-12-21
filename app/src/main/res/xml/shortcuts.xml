@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_auralis_notification"
+        android:shortcutId="search"
+        android:shortcutShortLabel="@string/shortcut_search">
+        <intent
+            android:action="com.auralis.music.ACTION_SEARCH"
+            android:targetClass="com.auralis.music.MainActivity"
+            android:targetPackage="com.hiby.music" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_auralis_notification"
+        android:shortcutId="library"
+        android:shortcutShortLabel="@string/shortcut_library">
+        <intent
+            android:action="com.auralis.music.ACTION_LIBRARY"
+            android:targetClass="com.auralis.music.MainActivity"
+            android:targetPackage="com.hiby.music" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_auralis_notification"
+        android:shortcutId="local"
+        android:shortcutShortLabel="@string/shortcut_local">
+        <intent
+            android:action="com.auralis.music.ACTION_LOCAL"
+            android:targetClass="com.auralis.music.MainActivity"
+            android:targetPackage="com.hiby.music" />
+    </shortcut>
+</shortcuts>

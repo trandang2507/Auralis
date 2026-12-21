@@ -1,0 +1,640 @@
+package com.auralis.music.ui.screens
+
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import coil3.size.Size as CoilSize
+import com.auralis.music.data.model.HomeSection
+import com.auralis.music.data.model.Track
+import com.auralis.music.ui.DefaultMoodFilters
+import com.auralis.music.ui.MoodFilter
+import com.auralis.music.ui.components.HighResBannerImage
+import com.auralis.music.ui.components.ShimmerTrackRow
+import com.auralis.music.ui.components.SpeedDialSquareTile
+import com.auralis.music.ui.components.TrackRowItem
+import com.auralis.music.ui.components.TrackSquareCard
+import kotlin.math.abs
+import com.auralis.music.ui.effects.AuralisBrandHeader
+import com.auralis.music.ui.effects.HapticCue
+import com.auralis.music.ui.effects.LiquidGlassSurface
+import com.auralis.music.ui.effects.LocalAuralisHaptics
+import com.auralis.music.ui.effects.SpringPressable
+import com.auralis.music.ui.effects.auralisLaunchRise
+import com.auralis.music.ui.theme.LocalAuralisColors
+import kotlinx.coroutines.delay
+import java.util.Calendar
+
+@Composable
+fun HomeScreen(
+    userName: String,
+    sections: List<HomeSection>,
+    history: List<Track>,
+    localTracks: List<Track>,
+    isLoading: Boolean,
+    selectedMood: MoodFilter,
+    activeTrackId: String?,
+    isPlaying: Boolean,
+    activeDownloads: Map<String, Float>,
+    bottomContentPadding: Dp,
+    onSelectMood: (MoodFilter) -> Unit,
+    onRefresh: () -> Unit,
+    onToggleTheme: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onPlayTracks: (List<Track>, Int) -> Unit,
+    onTrackMore: (Track) -> Unit
+) {
+    val ext = LocalAuralisColors.current
+    val haptics = LocalAuralisHaptics.current
+    val greeting = remember(userName) {
+        val base = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+            in 5..11 -> "Chào buổi sáng"
+            in 12..17 -> "Chào buổi chiều"
+            else -> "Chào buổi tối"
+        }
+        if (userName.isNotBlank()) "$base, ${userName.trim()}" else base
+    }
+
+    // Collect top 5 hero candidates from home feed for Emochy-style full-bleed HeroCarousel
+    val heroTracks = remember(sections) {
+        sections.flatMap { it.tracks }.distinctBy { it.id }.take(5)
+    }
+
+    // 3x3 Speed Dial square tiles (Recently Played or Instant Picks)
+    val speedDialSource = remember(history, sections, selectedMood) {
+        if (selectedMood.id != "all") emptyList()
+        else if (history.size >= 3) history.take(6)
+        else sections.flatMap { it.tracks }.distinctBy { it.id }.drop(1).take(6)
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = bottomContentPadding)
+    ) {
+        // 1. Emochy-style Full-Bleed Editorial Hero Carousel + Translucent Floating Header Bar
+        item(key = "editorial_hero") {
+            if (heroTracks.isNotEmpty()) {
+                EditorialHeroHeader(
+                    greeting = greeting,
+                    heroTracks = heroTracks,
+                    isDark = ext.isDark,
+                    onPlayHero = { idx ->
+                        haptics.trigger(HapticCue.PLAY)
+                        onPlayTracks(heroTracks, idx)
+                    },
+                    onOpenSearch = {
+                        haptics.trigger(HapticCue.TAP)
+                        onOpenSearch()
+                    },
+                    onToggleTheme = {
+                        haptics.trigger(HapticCue.TOGGLE)
+                        onToggleTheme()
+                    }
+                )
+            } else {
+                // Clean compact top bar while loading or offline
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 14.dp)
+                ) {
+                    HomeTopActionRow(
+                        onHero = false,
+                        isDark = ext.isDark,
+                        onOpenSearch = {
+                            haptics.trigger(HapticCue.TAP)
+                            onOpenSearch()
+                        },
+                        onToggleTheme = {
+                            haptics.trigger(HapticCue.TOGGLE)
+                            onToggleTheme()
+                        }
+                    )
+                    Spacer(Modifier.height(18.dp))
+                    Text(
+                        text = greeting,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+            }
+        }
+
+        // 2. Clean Borderless Monochrome Filter Pills (Apple Music / Emochy aesthetic)
+        item(key = "moods") {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .auralisLaunchRise(1)
+                    .padding(top = 8.dp, bottom = 10.dp)
+            ) {
+                items(DefaultMoodFilters, key = { it.id }) { mood ->
+                    val selected = mood.id == selectedMood.id
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (selected) ext.chipSelectedBg else ext.chipFill)
+                            .clickable {
+                                haptics.trigger(HapticCue.TAP)
+                                onSelectMood(mood)
+                            }
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = mood.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (selected) ext.chipSelectedFg else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3. Emochy Signature 3x3 Speed Dial Square Tile Grid (Recently Played or Instant Picks)
+        if (speedDialSource.size >= 3) {
+            item(key = "speed_dial_grid") {
+                Column(
+                    modifier = Modifier
+                        .auralisLaunchRise(2)
+                        .padding(horizontal = 20.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = if (history.size >= 3) "NGHE TIẾP GẦN ĐÂY" else "CHỌN NHANH",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            letterSpacing = 0.08.em,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = ext.subtleText
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = if (history.size >= 3) "Quay lại giai điệu quen" else "Mở ngay trong một chạm",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    speedDialSource.chunked(3).forEachIndexed { rowIdx, rowTracks ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rowTracks.forEach { tr ->
+                                val targetList = if (history.size >= 3) history else speedDialSource
+                                val idx = targetList.indexOfFirst { it.id == tr.id }.coerceAtLeast(0)
+                                SpeedDialSquareTile(
+                                    track = tr,
+                                    isActive = tr.id == activeTrackId,
+                                    isPlaying = isPlaying,
+                                    onClick = {
+                                        haptics.trigger(HapticCue.PLAY)
+                                        onPlayTracks(targetList, idx)
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            repeat(3 - rowTracks.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                        if (rowIdx == 0 && speedDialSource.size > 3) Spacer(Modifier.height(10.dp))
+                    }
+                }
+            }
+        }
+
+        // 4. Loading Skeletons / Offline Card / Editorial Shelves
+        if (isLoading && sections.isEmpty()) {
+            items(6) { ShimmerTrackRow() }
+        } else if (sections.isEmpty()) {
+            item(key = "offline_banner") {
+                LiquidGlassSurface(
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "Chưa tải được bảng xếp hạng trực tuyến",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "Kiểm tra kết nối mạng hoặc nghe nhạc offline đã lưu trên thiết bị.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = ext.subtleText
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        SpringPressable(onClick = onRefresh, shape = RoundedCornerShape(50)) {
+                            Row(
+                                modifier = Modifier
+                                    .background(ext.chipSelectedBg)
+                                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.Refresh, null, tint = ext.chipSelectedFg, modifier = Modifier.size(18.dp))
+                                Text("Thử tải lại", color = ext.chipSelectedFg, style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            sections.forEachIndexed { sIdx, section ->
+                item(key = "sec_header_${section.id}") {
+                    Column(
+                        modifier = Modifier
+                            .auralisLaunchRise((sIdx + 3).coerceAtMost(6))
+                            .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 10.dp)
+                    ) {
+                        if (section.subtitle.isNotBlank()) {
+                            Text(
+                                text = section.subtitle.uppercase(),
+                                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.06.em),
+                                color = ext.subtleText
+                            )
+                            Spacer(Modifier.height(2.dp))
+                        }
+                        Text(
+                            text = section.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+                }
+
+                if (sIdx % 2 == 0) {
+                    item(key = "sec_carousel_${section.id}") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            itemsIndexed(section.tracks, key = { _, t -> "${section.id}_${t.id}" }) { idx, track ->
+                                TrackSquareCard(
+                                    track = track,
+                                    isActive = track.id == activeTrackId,
+                                    isPlaying = isPlaying,
+                                    onClick = {
+                                        haptics.trigger(HapticCue.PLAY)
+                                        onPlayTracks(section.tracks, idx)
+                                    },
+                                    onMoreClick = { onTrackMore(track) }
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    itemsIndexed(
+                        items = section.tracks.take(6),
+                        key = { _, t -> "${section.id}_row_${t.id}" }
+                    ) { idx, track ->
+                        TrackRowItem(
+                            track = track,
+                            isActive = track.id == activeTrackId,
+                            isPlaying = isPlaying,
+                            downloadProgress = activeDownloads[track.id],
+                            onClick = {
+                                haptics.trigger(HapticCue.PLAY)
+                                onPlayTracks(section.tracks, idx)
+                            },
+                            onMoreClick = { onTrackMore(track) },
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5. Local Device Tracks Strip if present
+        if (localTracks.isNotEmpty() && selectedMood.id == "all") {
+            item(key = "local_strip_header") {
+                Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 8.dp)) {
+                    Text(
+                        text = "TRÊN THIẾT BỊ",
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.08.em),
+                        color = ext.subtleText
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Nhạc sẵn có (${localTracks.size})",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+            }
+            itemsIndexed(localTracks.take(6), key = { _, t -> "home_local_${t.id}" }) { idx, track ->
+                TrackRowItem(
+                    track = track,
+                    isActive = track.id == activeTrackId,
+                    isPlaying = isPlaying,
+                    onClick = { onPlayTracks(localTracks, idx) },
+                    onMoreClick = { onTrackMore(track) },
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeTopActionRow(
+    onHero: Boolean,
+    isDark: Boolean,
+    onOpenSearch: () -> Unit,
+    onToggleTheme: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val pillBg = if (onHero) Color.Black.copy(alpha = 0.34f)
+    else if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.06f)
+    val iconTint = if (onHero) Color.White else MaterialTheme.colorScheme.onBackground
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AuralisBrandHeader(tintOnHero = onHero)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(pillBg),
+                contentAlignment = Alignment.Center
+            ) {
+                IconButton(onClick = onOpenSearch, modifier = Modifier.fillMaxSize()) {
+                    Icon(Icons.Rounded.Search, contentDescription = "Tìm kiếm", tint = iconTint, modifier = Modifier.size(20.dp))
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(pillBg),
+                contentAlignment = Alignment.Center
+            ) {
+                IconButton(onClick = onToggleTheme, modifier = Modifier.fillMaxSize()) {
+                    Icon(
+                        imageVector = if (isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                        contentDescription = "Chuyển Dark/Light Mode",
+                        tint = iconTint,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Emochy / Mochy-Music inspired full-bleed Editorial Hero Carousel:
+ * edge-to-edge album artwork dissolving smoothly into the Obsidian / Porcelain canvas,
+ * translucent frosted white "Phát ngay" stadium pill, and silky auto-advance.
+ */
+@Composable
+private fun EditorialHeroHeader(
+    greeting: String,
+    heroTracks: List<Track>,
+    isDark: Boolean,
+    onPlayHero: (Int) -> Unit,
+    onOpenSearch: () -> Unit,
+    onToggleTheme: () -> Unit
+) {
+    val bg = MaterialTheme.colorScheme.background
+    val pagerState = rememberPagerState(pageCount = { heroTracks.size })
+
+    LaunchedEffect(heroTracks.size) {
+        if (heroTracks.size <= 1) return@LaunchedEffect
+        while (true) {
+            delay(6500L)
+            if (!pagerState.isScrollInProgress) {
+                val next = (pagerState.currentPage + 1) % heroTracks.size
+                runCatching { pagerState.animateScrollToPage(next) }
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(352.dp)
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize()
+        ) { page ->
+            val track = heroTracks[page]
+            val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).coerceIn(-1f, 1f)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable { onPlayHero(page) }
+            ) {
+                HighResBannerImage(
+                    artworkUrl = track.artworkUrl,
+                    contentDescription = track.title,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val zoom = 1.04f + 0.06f * abs(pageOffset)
+                            scaleX = zoom
+                            scaleY = zoom
+                            translationX = -pageOffset * size.width * 0.14f
+                        }
+                )
+
+                // Top readability vignette (for status bar + floating brand header)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(120.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.62f),
+                                1f to Color.Transparent
+                            )
+                        )
+                )
+
+                // Bottom velvety dissolve directly into the page canvas (Obsidian Dark or Porcelain Light)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.32f to Color.Transparent,
+                                0.68f to Color.Black.copy(alpha = if (isDark) 0.58f else 0.44f),
+                                0.90f to bg.copy(alpha = 0.88f),
+                                1.0f to bg
+                            )
+                        )
+                )
+
+                // Hero Content Overlay (bottom-left editorial typography + Emochy white play pill)
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, end = 20.dp, bottom = 22.dp)
+                ) {
+                    Text(
+                        text = greeting.uppercase(),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            letterSpacing = 0.09.em,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = if (isDark) Color.White.copy(alpha = 0.72f) else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.72f)
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontSize = 26.sp,
+                            lineHeight = 30.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        ),
+                        color = if (isDark) Color.White else MaterialTheme.colorScheme.onBackground,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = track.displayArtist,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                        color = if (isDark) Color.White.copy(alpha = 0.74f) else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.70f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Iconic Mochy Hero Play Stadium Pill
+                        SpringPressable(
+                            onClick = { onPlayHero(page) },
+                            shape = RoundedCornerShape(50),
+                            pressedScale = 0.93f
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .background(
+                                        if (isDark) Color.White.copy(alpha = 0.90f)
+                                        else Color(0xFF111114)
+                                    )
+                                    .padding(horizontal = 18.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = "Phát ngay",
+                                    tint = if (isDark) Color(0xFF121215) else Color.White,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                                Text(
+                                    text = "Phát ngay",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = if (isDark) Color(0xFF121215) else Color.White
+                                )
+                            }
+                        }
+
+                        // Minimal animated pager indicator dots
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            repeat(heroTracks.size) { dotIdx ->
+                                val active = dotIdx == pagerState.currentPage
+                                val dotWidth by animateDpAsState(
+                                    targetValue = if (active) 18.dp else 5.dp,
+                                    label = "heroDot"
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .height(5.dp)
+                                        .width(dotWidth)
+                                        .clip(CircleShape)
+                                        .background(
+                                            (if (isDark) Color.White else Color(0xFF111114))
+                                                .copy(alpha = if (active) 0.92f else 0.28f)
+                                        )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Floating Header Bar pinned neatly below status bar
+        HomeTopActionRow(
+            onHero = true,
+            isDark = isDark,
+            onOpenSearch = onOpenSearch,
+            onToggleTheme = onToggleTheme,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp)
+        )
+    }
+}

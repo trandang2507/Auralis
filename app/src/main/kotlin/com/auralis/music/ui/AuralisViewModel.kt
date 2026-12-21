@@ -1,0 +1,611 @@
+package com.auralis.music.ui
+
+import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.auralis.music.AuralisContainer
+import com.auralis.music.update.AppUpdateUiState
+import com.auralis.music.data.local.PlaylistEntity
+import com.auralis.music.data.local.PlaylistTrackEntity
+import com.auralis.music.data.local.TrackEntity
+import com.auralis.music.data.local.UserPreferences
+import com.auralis.music.data.model.AudioQualityPref
+import com.auralis.music.data.model.BlurStyle
+import com.auralis.music.data.model.EqPreset
+import com.auralis.music.data.model.HomeSection
+import com.auralis.music.data.model.LyricStyle
+import com.auralis.music.data.model.LyricsResult
+import com.auralis.music.data.model.PlaylistSummary
+import com.auralis.music.data.model.ThemeMode
+import com.auralis.music.data.model.Track
+import com.auralis.music.data.remote.ImportDestination
+import com.auralis.music.data.remote.ImportPlatform
+import com.auralis.music.data.remote.ImportProgressState
+import com.auralis.music.data.remote.YouTubeMusicClient
+import com.auralis.music.playback.PlaybackUiState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+enum class MainTab(val labelVi: String) {
+    HOME("Khám phá"),
+    SEARCH("Tìm kiếm"),
+    LIBRARY("Thư viện"),
+    SETTINGS("Auralis")
+}
+
+data class MoodFilter(val id: String, val label: String, val query: String?)
+
+val DefaultMoodFilters = listOf(
+    MoodFilter("all", "Tất cả", null),
+    MoodFilter("vpop", "V-Pop", "V-Pop hit mới nhất"),
+    MoodFilter("lofi", "Lo-Fi Chill", "Lofi chill relax beats"),
+    MoodFilter("ballad", "Ballad", "Nhạc ballad nhẹ nhàng sâu lắng"),
+    MoodFilter("usuk", "US-UK", "Top US UK pop songs official"),
+    MoodFilter("kpop", "K-Pop", "K-Pop trending songs"),
+    MoodFilter("edm", "EDM", "Electronic dance music hits")
+)
+
+class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
+
+    val playbackState: StateFlow<PlaybackUiState> = container.playbackManager.state
+    val activeDownloads: StateFlow<Map<String, Float>> = container.downloadManager.activeDownloads
+    val updateState: StateFlow<AppUpdateUiState> = container.updateManager.state
+
+    val preferences: StateFlow<UserPreferences> = container.preferences.preferencesFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, UserPreferences())
+
+    val favorites: StateFlow<List<Track>> = container.database.dao().observeFavorites()
+        .map { list -> list.map { it.toModel() } }
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    val history: StateFlow<List<Track>> = container.database.dao().observeHistory()
+        .map { list -> list.map { it.toModel() } }
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    val downloads: StateFlow<List<Track>> = container.database.dao().observeDownloads()
+        .map { list -> list.map { it.toModel() } }
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    val playlists: StateFlow<List<PlaylistSummary>> = container.database.dao().observePlaylistSummaries()
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    private val _selectedTab = MutableStateFlow(MainTab.HOME)
+    val selectedTab: StateFlow<MainTab> = _selectedTab.asStateFlow()
+
+    private val _isPlayerExpanded = MutableStateFlow(false)
+    val isPlayerExpanded: StateFlow<Boolean> = _isPlayerExpanded.asStateFlow()
+
+    private val _homeSections = MutableStateFlow<List<HomeSection>>(emptyList())
+    val homeSections: StateFlow<List<HomeSection>> = _homeSections.asStateFlow()
+
+    private val _isHomeLoading = MutableStateFlow(true)
+    val isHomeLoading: StateFlow<Boolean> = _isHomeLoading.asStateFlow()
+
+    private val _selectedMood = MutableStateFlow(DefaultMoodFilters.first())
+    val selectedMood: StateFlow<MoodFilter> = _selectedMood.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _searchResults = MutableStateFlow<List<Track>>(emptyList())
+    val searchResults: StateFlow<List<Track>> = _searchResults.asStateFlow()
+
+    private val _isSearching = MutableStateFlow(false)
+    val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
+
+    private val _localTracks = MutableStateFlow<List<Track>>(emptyList())
+    val localTracks: StateFlow<List<Track>> = _localTracks.asStateFlow()
+
+    private val _isScanningLocal = MutableStateFlow(false)
+    val isScanningLocal: StateFlow<Boolean> = _isScanningLocal.asStateFlow()
+
+    private val _lyricsState = MutableStateFlow(LyricsResult())
+    val lyricsState: StateFlow<LyricsResult> = _lyricsState.asStateFlow()
+
+    private val _isLoadingLyrics = MutableStateFlow(false)
+    val isLoadingLyrics: StateFlow<Boolean> = _isLoadingLyrics.asStateFlow()
+
+    private val _toastMessage = MutableStateFlow<String?>(null)
+    val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    private val _importState = MutableStateFlow(ImportProgressState())
+    val importState: StateFlow<ImportProgressState> = _importState.asStateFlow()
+
+    private var importJob: Job? = null
+    private var searchJob: Job? = null
+    private var searchPrefetchJob: Job? = null
+
+    init {
+        container.playbackManager.connect()
+        loadHomeFeed()
+        scanLocalMusic()
+        observeCurrentTrackForLyrics()
+        container.updateManager.checkForUpdate(manual = false)
+    }
+
+    private fun observeCurrentTrackForLyrics() {
+        viewModelScope.launch {
+            playbackState
+                .distinctUntilChangedBy { it.currentTrack?.id }
+                .collect { st ->
+                    val track = st.currentTrack
+                    if (track == null) {
+                        _lyricsState.value = LyricsResult()
+                        return@collect
+                    }
+                    _isLoadingLyrics.value = true
+                    val res = runCatching {
+                        container.lrcLibClient.fetchLyrics(track.title, track.artist, track.durationMs)
+                    }.getOrDefault(LyricsResult())
+                    _lyricsState.value = res
+                    _isLoadingLyrics.value = false
+                }
+        }
+    }
+
+    fun selectTab(tab: MainTab) {
+        _selectedTab.value = tab
+    }
+
+    fun setPlayerExpanded(expanded: Boolean) {
+        _isPlayerExpanded.value = expanded
+    }
+
+    fun loadHomeFeed(forceMood: MoodFilter? = null) {
+        val mood = forceMood ?: _selectedMood.value
+        _selectedMood.value = mood
+        viewModelScope.launch {
+            _isHomeLoading.value = true
+            val sections = runCatching {
+                if (mood.query == null) {
+                    container.ytClient.getHomeFeed()
+                } else {
+                    val tracks = container.ytClient.searchSongs(mood.query, limit = 20)
+                    if (tracks.isNotEmpty()) {
+                        listOf(
+                            HomeSection(
+                                id = "mood_${mood.id}",
+                                title = "Tuyển chọn ${mood.label}",
+                                subtitle = "Gợi ý theo tâm trạng của bạn",
+                                tracks = tracks
+                            )
+                        )
+                    } else emptyList()
+                }
+            }.getOrDefault(emptyList())
+            _homeSections.value = sections
+            _isHomeLoading.value = false
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+        searchJob?.cancel()
+        if (query.isBlank()) {
+            _searchResults.value = emptyList()
+            _isSearching.value = false
+            return
+        }
+        searchJob = viewModelScope.launch {
+            delay(380L)
+            executeSearch(query)
+        }
+    }
+
+    fun submitSearch(query: String = _searchQuery.value) {
+        val clean = query.trim()
+        if (clean.isBlank()) return
+        _searchQuery.value = clean
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            container.preferences.addRecentSearch(clean)
+            executeSearch(clean)
+        }
+    }
+
+    private suspend fun executeSearch(query: String) {
+        _isSearching.value = true
+        searchPrefetchJob?.cancel()
+        val results = runCatching { container.ytClient.searchSongs(query, limit = 25) }
+            .getOrDefault(emptyList())
+        _searchResults.value = results
+        _isSearching.value = false
+        // Silently warm the #1 search result stream URL so tapping it starts playing almost instantly
+        val topHit = results.firstOrNull()
+        if (topHit != null) {
+            val kbps = preferences.value.audioQuality.targetBitrateKbps
+            searchPrefetchJob = viewModelScope.launch(Dispatchers.IO) {
+                container.ytClient.prefetchStream(topHit.id, kbps)
+            }
+        }
+    }
+
+    fun clearRecentSearches() {
+        viewModelScope.launch { container.preferences.clearRecentSearches() }
+    }
+
+    fun scanLocalMusic() {
+        viewModelScope.launch {
+            _isScanningLocal.value = true
+            val scanned = runCatching { container.localScanner.scanLocalTracks() }.getOrDefault(emptyList())
+            _localTracks.value = scanned
+            _isScanningLocal.value = false
+        }
+    }
+
+    fun playTracks(tracks: List<Track>, startIndex: Int = 0, expandPlayer: Boolean = false) {
+        container.playbackManager.playTracks(tracks, startIndex)
+        if (expandPlayer) _isPlayerExpanded.value = true
+    }
+
+    fun playSingleTrack(track: Track, expandPlayer: Boolean = true) {
+        container.playbackManager.playTracks(listOf(track), 0)
+        if (expandPlayer) _isPlayerExpanded.value = true
+    }
+
+    fun addToQueueNext(track: Track) {
+        container.playbackManager.addToQueueNext(track)
+        showToast("Đã thêm \"${track.title}\" vào phát kế tiếp")
+    }
+
+    fun removeFromQueue(index: Int) = container.playbackManager.removeFromQueue(index)
+    fun jumpToQueueIndex(index: Int) = container.playbackManager.jumpToQueueIndex(index)
+    fun togglePlayPause() = container.playbackManager.togglePlayPause()
+    fun skipNext() = container.playbackManager.skipNext()
+    fun skipPrevious() = container.playbackManager.skipPrevious()
+    fun seekTo(positionMs: Long) = container.playbackManager.seekTo(positionMs)
+    fun toggleShuffle() = container.playbackManager.toggleShuffle()
+    fun cycleRepeatMode() = container.playbackManager.cycleRepeatMode()
+    fun setSleepTimer(minutes: Int?) {
+        container.playbackManager.setSleepTimerMinutes(minutes)
+        showToast(if (minutes == null) "Đã tắt hẹn giờ ngủ" else "Hẹn giờ tắt nhạc sau $minutes phút")
+    }
+    fun clearPlaybackError() = container.playbackManager.clearError()
+
+    fun toggleFavorite(track: Track) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val dao = container.database.dao()
+            val existing = dao.getTrackById(track.id)
+            val newFav = !(existing?.isFavorite ?: track.isFavorite)
+            if (existing == null) {
+                dao.upsertTrack(TrackEntity.fromModel(track.copy(isFavorite = newFav)))
+            } else {
+                dao.setFavorite(track.id, newFav)
+            }
+            showToast(if (newFav) "Đã thêm vào Yêu thích" else "Đã bỏ khỏi Yêu thích")
+        }
+    }
+
+    fun downloadTrackOffline(track: Track) {
+        viewModelScope.launch {
+            showToast("Đang tải \"${track.title}\" để nghe offline...")
+            val res = container.downloadManager.downloadTrack(track)
+            res.onSuccess {
+                showToast("Đã lưu offline: ${track.title}")
+            }.onFailure { err ->
+                showToast("Không thể tải: ${err.message ?: "Lỗi mạng"}")
+            }
+        }
+    }
+
+    fun deleteOfflineDownload(trackId: String) {
+        viewModelScope.launch {
+            container.downloadManager.deleteDownload(trackId)
+            showToast("Đã xóa bản tải offline")
+        }
+    }
+
+    fun createPlaylist(name: String) {
+        val clean = name.trim()
+        if (clean.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            container.database.dao().insertPlaylist(PlaylistEntity(name = clean))
+            showToast("Đã tạo playlist \"$clean\"")
+        }
+    }
+
+    fun deletePlaylist(playlistId: Long) {
+        viewModelScope.launch(Dispatchers.IO) {
+            container.database.dao().clearPlaylistTracks(playlistId)
+            container.database.dao().deletePlaylist(playlistId)
+            showToast("Đã xóa playlist")
+        }
+    }
+
+    fun addTrackToPlaylist(playlistId: Long, playlistName: String, track: Track) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val dao = container.database.dao()
+            val existing = dao.getTrackById(track.id)
+            if (existing == null) {
+                dao.upsertTrack(TrackEntity.fromModel(track))
+            }
+            dao.addTrackToPlaylist(PlaylistTrackEntity(playlistId = playlistId, trackId = track.id))
+            showToast("Đã thêm vào \"$playlistName\"")
+        }
+    }
+
+    fun observePlaylistTracks(playlistId: Long): StateFlow<List<Track>> =
+        container.database.dao().observePlaylistTracks(playlistId)
+            .map { list -> list.map { it.toModel() } }
+            .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    fun resetImportState() {
+        if (!_importState.value.isImporting) {
+            _importState.value = ImportProgressState()
+        }
+    }
+
+    fun startMusicImport(
+        rawInput: String,
+        customPlaylistName: String,
+        destination: ImportDestination,
+        platform: ImportPlatform
+    ) {
+        importJob?.cancel()
+        importJob = viewModelScope.launch(Dispatchers.IO) {
+            _importState.value = ImportProgressState(
+                isImporting = true,
+                stageMessage = "Đang đọc dữ liệu từ ${platform.displayName}...",
+                savedDestination = destination
+            )
+            val result = runCatching {
+                val parsed = container.musicImporter.parseInput(
+                    rawInput = rawInput,
+                    fallbackName = customPlaylistName.ifBlank { platform.displayName }
+                )
+                val finalPlaylistName = customPlaylistName.ifBlank { parsed.playlistTitle }
+                val totalSeedCount = if (parsed.directTracks.isNotEmpty()) parsed.directTracks.size else parsed.seeds.size
+
+                _importState.update {
+                    it.copy(
+                        stageMessage = "Đang ghép bài hát từ ${parsed.platformLabel}...",
+                        playlistName = finalPlaylistName,
+                        totalCount = totalSeedCount,
+                        matchedCount = 0
+                    )
+                }
+
+                val playableTracks = container.musicImporter.resolveToPlayableTracks(parsed) { matched, total, label ->
+                    _importState.update {
+                        it.copy(
+                            matchedCount = matched,
+                            totalCount = total,
+                            currentTrackLabel = label
+                        )
+                    }
+                }
+
+                require(playableTracks.isNotEmpty()) {
+                    "Không ghép được bài hát nào từ nguồn này. Hãy kiểm tra liên kết công khai hoặc thử dán tên bài hát."
+                }
+
+                val dao = container.database.dao()
+                var createdPlaylistId: Long? = null
+
+                if (destination == ImportDestination.PLAYLIST) {
+                    createdPlaylistId = dao.insertPlaylist(
+                        PlaylistEntity(
+                            name = finalPlaylistName,
+                            coverUrl = playableTracks.firstOrNull()?.artworkUrl
+                        )
+                    )
+                    playableTracks.forEach { track ->
+                        val existing = dao.getTrackById(track.id)
+                        if (existing == null) {
+                            dao.upsertTrack(TrackEntity.fromModel(track))
+                        }
+                        dao.addTrackToPlaylist(
+                            PlaylistTrackEntity(playlistId = createdPlaylistId, trackId = track.id)
+                        )
+                    }
+                } else {
+                    playableTracks.forEach { track ->
+                        val existing = dao.getTrackById(track.id)
+                        if (existing == null) {
+                            dao.upsertTrack(TrackEntity.fromModel(track.copy(isFavorite = true)))
+                        } else {
+                            dao.setFavorite(track.id, true)
+                        }
+                    }
+                }
+
+                Triple(parsed.platformLabel, finalPlaylistName, createdPlaylistId to playableTracks)
+            }
+
+            result.onSuccess { (platformLabel, finalName, pair) ->
+                val (pid, tracks) = pair
+                _importState.value = ImportProgressState(
+                    isImporting = false,
+                    stageMessage = "Hoàn tất!",
+                    playlistName = finalName,
+                    matchedCount = tracks.size,
+                    totalCount = tracks.size,
+                    importedTracks = tracks,
+                    createdPlaylistId = pid,
+                    savedDestination = destination,
+                    completed = true
+                )
+                showToast("Đã nhập ${tracks.size} bài từ $platformLabel")
+            }.onFailure { err ->
+                _importState.value = ImportProgressState(
+                    isImporting = false,
+                    savedDestination = destination,
+                    errorMessage = err.message ?: "Không thể nhập danh sách từ nguồn này."
+                )
+            }
+        }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        viewModelScope.launch { container.preferences.setThemeMode(mode) }
+    }
+
+    fun completeOnboarding(userName: String, profilePicPath: String? = null) {
+        viewModelScope.launch { container.preferences.completeOnboarding(userName, profilePicPath) }
+    }
+
+    fun saveProfilePhoto(context: android.content.Context, uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val savedPath = runCatching {
+                val outFile = java.io.File(context.filesDir, "auralis_avatar_${System.currentTimeMillis()}.jpg")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    outFile.outputStream().use { output -> input.copyTo(output) }
+                }
+                if (outFile.exists() && outFile.length() > 0L) outFile.absolutePath else null
+            }.getOrNull()
+            if (savedPath != null) {
+                container.preferences.setProfilePicPath(savedPath)
+                showToast("Đã cập nhật ảnh hồ sơ")
+            }
+        }
+    }
+
+    fun reopenOnboarding() {
+        viewModelScope.launch { container.preferences.setOnboardingCompleted(false) }
+    }
+
+    fun setUserName(name: String) {
+        viewModelScope.launch {
+            container.preferences.setUserName(name)
+            showToast("Đã cập nhật tên hiển thị")
+        }
+    }
+
+    fun toggleQuickDarkLight(currentlyDark: Boolean) {
+        setThemeMode(if (currentlyDark) ThemeMode.LIGHT else ThemeMode.DARK)
+    }
+
+    fun setBlurStyle(style: BlurStyle) {
+        viewModelScope.launch { container.preferences.setBlurStyle(style) }
+    }
+
+    fun setLyricStyle(style: LyricStyle) {
+        viewModelScope.launch { container.preferences.setLyricStyle(style) }
+    }
+
+    fun setDynamicAlbumColors(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setDynamicAlbumColors(enabled) }
+    }
+
+    fun setHapticsEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setHapticsEnabled(enabled) }
+    }
+
+    fun setSquigglySeekBar(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setSquigglySeekBar(enabled) }
+    }
+
+    fun setAudioQuality(quality: AudioQualityPref) {
+        viewModelScope.launch { container.preferences.setAudioQuality(quality) }
+    }
+
+    fun setEqPreset(preset: EqPreset) {
+        viewModelScope.launch {
+            container.preferences.setEqPreset(preset)
+            container.playbackManager.applyEqualizerPreset(preset)
+        }
+    }
+
+    fun setBassBoost(strength: Int) {
+        viewModelScope.launch {
+            container.preferences.setBassBoost(strength)
+            container.playbackManager.applyBassBoost(strength)
+        }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        viewModelScope.launch {
+            container.preferences.setPlaybackSpeed(speed)
+            container.playbackManager.setPlaybackSpeed(speed)
+        }
+    }
+
+    // Intent handlers (System Open-With audio, YouTube links, Assistant Voice Search)
+    fun handleExternalAudioUri(uri: Uri) {
+        viewModelScope.launch {
+            val track = container.localScanner.inspectExternalAudioUri(uri)
+            playSingleTrack(track, expandPlayer = true)
+        }
+    }
+
+    fun handleSharedOrDeepLinkText(text: String) {
+        val videoId = YouTubeMusicClient.extractVideoIdFromUrl(text)
+        if (videoId != null) {
+            viewModelScope.launch {
+                val track = container.ytClient.getTrackMetadata(videoId)
+                    ?: Track(id = videoId, title = "YouTube Audio", artist = "Auralis Stream")
+                playSingleTrack(track, expandPlayer = true)
+            }
+        } else {
+            selectTab(MainTab.SEARCH)
+            submitSearch(text)
+        }
+    }
+
+    fun handleVoicePlaySearch(query: String) {
+        val clean = query.trim()
+        if (clean.isBlank()) return
+        viewModelScope.launch {
+            val tracks = runCatching { container.ytClient.searchSongs(clean, limit = 15) }
+                .getOrDefault(emptyList())
+            if (tracks.isNotEmpty()) {
+                playTracks(tracks, 0, expandPlayer = true)
+            } else {
+                selectTab(MainTab.SEARCH)
+                submitSearch(clean)
+            }
+        }
+    }
+
+    fun showToast(message: String) {
+        _toastMessage.value = message
+    }
+
+    fun consumeToast() {
+        _toastMessage.value = null
+    }
+
+    // Self-hosted GitHub Releases Auto-Update controls
+    fun checkForUpdate(manual: Boolean = true) {
+        container.updateManager.checkForUpdate(manual = manual)
+    }
+
+    fun startAppUpdate(activityContext: Context) {
+        container.updateManager.startDownloadAndInstall(activityContext)
+    }
+
+    fun dismissOptionalUpdate() {
+        container.updateManager.dismissOptionalUpdate()
+    }
+
+    fun openFallbackUpdateUrl(activityContext: Context) {
+        container.updateManager.openFallbackBrowserDownload(activityContext)
+    }
+
+    fun pausePlaybackForMandatoryUpdate() {
+        container.playbackManager.pausePlayback()
+    }
+
+    fun consumeUpdateStatusNote() {
+        container.updateManager.clearStatusNote()
+    }
+
+    class Factory(private val container: AuralisContainer) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return AuralisViewModel(container) as T
+        }
+    }
+}

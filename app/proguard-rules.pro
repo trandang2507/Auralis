@@ -1,0 +1,4 @@
+-keep class com.auralis.music.data.model.** { *; }
+-keep class org.schabi.newpipe.** { *; }
+-dontwarn org.mozilla.javascript.**
+-dontwarn org.jsoup.**

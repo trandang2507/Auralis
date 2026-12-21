@@ -1,0 +1,289 @@
+package com.auralis.music
+
+import com.auralis.music.data.model.AudioQualityPref
+import com.auralis.music.data.model.EqPreset
+import com.auralis.music.data.model.LyricLine
+import com.auralis.music.data.model.LyricStyle
+import com.auralis.music.data.model.Track
+import com.auralis.music.data.model.TrackSource
+import com.auralis.music.data.model.formatMillis
+import com.auralis.music.data.remote.LrcLibClient
+import com.auralis.music.data.remote.MusicImporter
+import com.auralis.music.data.remote.StreamClientHealthTracker
+import com.auralis.music.data.remote.YouTubeMusicClient
+import com.auralis.music.playback.StreamRangeReader
+import com.auralis.music.ui.components.highResArtworkUrl
+import com.auralis.music.ui.effects.HapticCue
+import com.auralis.music.ui.effects.detectInterludeGap
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.net.SocketTimeoutException
+
+class AuralisUnitTests {
+
+    @Test
+    fun formatMillis_handlesSecondsMinutesAndHours() {
+        assertEquals("0:00", formatMillis(0L))
+        assertEquals("0:00", formatMillis(-500L))
+        assertEquals("0:09", formatMillis(9_000L))
+        assertEquals("3:45", formatMillis(225_000L))
+        assertEquals("1:02:05", formatMillis(3_725_000L))
+    }
+
+    @Test
+    fun trackPlaybackUri_prioritizesDownloadedThenLocalThenYoutube() {
+        val yt = Track(id = "abc12345678", title = "Song", artist = "Artist", source = TrackSource.YOUTUBE)
+        assertEquals("auralis://yt/abc12345678", yt.playbackUriString)
+
+        val downloaded = yt.copy(localDownloadPath = "/data/downloads/abc12345678.m4a", source = TrackSource.DOWNLOADED)
+        assertEquals("file:///data/downloads/abc12345678.m4a", downloaded.playbackUriString)
+
+        val local = Track(
+            id = "local_42",
+            title = "Local FLAC",
+            artist = "Artist",
+            source = TrackSource.LOCAL,
+            mediaUri = "content://media/external/audio/media/42"
+        )
+        assertEquals("content://media/external/audio/media/42", local.playbackUriString)
+    }
+
+    @Test
+    fun youtubeUrlExtraction_handlesAllShareFormats() {
+        assertEquals("dQw4w9WgXcQ", YouTubeMusicClient.extractVideoIdFromUrl("https://music.youtube.com/watch?v=dQw4w9WgXcQ&si=xyz"))
+        assertEquals("dQw4w9WgXcQ", YouTubeMusicClient.extractVideoIdFromUrl("https://youtu.be/dQw4w9WgXcQ?t=12"))
+        assertEquals("dQw4w9WgXcQ", YouTubeMusicClient.extractVideoIdFromUrl("https://www.youtube.com/shorts/dQw4w9WgXcQ"))
+        assertEquals("dQw4w9WgXcQ", YouTubeMusicClient.extractVideoIdFromUrl("dQw4w9WgXcQ"))
+        assertNull(YouTubeMusicClient.extractVideoIdFromUrl("not a youtube url"))
+    }
+
+    @Test
+    fun youtubeArtworkUpscaling_upgradesLowResThumbnails() {
+        val yt3 = "https://yt3.googleusercontent.com/bio5yni43VDbku_kSYxyK6n31Pys0=w120-h120-l90-rj"
+        assertEquals("https://yt3.googleusercontent.com/bio5yni43VDbku_kSYxyK6n31Pys0=w1200-h1200-l90-rj", YouTubeMusicClient.upscaleArtworkUrl(yt3))
+        assertEquals("https://yt3.googleusercontent.com/bio5yni43VDbku_kSYxyK6n31Pys0=w1200-h1200-l90-rj", highResArtworkUrl(yt3, targetPx = 1200))
+        assertEquals(yt3, highResArtworkUrl(yt3, targetPx = 1200, fallbackLevel = 1))
+
+        val yt3Portrait = "https://yt3.googleusercontent.com/sw_uic9x=w120-h120-p-l90-rj"
+        assertEquals("https://yt3.googleusercontent.com/sw_uic9x=w1200-h1200-l90-rj", highResArtworkUrl(yt3Portrait, targetPx = 1200))
+
+        val yt3Square = "https://yt3.googleusercontent.com/gBmcgXFz=s192"
+        assertEquals("https://yt3.googleusercontent.com/gBmcgXFz=w1200-h1200-l90-rj", highResArtworkUrl(yt3Square, targetPx = 1200))
+
+        val low = "https://lh3.googleusercontent.com/abc123=w60-h60-l90-rj"
+        assertEquals("https://lh3.googleusercontent.com/abc123=w1200-h1200-l90-rj", YouTubeMusicClient.upscaleArtworkUrl(low))
+        assertEquals("https://lh3.googleusercontent.com/abc123=w1200-h1200-l90-rj", highResArtworkUrl(low, targetPx = 1200))
+
+        val bareLh5 = "https://lh5.googleusercontent.com/barehash999"
+        assertEquals("https://lh5.googleusercontent.com/barehash999=w1200-h1200-l90-rj", highResArtworkUrl(bareLh5, targetPx = 1200))
+
+        val ggpht = "https://yt3.ggpht.com/artistAvatar=s68-c-k-c0x00ffffff-no-rj"
+        assertEquals("https://yt3.ggpht.com/artistAvatar=w1200-h1200-l90-rj", highResArtworkUrl(ggpht, targetPx = 1200))
+
+        val ytImg = "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg?sqp=-oaymwEWCJAD"
+        assertEquals("https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg", highResArtworkUrl(ytImg, fallbackLevel = 0))
+        assertEquals("https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg", highResArtworkUrl(ytImg, fallbackLevel = 1))
+        assertEquals("https://i.ytimg.com/vi/dQw4w9WgXcQ/sddefault.jpg", highResArtworkUrl(ytImg, fallbackLevel = 2))
+        assertEquals("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", highResArtworkUrl(ytImg, fallbackLevel = 3))
+        assertEquals(ytImg, highResArtworkUrl(ytImg, fallbackLevel = 4))
+    }
+
+    @Test
+    fun youtubeDurationParser_parsesStandardAndLongDurations() {
+        assertEquals(215_000L, YouTubeMusicClient.parseDurationToMs("3:35"))
+        assertEquals(3_665_000L, YouTubeMusicClient.parseDurationToMs("1:01:05"))
+        assertEquals(0L, YouTubeMusicClient.parseDurationToMs("LIVE"))
+    }
+
+    @Test
+    fun lrcParser_parsesSyncedLinesAndMultiTimestampsSorted() {
+        val raw = """
+            [00:10.50]First line
+            [00:05.2]Intro line
+            [00:20.000][01:00.00]Repeated chorus
+            [00:25.00]
+        """.trimIndent()
+        val parsed = LrcLibClient.parseLrc(raw)
+        assertEquals(4, parsed.size)
+        assertEquals(5_200L, parsed[0].timeMs)
+        assertEquals("Intro line", parsed[0].text)
+        assertEquals(10_500L, parsed[1].timeMs)
+        assertEquals(20_000L, parsed[2].timeMs)
+        assertEquals("Repeated chorus", parsed[2].text)
+        assertEquals(60_000L, parsed[3].timeMs)
+        assertEquals("Repeated chorus", parsed[3].text)
+    }
+
+    @Test
+    fun lrcTitleCleaner_removesOfficialVideoDecorations() {
+        assertEquals("Chạy Ngay Đi", LrcLibClient.cleanTrackTitle("Chạy Ngay Đi (Official MV) | Sơn Tùng M-TP"))
+        assertEquals("Blinding Lights", LrcLibClient.cleanTrackTitle("Blinding Lights [Official Audio]"))
+    }
+
+    @Test
+    fun eqPresetsAndQualities_areValid() {
+        assertTrue(EqPreset.entries.all { it.bandOffsetsMb.size == 5 })
+        assertTrue(AudioQualityPref.HIGH.targetBitrateKbps > AudioQualityPref.LOW.targetBitrateKbps)
+    }
+
+    @Test
+    fun interludeGapDetector_detectsIntroAndMidSongInstrumentalBreaks() {
+        val lines = listOf(
+            LyricLine(8_000L, "First verse"),
+            LyricLine(12_000L, "Quick second line"),
+            LyricLine(24_000L, "Chorus after instrumental solo")
+        )
+        // Intro instrumental gap before 8s
+        val introGap = detectInterludeGap(lines, positionMs = 3_000L)
+        assertNotNull(introGap)
+        assertEquals(-1, introGap!!.afterLineIndex)
+        assertEquals(0L, introGap.startMs)
+        assertEquals(8_000L, introGap.endMs)
+
+        // Short 1.6s gap between line 0 (est end 10.4s) and line 1 (12s) -> no interlude
+        assertNull(detectInterludeGap(lines, positionMs = 11_000L))
+
+        // Long instrumental bridge between line 1 (est end 14.4s) and line 2 (24s)
+        val bridgeGap = detectInterludeGap(lines, positionMs = 18_000L)
+        assertNotNull(bridgeGap)
+        assertEquals(1, bridgeGap!!.afterLineIndex)
+        assertEquals(14_400L, bridgeGap.startMs)
+        assertEquals(24_000L, bridgeGap.endMs)
+    }
+
+    @Test
+    fun v12MotionEnums_areValidAndNonEmpty() {
+        assertEquals(3, LyricStyle.entries.size)
+        assertTrue(LyricStyle.entries.all { it.labelVi.isNotBlank() })
+        assertTrue(HapticCue.entries.size >= 10)
+    }
+
+    @Test
+    fun streamRangeReader_chunksAndRecoversSeamlesslyFromTransientSocketTimeout() {
+        val payload = ByteArray(1000) { (it % 251).toByte() }
+        var curPos = 0
+        var curEnd = 0
+        var injectedTimeout = false
+        val opens = mutableListOf<Pair<Long, Long>>()
+
+        val reader = StreamRangeReader(
+            chunkBytes = 300L,
+            openRange = { pos, len ->
+                opens.add(pos to len)
+                curPos = pos.toInt()
+                curEnd = (pos + len).toInt().coerceAtMost(payload.size)
+            },
+            readRange = { buf, off, len ->
+                if (!injectedTimeout && curPos >= 450) {
+                    injectedTimeout = true
+                    throw SocketTimeoutException("Simulated YouTube CDN hiccup")
+                }
+                val avail = curEnd - curPos
+                if (avail <= 0) -1 else {
+                    val n = minOf(len, avail, 120)
+                    System.arraycopy(payload, curPos, buf, off, n)
+                    curPos += n
+                    n
+                }
+            },
+            closeRange = {}
+        )
+
+        val total = reader.open(0L, -1L, payload.size.toLong())
+        assertEquals(1000L, total)
+
+        val out = ByteArray(1000)
+        var written = 0
+        val tmp = ByteArray(128)
+        while (true) {
+            val n = reader.read(tmp, 0, tmp.size)
+            if (n < 0) break
+            System.arraycopy(tmp, 0, out, written, n)
+            written += n
+        }
+        reader.close()
+
+        assertEquals(1000, written)
+        assertArrayEquals(payload, out)
+        assertTrue("Expected at least 4 chunk opens including timeout recovery, got ${opens.size}", opens.size >= 4)
+    }
+
+    @Test
+    fun clientHealthTracker_promotesStickyFastClientAndExcludesFailedPerVideo() {
+        var now = 10_000L
+        val tracker = StreamClientHealthTracker { now }
+        val clients = listOf("VISIONOS:1.02", "ANDROID_VR:1.43", "IOS:21.03")
+
+        tracker.recordBotRejection("VISIONOS:1.02")
+        tracker.recordSuccess("ANDROID_VR:1.43")
+
+        assertTrue(tracker.isProvenHealthy("ANDROID_VR:1.43"))
+        assertFalse(tracker.isProvenHealthy("VISIONOS:1.02"))
+
+        val ordered1 = tracker.orderCandidates(clients, "vidA") { it }
+        assertEquals("ANDROID_VR:1.43", ordered1.first())
+        assertFalse("Cooled-down client should be skipped when healthy alternatives exist", "VISIONOS:1.02" in ordered1)
+
+        // Mark ANDROID_VR failed specifically for vidA -> retry must immediately pick IOS next!
+        tracker.markFailedForVideo("vidA", "ANDROID_VR:1.43")
+        val orderedRetry = tracker.orderCandidates(clients, "vidA") { it }
+        assertEquals("IOS:21.03", orderedRetry.first())
+
+        // On a different video vidB, ANDROID_VR is NOT excluded by vidA's failure
+        val orderedOther = tracker.orderCandidates(clients, "vidB") { it }
+        assertTrue("ANDROID_VR:1.43" in orderedOther)
+    }
+
+    @Test
+    fun musicImporter_detectsPlatformsAndExtractsPlaylistIds() {
+        assertEquals("Spotify", MusicImporter.detectPlatformLabel("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"))
+        assertEquals("Apple Music", MusicImporter.detectPlatformLabel("https://music.apple.com/vn/playlist/hits/pl.1234"))
+        assertEquals("YouTube Music", MusicImporter.detectPlatformLabel("https://music.youtube.com/playlist?list=PL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i"))
+        assertEquals("Tidal", MusicImporter.detectPlatformLabel("https://tidal.com/browse/playlist/abc-123"))
+        assertEquals("Deezer", MusicImporter.detectPlatformLabel("https://www.deezer.com/en/playlist/3155776842"))
+        assertEquals("SoundCloud", MusicImporter.detectPlatformLabel("https://soundcloud.com/user/sets/chill"))
+
+        assertEquals("playlist" to "37i9dQZF1DXcBWIGoYBM5M", MusicImporter.extractSpotifyEntity("https://open.spotify.com/intl-vi/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc"))
+        assertEquals("playlist" to "3155776842", MusicImporter.extractDeezerEntity("https://www.deezer.com/us/playlist/3155776842"))
+        assertEquals("PL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i", MusicImporter.extractYoutubePlaylistId("https://music.youtube.com/playlist?list=PL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i&si=xyz"))
+    }
+
+    @Test
+    fun musicImporter_parsesCsvM3uAndPlainTextTracklists() {
+        val csv = """
+            "Track Name","Artist Name(s)","Album Name"
+            "xương rồng (intro)","Dangrangto;DONAL","Trái tim bằng bó"
+            "Chạy Ngay Đi","Sơn Tùng M-TP","Single"
+        """.trimIndent()
+        val csvTracks = MusicImporter.parseTextOrCsvTracks(csv)
+        assertEquals(2, csvTracks.size)
+        assertEquals("xương rồng (intro)", csvTracks[0].title)
+        assertEquals("Dangrangto, DONAL", csvTracks[0].artist)
+
+        val m3u = """
+            #EXTM3U
+            #EXTINF:228,Dangrangto - để dành cho em
+            /music/track1.mp3
+            #EXTINF:200,Miu Lê - Mưa Đợi Chờ
+            /music/track2.mp3
+        """.trimIndent()
+        val m3uTracks = MusicImporter.parseTextOrCsvTracks(m3u)
+        assertEquals(2, m3uTracks.size)
+        assertEquals("để dành cho em", m3uTracks[0].title)
+        assertEquals("Dangrangto", m3uTracks[0].artist)
+
+        val plain = """
+            1. Kẻ Say Tình 3 - Quốc Thiên
+            2. Chờ Chút - CONGB
+        """.trimIndent()
+        val plainTracks = MusicImporter.parseTextOrCsvTracks(plain)
+        assertEquals(2, plainTracks.size)
+        assertEquals("Kẻ Say Tình 3", plainTracks[0].title)
+        assertEquals("Quốc Thiên", plainTracks[0].artist)
+    }
+}

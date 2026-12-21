@@ -1,0 +1,28 @@
+# Private release signing credentials & keys (NEVER commit)
+*.jks
+*.keystore
+keystore.properties
+
+# Local machine SDK paths
+local.properties
+
+# Gradle & Kotlin caches / build outputs
+.gradle/
+.kotlin/
+build/
+app/build/
+captures/
+.cxx/
+.externalNativeBuild/
+
+# Release binaries (distributed via GitHub Releases, not Git objects)
+release/
+*.apk
+*.aab
+
+# IDE & OS metadata
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+*.hprof
