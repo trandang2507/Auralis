@@ -153,6 +153,7 @@ class YouTubeMusicClient {
     this.inFlight = new Map();
     this.moodsGenresCache = null;
     this.categoryDetailCache = new Map();
+    this.suggestionsCache = new Map();
   }
 
   webRemixContext() {
@@ -314,6 +315,44 @@ class YouTubeMusicClient {
       }
     }
     return out;
+  }
+
+  async getSearchSuggestions(input) {
+    const clean = String(input || '').trim();
+    if (!clean) return { queries: [], tracks: [] };
+    const key = clean.toLowerCase();
+    const cached = this.suggestionsCache.get(key);
+    if (cached && Date.now() - cached.fetchedAtMs < 5 * 60 * 1000) {
+      return cached.data;
+    }
+    await this.ensureVisitorData();
+    const root = await this.postJson(
+      `${YTM_API}music/get_search_suggestions?prettyPrint=false`,
+      { context: this.webRemixContext(), input: clean },
+      this.ytmHeaders(),
+      4500
+    );
+    if (!root) return { queries: [], tracks: [] };
+
+    const suggestionNodes = [];
+    findObjectsByKey(root, 'searchSuggestionRenderer', suggestionNodes);
+    const queries = [];
+    const seenQ = new Set();
+    for (const node of suggestionNodes) {
+      const text = extractRunsText(node?.suggestion).trim();
+      if (text && !seenQ.has(text.toLowerCase())) {
+        seenQ.add(text.toLowerCase());
+        queries.push(text);
+      }
+    }
+    const tracks = this.collectTracks(root).slice(0, 4);
+    const data = { queries: queries.slice(0, 7), tracks };
+    this.suggestionsCache.set(key, { fetchedAtMs: Date.now(), data });
+    if (this.suggestionsCache.size > 80) {
+      const oldestKey = this.suggestionsCache.keys().next().value;
+      if (oldestKey) this.suggestionsCache.delete(oldestKey);
+    }
+    return data;
   }
 
   async searchSongs(query, limit = 25) {

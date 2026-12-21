@@ -244,6 +244,28 @@ class AnimatedBannerResolver(
             }
             return true
         }
+
+        /**
+         * Computes the intro offset (seconds) for a paired Official MV so lip-sync stays locked
+         * to the studio audio & synced lyrics (matches Desktop `estimatePairedMvIntroOffsetSec`).
+         */
+        fun estimatePairedMvIntroOffsetSec(
+            mvDurationSec: Long,
+            audioDurationMs: Long,
+            sponsorIntroSec: Double? = null
+        ): Double {
+            if (sponsorIntroSec != null && sponsorIntroSec in 0.5..120.0) {
+                return sponsorIntroSec
+            }
+            val audioSec = if (audioDurationMs > 10_000L) audioDurationMs / 1000.0 else 0.0
+            if (mvDurationSec > 0L && audioSec > 30.0) {
+                val delta = mvDurationSec.toDouble() - audioSec
+                if (delta >= 6.0 && delta <= 95.0) {
+                    return (delta * 0.72).coerceIn(0.0, 90.0)
+                }
+            }
+            return 0.0
+        }
     }
 
     suspend fun resolveForTrack(track: Track): AnimatedBannerMedia? = withContext(Dispatchers.IO) {
@@ -346,18 +368,52 @@ class AnimatedBannerResolver(
             )
             if (!verified) continue
 
-            val startOffset = if (pairedBackdrop.durationSec >= 90L) 14_000L else 0L
+            val sponsorIntroSec = fetchSponsorBlockIntroOffsetSec(cand.id)
+            val introSec = estimatePairedMvIntroOffsetSec(
+                mvDurationSec = pairedBackdrop.durationSec,
+                audioDurationMs = track.durationMs,
+                sponsorIntroSec = sponsorIntroSec
+            )
             return@coroutineScope AnimatedBannerMedia(
                 trackId = track.id,
                 videoUrl = pairedBackdrop.url,
                 userAgent = pairedBackdrop.userAgent,
                 isHls = false,
-                syncToAudio = false,
-                startOffsetMs = startOffset,
+                syncToAudio = true,
+                startOffsetMs = (introSec * 1000.0).toLong().coerceAtLeast(0L),
                 kind = AnimatedBannerKind.YOUTUBE_PAIRED_MV
             )
         }
         null
+    }
+
+    private fun fetchSponsorBlockIntroOffsetSec(videoId: String): Double? {
+        if (videoId.length != 11) return null
+        return runCatching {
+            val sbClient = httpClient.newBuilder()
+                .connectTimeout(2, TimeUnit.SECONDS)
+                .readTimeout(2, TimeUnit.SECONDS)
+                .build()
+            val req = Request.Builder()
+                .url("https://sponsor.ajay.app/api/skipSegments?videoID=$videoId&category=music_offtopic")
+                .header("User-Agent", SAFARI_UA)
+                .build()
+            sbClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val raw = resp.body?.string() ?: return@use null
+                val arr = json.parseToJsonElement(raw).jsonArray
+                var bestEnd: Double? = null
+                for (elem in arr) {
+                    val seg = elem.jsonObject["segment"]?.jsonArray ?: continue
+                    val start = seg.getOrNull(0)?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: continue
+                    val end = seg.getOrNull(1)?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: continue
+                    if (start <= 2.5 && end > start && end <= 120.0) {
+                        if (bestEnd == null || end > bestEnd) bestEnd = end
+                    }
+                }
+                bestEnd
+            }
+        }.getOrNull()
     }
 
     private fun resolveAppleMusicMotionCover(title: String, artist: String): String? {

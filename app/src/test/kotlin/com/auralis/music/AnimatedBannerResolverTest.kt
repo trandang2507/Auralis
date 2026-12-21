@@ -129,4 +129,11 @@ class AnimatedBannerResolverTest {
             )
         )
     }
+
+    @Test
+    fun estimatesPairedMvIntroOffsetFromSponsorBlockAndDurationDelta() {
+        assertEquals(33.9, AnimatedBannerResolver.estimatePairedMvIntroOffsetSec(272L, 238_000L, 33.9), 0.01)
+        assertTrue(AnimatedBannerResolver.estimatePairedMvIntroOffsetSec(326L, 279_000L, null) >= 30.0)
+        assertEquals(0.0, AnimatedBannerResolver.estimatePairedMvIntroOffsetSec(280L, 279_000L, null), 0.01)
+    }
 }

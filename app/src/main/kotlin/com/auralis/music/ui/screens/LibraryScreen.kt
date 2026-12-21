@@ -40,8 +40,12 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LibraryAdd
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shuffle
@@ -63,6 +67,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -129,12 +135,13 @@ fun LibraryScreen(
     }
 
     val subTabs = listOf(
-        "Yêu thích (${favorites.size})",
+        "Tất cả",
+        "Hay nghe (${mostListened.size})",
         "Playlist (${playlists.size})",
+        "Yêu thích (${favorites.size})",
         "Trên máy (${localTracks.size})",
         "Đã tải (${downloads.size})",
-        "Lịch sử",
-        "Hay nghe (${mostListened.size})"
+        "Lịch sử"
     )
 
     if (openedPlaylist != null) {
@@ -297,12 +304,158 @@ fun LibraryScreen(
 
         when (selectedSubTab) {
             0 -> {
-                val list = favorites.applyFilter()
+                // Unified Overview Dashboard (matches Desktop Library "Tất cả" tab!)
+                item(key = "lib_monthly_recap") {
+                    LibraryMonthlyRecapCard(
+                        mostListened = mostListened,
+                        history = history,
+                        favoritesCount = favorites.size,
+                        onPlayTrack = { onPlayTrackRadio(it) }
+                    )
+                }
+                item(key = "lib_quick_bento_grid") {
+                    LibraryQuickAccessGrid(
+                        favoritesCount = favorites.size,
+                        playlistsCount = playlists.size,
+                        historyCount = history.size,
+                        localCount = localTracks.size,
+                        onSelectTab = { targetTab ->
+                            haptics.trigger(HapticCue.TAP)
+                            selectedSubTab = targetTab
+                        }
+                    )
+                }
+                val recentPreview = history.applyFilter().take(8)
+                item(key = "lib_all_recent_head") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 22.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Đã nghe gần đây",
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        if (history.size > 8) {
+                            Text(
+                                text = "Xem tất cả (${history.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = ext.subtleText,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable {
+                                        haptics.trigger(HapticCue.TAP)
+                                        selectedSubTab = 6
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+                if (recentPreview.isEmpty()) {
+                    item(key = "lib_all_empty_recent") {
+                        EmptyLibraryCard(
+                            title = "Chưa có lịch sử phát gần đây",
+                            subtitle = "Phát một bài hát từ Khám phá hoặc Tìm kiếm để bắt đầu thống kê gu nhạc của bạn."
+                        )
+                    }
+                } else {
+                    itemsIndexed(recentPreview, key = { _, t -> "all_rec_${t.id}" }) { _, track ->
+                        TrackRowItem(
+                            track = track,
+                            isActive = track.id == activeTrackId,
+                            isPlaying = isPlaying,
+                            downloadProgress = activeDownloads[track.id],
+                            onClick = { onPlayTrackRadio(track) },
+                            onMoreClick = { onTrackMore(track) },
+                            modifier = Modifier.padding(horizontal = 10.dp)
+                        )
+                    }
+                }
+                if (playlists.isNotEmpty()) {
+                    item(key = "lib_all_pl_head") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 22.dp, end = 16.dp, top = 18.dp, bottom = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Danh sách phát của bạn",
+                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = "Quản lý",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = ext.subtleText,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable {
+                                        haptics.trigger(HapticCue.TAP)
+                                        selectedSubTab = 2
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    val previewRows = playlists.take(4).chunked(2)
+                    itemsIndexed(previewRows, key = { idx, _ -> "all_pl_row_$idx" }) { _, rowItems ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 22.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            rowItems.forEach { pl ->
+                                SpringPressable(
+                                    onClick = { openedPlaylist = pl },
+                                    shape = RoundedCornerShape(16.dp),
+                                    pressedScale = 0.95f,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column {
+                                        TrackArtwork(
+                                            artworkUrl = pl.coverUrl,
+                                            contentDescription = pl.name,
+                                            size = 150.dp,
+                                            cornerRadius = 16.dp,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(1f)
+                                        )
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            text = pl.name,
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${pl.trackCount} bài hát",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = ext.subtleText
+                                        )
+                                    }
+                                }
+                            }
+                            if (rowItems.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            1 -> {
+                val list = mostListened.applyFilter()
                 if (list.isEmpty()) {
                     item {
                         EmptyLibraryCard(
-                            title = if (filterQuery.isBlank()) "Chưa có bài hát yêu thích" else "Không tìm thấy kết quả",
-                            subtitle = "Chạm đúp bìa album hoặc chạm biểu tượng trái tim khi nghe nhạc để lưu lại."
+                            title = "Chưa có bài hát Hay nghe",
+                            subtitle = "Chỉ những bài bạn nghe trọn từ 75% thời lượng trở lên mới được tính vào Hay nghe."
                         )
                     }
                 } else {
@@ -313,7 +466,7 @@ fun LibraryScreen(
                             modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp)
                         )
                     }
-                    itemsIndexed(list, key = { _, t -> "fav_${t.id}" }) { idx, track ->
+                    itemsIndexed(list, key = { _, t -> "top_${t.id}" }) { idx, track ->
                         TrackRowItem(
                             track = track,
                             isActive = track.id == activeTrackId,
@@ -327,7 +480,7 @@ fun LibraryScreen(
                 }
             }
 
-            1 -> {
+            2 -> {
                 val filteredPlaylists = if (filterQuery.isBlank()) playlists
                 else playlists.filter { it.name.contains(filterQuery.trim(), true) }
                 if (filteredPlaylists.isEmpty()) {
@@ -384,7 +537,38 @@ fun LibraryScreen(
                 }
             }
 
-            2 -> {
+            3 -> {
+                val list = favorites.applyFilter()
+                if (list.isEmpty()) {
+                    item {
+                        EmptyLibraryCard(
+                            title = if (filterQuery.isBlank()) "Chưa có bài hát yêu thích" else "Không tìm thấy kết quả",
+                            subtitle = "Chạm đúp bìa album hoặc chạm biểu tượng trái tim khi nghe nhạc để lưu lại."
+                        )
+                    }
+                } else {
+                    item {
+                        PlayShuffleActionBar(
+                            onPlayAll = { onPlayTracks(list, 0) },
+                            onShuffleAll = { onPlayTracks(list.shuffled(), 0) },
+                            modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp)
+                        )
+                    }
+                    itemsIndexed(list, key = { _, t -> "fav_${t.id}" }) { idx, track ->
+                        TrackRowItem(
+                            track = track,
+                            isActive = track.id == activeTrackId,
+                            isPlaying = isPlaying,
+                            downloadProgress = activeDownloads[track.id],
+                            onClick = { onPlayTracks(list, idx) },
+                            onMoreClick = { onTrackMore(track) },
+                            modifier = Modifier.padding(horizontal = 10.dp)
+                        )
+                    }
+                }
+            }
+
+            4 -> {
                 if (!hasAudioPermission) {
                     item {
                         Column(
@@ -462,7 +646,7 @@ fun LibraryScreen(
                 }
             }
 
-            3 -> {
+            5 -> {
                 val list = downloads.applyFilter()
                 if (list.isEmpty()) {
                     item {
@@ -492,7 +676,7 @@ fun LibraryScreen(
                 }
             }
 
-            4 -> {
+            else -> {
                 val list = history.applyFilter()
                 if (list.isEmpty()) {
                     item {
@@ -509,37 +693,6 @@ fun LibraryScreen(
                             isPlaying = isPlaying,
                             downloadProgress = activeDownloads[track.id],
                             onClick = { onPlayTrackRadio(track) },
-                            onMoreClick = { onTrackMore(track) },
-                            modifier = Modifier.padding(horizontal = 10.dp)
-                        )
-                    }
-                }
-            }
-
-            else -> {
-                val list = mostListened.applyFilter()
-                if (list.isEmpty()) {
-                    item {
-                        EmptyLibraryCard(
-                            title = "Chưa có bài hát Hay nghe",
-                            subtitle = "Chỉ những bài bạn nghe trọn từ 75% thời lượng trở lên mới được tính vào Hay nghe."
-                        )
-                    }
-                } else {
-                    item {
-                        PlayShuffleActionBar(
-                            onPlayAll = { onPlayTracks(list, 0) },
-                            onShuffleAll = { onPlayTracks(list.shuffled(), 0) },
-                            modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp)
-                        )
-                    }
-                    itemsIndexed(list, key = { _, t -> "top_${t.id}" }) { idx, track ->
-                        TrackRowItem(
-                            track = track,
-                            isActive = track.id == activeTrackId,
-                            isPlaying = isPlaying,
-                            downloadProgress = activeDownloads[track.id],
-                            onClick = { onPlayTracks(list, idx) },
                             onMoreClick = { onTrackMore(track) },
                             modifier = Modifier.padding(horizontal = 10.dp)
                         )
@@ -746,6 +899,296 @@ private fun PlayShuffleActionBar(
                 Icon(Icons.Rounded.Shuffle, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Trộn bài", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryMonthlyRecapCard(
+    mostListened: List<Track>,
+    history: List<Track>,
+    favoritesCount: Int,
+    onPlayTrack: (Track) -> Unit
+) {
+    val ext = LocalAuralisColors.current
+    val cal = remember { java.util.Calendar.getInstance() }
+    val monthLabel = remember {
+        "THÁNG ${cal.get(java.util.Calendar.MONTH) + 1} ${cal.get(java.util.Calendar.YEAR)} CHO ĐẾN NAY"
+    }
+
+    val combined = remember(mostListened, history) {
+        (mostListened + history).distinctBy { it.id }
+    }
+    val totalPlays = remember(mostListened, history) {
+        val completed = mostListened.sumOf { it.playCount }
+        if (completed > 0) completed else history.size
+    }
+    val totalMs = remember(mostListened, history) {
+        val tracked = combined.sumOf { it.totalListenMs }
+        if (tracked > 0L) tracked else history.sumOf { it.durationMs.coerceIn(60_000L, 240_000L) }
+    }
+    val durationText = remember(totalMs) {
+        val totalMin = (totalMs / 60_000L).toInt()
+        when {
+            totalMin <= 0 && totalMs > 0L -> "<1p"
+            totalMin <= 0 -> "0p"
+            totalMin >= 60 -> {
+                val h = totalMin / 60
+                val m = totalMin % 60
+                if (m > 0) "${h}g ${m}p" else "${h}g"
+            }
+            else -> "${totalMin}p"
+        }
+    }
+    val topArtists = remember(mostListened, history) {
+        val weights = LinkedHashMap<String, Long>()
+        (mostListened + history).forEach { t ->
+            val artist = t.displayArtist.substringBefore(",").trim()
+            if (artist.isNotBlank() && !artist.equals("Auralis", ignoreCase = true)) {
+                val w = t.totalListenMs + t.playCount * 120_000L + 30_000L
+                weights[artist] = (weights[artist] ?: 0L) + w
+            }
+        }
+        weights.entries.sortedByDescending { it.value }.take(3).map { it.key }
+    }
+    val coverTracks = remember(mostListened, history) {
+        (mostListened + history)
+            .filter { !it.artworkUrl.isNullOrBlank() }
+            .distinctBy { it.artworkUrl }
+            .take(3)
+    }
+
+    val shape = RoundedCornerShape(22.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 22.dp, end = 22.dp, bottom = 12.dp)
+            .clip(shape)
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(
+                        ext.cardSurface,
+                        MaterialTheme.colorScheme.primary.copy(alpha = if (ext.isDark) 0.18f else 0.11f)
+                    )
+                )
+            )
+            .border(0.75.dp, ext.chromeHairline, shape)
+            .padding(horizontal = 18.dp, vertical = 16.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = monthLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    ),
+                    color = ext.subtleText
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    Column {
+                        Text(
+                            text = totalPlays.toString(),
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text("lượt nghe", style = MaterialTheme.typography.bodySmall, color = ext.subtleText)
+                    }
+                    Column {
+                        Text(
+                            text = durationText,
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text("thời lượng", style = MaterialTheme.typography.bodySmall, color = ext.subtleText)
+                    }
+                    Column {
+                        Text(
+                            text = (mostListened.size.takeIf { it > 0 } ?: favoritesCount).toString(),
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (mostListened.isNotEmpty()) "nghe trọn" else "đã thích",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ext.subtleText
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = if (topArtists.isNotEmpty()) {
+                        "Nghe nhiều nhất: ${topArtists.joinToString(" • ")}"
+                    } else {
+                        "Phát nhạc để Auralis thống kê gu nghe của bạn"
+                    },
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                    color = ext.subtleText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (coverTracks.isNotEmpty()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy((-16).dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    coverTracks.forEachIndexed { idx, tr ->
+                        val rot = when (idx) {
+                            0 -> -6f
+                            1 -> 2f
+                            else -> 7f
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(50.dp)
+                                .graphicsLayer { rotationZ = rot }
+                                .clip(RoundedCornerShape(11.dp))
+                                .border(1.4.dp, MaterialTheme.colorScheme.background, RoundedCornerShape(11.dp))
+                                .clickable { onPlayTrack(tr) }
+                        ) {
+                            TrackArtwork(
+                                artworkUrl = tr.artworkUrl,
+                                contentDescription = tr.title,
+                                size = 50.dp,
+                                cornerRadius = 11.dp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryQuickAccessGrid(
+    favoritesCount: Int,
+    playlistsCount: Int,
+    historyCount: Int,
+    localCount: Int,
+    onSelectTab: (Int) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 22.dp, vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            LibraryQuickTile(
+                icon = Icons.Rounded.Favorite,
+                iconTint = Color(0xFFFF6B8B),
+                title = "Yêu thích",
+                subtitle = if (favoritesCount > 0) "$favoritesCount bài hát" else "Chưa có bài nào",
+                onClick = { onSelectTab(3) },
+                modifier = Modifier.weight(1f)
+            )
+            LibraryQuickTile(
+                icon = Icons.Rounded.LibraryMusic,
+                iconTint = MaterialTheme.colorScheme.primary,
+                title = "Danh sách phát",
+                subtitle = "$playlistsCount danh sách",
+                onClick = { onSelectTab(2) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            LibraryQuickTile(
+                icon = Icons.Rounded.History,
+                iconTint = Color(0xFF53D89D),
+                title = "Đã nghe gần đây",
+                subtitle = "$historyCount bài hát",
+                onClick = { onSelectTab(6) },
+                modifier = Modifier.weight(1f)
+            )
+            LibraryQuickTile(
+                icon = Icons.Rounded.PhoneAndroid,
+                iconTint = Color(0xFFF5B95B),
+                title = "Từ thiết bị",
+                subtitle = "$localCount bài cục bộ",
+                onClick = { onSelectTab(4) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun LibraryQuickTile(
+    icon: ImageVector,
+    iconTint: Color,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = LocalAuralisColors.current
+    val shape = RoundedCornerShape(17.dp)
+    SpringPressable(
+        onClick = onClick,
+        shape = shape,
+        pressedScale = 0.96f,
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(ext.cardSurface)
+                .border(0.65.dp, ext.chromeHairline, shape)
+                .padding(horizontal = 13.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(11.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(iconTint.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(19.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ext.subtleText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

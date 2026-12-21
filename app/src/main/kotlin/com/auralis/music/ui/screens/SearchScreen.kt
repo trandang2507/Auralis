@@ -41,7 +41,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -65,15 +67,21 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.auralis.music.data.model.Track
+import com.auralis.music.data.remote.MoodGenreGroup
+import com.auralis.music.data.remote.MoodGenreItem
+import com.auralis.music.data.remote.SearchSuggestionsResult
 import com.auralis.music.ui.components.ShimmerTrackRow
 import com.auralis.music.ui.components.TrackArtwork
 import com.auralis.music.ui.components.TrackRowItem
@@ -110,6 +118,9 @@ private val GenreTiles = listOf(
 fun SearchScreen(
     query: String,
     onlineResults: List<Track>,
+    suggestions: SearchSuggestionsResult = SearchSuggestionsResult(),
+    isSearchSubmitted: Boolean = false,
+    moodGenreGroups: List<MoodGenreGroup> = emptyList(),
     localTracks: List<Track>,
     recentSearches: List<String>,
     coverPool: List<String>,
@@ -122,6 +133,7 @@ fun SearchScreen(
     onOpenProfile: () -> Unit,
     onQueryChange: (String) -> Unit,
     onSubmitSearch: (String) -> Unit,
+    onSelectCategory: (MoodGenreItem) -> Unit = { onSubmitSearch(it.label) },
     onClearRecent: () -> Unit,
     onPlayTracks: (List<Track>, Int) -> Unit,
     onPlayTrackRadio: (Track) -> Unit = { onPlayTracks(listOf(it), 0) },
@@ -153,8 +165,9 @@ fun SearchScreen(
         }
     }
 
+    val showSuggestionsMode = query.isNotBlank() && !isSearchSubmitted
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val topListPadding = statusBarTop + if (query.isNotBlank()) 174.dp else 128.dp
+    val topListPadding = statusBarTop + if (query.isNotBlank() && isSearchSubmitted) 174.dp else 128.dp
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -206,32 +219,230 @@ fun SearchScreen(
                 }
             }
 
-            // Emochy-style "Tâm trạng & khoảnh khắc" Grid with Tilted Layered Mini-Covers
-            item(key = "moods_and_moments") {
-                MoodGridSection(
-                    sectionTitle = "Tâm trạng & khoảnh khắc",
-                    tiles = MoodMomentsTiles,
-                    coverPool = coverPool,
-                    coverSeedOffset = 0,
-                    onSelect = { spec ->
-                        haptics.trigger(HapticCue.TAP)
-                        onSubmitSearch(spec.query)
+            if (moodGenreGroups.isNotEmpty()) {
+                moodGenreGroups.forEachIndexed { gIdx, group ->
+                    item(key = "ytm_group_${group.id}") {
+                        val tiles = remember(group.items) {
+                            group.items.map { item ->
+                                val raw = item.colorArgb
+                                val r = ((raw shr 16) and 0xFF).toInt()
+                                val g = ((raw shr 8) and 0xFF).toInt()
+                                val b = (raw and 0xFF).toInt()
+                                val safeTint = if (r + g + b < 72) Color(0xFF5A7AC2) else Color(r, g, b)
+                                MoodTileSpec(title = item.label, query = item.label, tint = safeTint) to item
+                            }
+                        }
+                        MoodGridSection(
+                            sectionTitle = group.title,
+                            tiles = tiles.map { it.first },
+                            coverPool = coverPool,
+                            coverSeedOffset = gIdx * 11,
+                            onSelect = { spec ->
+                                haptics.trigger(HapticCue.TAP)
+                                val matched = tiles.firstOrNull { it.first.title == spec.title }?.second
+                                if (matched != null) onSelectCategory(matched) else onSubmitSearch(spec.query)
+                            }
+                        )
                     }
-                )
+                }
+            } else {
+                // Offline / initial fallback Moods & Genres Grid
+                item(key = "moods_and_moments") {
+                    MoodGridSection(
+                        sectionTitle = "Tâm trạng & khoảnh khắc",
+                        tiles = MoodMomentsTiles,
+                        coverPool = coverPool,
+                        coverSeedOffset = 0,
+                        onSelect = { spec ->
+                            haptics.trigger(HapticCue.TAP)
+                            onSubmitSearch(spec.query)
+                        }
+                    )
+                }
+
+                item(key = "genres_section") {
+                    MoodGridSection(
+                        sectionTitle = "Thể loại",
+                        tiles = GenreTiles,
+                        coverPool = coverPool,
+                        coverSeedOffset = 7,
+                        onSelect = { spec ->
+                            haptics.trigger(HapticCue.TAP)
+                            onSubmitSearch(spec.query)
+                        }
+                    )
+                }
+            }
+        } else if (showSuggestionsMode) {
+            // Real-time Autocomplete Suggestions + Instant Top Track Cards while typing!
+            val suggestedTracks = (filteredLocal.take(2) + suggestions.tracks).distinctBy { it.id }.take(4)
+            val matchingRecents = recentSearches
+                .filter { it.contains(query.trim(), ignoreCase = true) && !it.equals(query.trim(), ignoreCase = true) }
+                .take(3)
+            val queryCompletions = (suggestions.queries + matchingRecents)
+                .distinctBy { it.lowercase() }
+                .take(8)
+
+            if (suggestedTracks.isNotEmpty()) {
+                item(key = "sug_tracks_head") {
+                    Text(
+                        text = "Bài hát gợi ý",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = ext.subtleText,
+                        modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 4.dp, bottom = 6.dp)
+                    )
+                }
+                itemsIndexed(suggestedTracks, key = { _, t -> "sug_t_${t.id}" }) { _, track ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 3.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(ext.cardSurface)
+                            .border(0.6.dp, ext.chromeHairline, RoundedCornerShape(16.dp))
+                            .clickable {
+                                haptics.trigger(HapticCue.PLAY)
+                                focusManager.clearFocus()
+                                onPlayTrackRadio(track)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        TrackArtwork(
+                            artworkUrl = track.artworkUrl,
+                            contentDescription = track.title,
+                            size = 46.dp,
+                            cornerRadius = 11.dp
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = track.title,
+                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = track.displayArtist,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ext.subtleText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(ext.chipSelectedBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = "Phát ngay",
+                                tint = ext.chipSelectedFg,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
             }
 
-            // Emochy-style "Thể loại" Grid
-            item(key = "genres_section") {
-                MoodGridSection(
-                    sectionTitle = "Thể loại",
-                    tiles = GenreTiles,
-                    coverPool = coverPool,
-                    coverSeedOffset = 7,
-                    onSelect = { spec ->
-                        haptics.trigger(HapticCue.TAP)
-                        onSubmitSearch(spec.query)
+            if (queryCompletions.isNotEmpty()) {
+                item(key = "sug_queries_head") {
+                    Text(
+                        text = "Gợi ý từ khóa",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = ext.subtleText,
+                        modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 4.dp)
+                    )
+                }
+                itemsIndexed(queryCompletions, key = { idx, q -> "sug_q_${idx}_$q" }) { _, term ->
+                    val annotated = remember(term, query) {
+                        val trimmed = query.trim()
+                        val start = term.indexOf(trimmed, ignoreCase = true)
+                        buildAnnotatedString {
+                            if (start >= 0 && trimmed.isNotEmpty()) {
+                                append(term.substring(0, start))
+                                withStyle(SpanStyle(fontWeight = FontWeight.ExtraBold)) {
+                                    append(term.substring(start, start + trimmed.length))
+                                }
+                                append(term.substring(start + trimmed.length))
+                            } else {
+                                append(term)
+                            }
+                        }
                     }
-                )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                haptics.trigger(HapticCue.TAP)
+                                focusManager.clearFocus()
+                                onSubmitSearch(term)
+                            }
+                            .padding(start = 22.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = ext.subtleText,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Text(
+                            text = annotated,
+                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                haptics.trigger(HapticCue.TAP)
+                                onQueryChange(term)
+                            },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.NorthWest,
+                                contentDescription = "Điền từ khóa",
+                                tint = ext.subtleText,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "sug_submit_all") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 10.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ext.chipFill)
+                        .clickable {
+                            haptics.trigger(HapticCue.TAP)
+                            focusManager.clearFocus()
+                            onSubmitSearch(query)
+                        }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = "Tìm tất cả kết quả cho \"${query.trim()}\"",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         } else if (scopeTab == 0) {
             if (isSearching && onlineResults.isEmpty()) {
@@ -414,7 +625,7 @@ fun SearchScreen(
                 }
             }
 
-            if (query.isNotBlank()) {
+            if (query.isNotBlank() && isSearchSubmitted) {
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("YouTube Music", "Trên máy (${filteredLocal.size})").forEachIndexed { i, title ->

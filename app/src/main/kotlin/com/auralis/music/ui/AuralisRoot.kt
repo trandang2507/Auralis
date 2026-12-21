@@ -114,6 +114,9 @@ fun AuralisRoot(
     val selectedMood by viewModel.selectedMood.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val searchResults by viewModel.searchResults.collectAsState()
+    val searchSuggestions by viewModel.searchSuggestions.collectAsState()
+    val isSearchSubmitted by viewModel.isSearchSubmitted.collectAsState()
+    val moodGenreGroups by viewModel.moodGenreGroups.collectAsState()
     val isSearching by viewModel.isSearching.collectAsState()
     val favorites by viewModel.favorites.collectAsState()
     val history by viewModel.history.collectAsState()
@@ -382,7 +385,7 @@ fun AuralisRoot(
                                     isPlaying = playback.isPlaying,
                                     activeDownloads = activeDownloads,
                                     bottomContentPadding = bottomContentPadding,
-                                    animatedBannerEnabled = prefs.animatedBannerEnabled,
+                                    animatedBannerEnabled = prefs.animatedBannerEnabled && !prefs.dataSaverEnabled,
                                     isHeroVisible = !isPlayerExpanded && selectedTab == MainTab.HOME,
                                     resolveHeroBanner = { tr -> viewModel.resolveAnimatedBannerForHero(tr) },
                                     onSelectMood = { viewModel.loadHomeFeed(it) },
@@ -397,6 +400,9 @@ fun AuralisRoot(
                                 MainTab.SEARCH -> SearchScreen(
                                     query = searchQuery,
                                     onlineResults = searchResults,
+                                    suggestions = searchSuggestions,
+                                    isSearchSubmitted = isSearchSubmitted,
+                                    moodGenreGroups = moodGenreGroups,
                                     localTracks = localTracks,
                                     recentSearches = prefs.recentSearches,
                                     coverPool = moodCoverPool,
@@ -412,6 +418,7 @@ fun AuralisRoot(
                                     },
                                     onQueryChange = { viewModel.updateSearchQuery(it) },
                                     onSubmitSearch = { viewModel.submitSearch(it) },
+                                    onSelectCategory = { viewModel.openMoodGenreCategory(it) },
                                     onClearRecent = { viewModel.clearRecentSearches() },
                                     onPlayTracks = { list, idx -> viewModel.playTracks(list, idx, expandPlayer = false) },
                                     onPlayTrackRadio = { tr -> viewModel.playTrackWithSmartRadio(tr, expandPlayer = false) },
@@ -492,6 +499,8 @@ fun AuralisRoot(
                                                 onSetPlaybackSpeed = { viewModel.setPlaybackSpeed(it) },
                                                 onSetCrossfadeEnabled = { viewModel.setCrossfadeEnabled(it) },
                                                 onSetCrossfadeDurationSec = { viewModel.setCrossfadeDurationSec(it) },
+                                                onSetDataSaverEnabled = { viewModel.setDataSaverEnabled(it) },
+                                                onSetRestoreLastSession = { viewModel.setRestoreLastSession(it) },
                                                 isCheckingUpdate = updateState.phase == com.auralis.music.update.UpdateDownloadPhase.CHECKING,
                                                 onCheckForUpdate = { viewModel.checkForUpdate(manual = true) }
                                             )
@@ -665,7 +674,7 @@ fun AuralisRoot(
                                     lyricGlow = prefs.lyricGlow,
                                     squigglySeekBar = prefs.squigglySeekBar,
                                     animatedBanner = animatedBanner,
-                                    animatedBannerEnabled = prefs.animatedBannerEnabled,
+                                    animatedBannerEnabled = prefs.animatedBannerEnabled && !prefs.dataSaverEnabled,
                                     lyrics = lyrics,
                                     isLoadingLyrics = isLoadingLyrics,
                                     isFavorite = isFav,

@@ -106,6 +106,8 @@ fun SettingsScreen(
     onSetPlaybackSpeed: (Float) -> Unit,
     onSetCrossfadeEnabled: (Boolean) -> Unit = {},
     onSetCrossfadeDurationSec: (Int) -> Unit = {},
+    onSetDataSaverEnabled: (Boolean) -> Unit = {},
+    onSetRestoreLastSession: (Boolean) -> Unit = {},
     isCheckingUpdate: Boolean = false,
     onCheckForUpdate: () -> Unit = {}
 ) {
@@ -633,6 +635,30 @@ fun SettingsScreen(
                     }
                     Icon(Icons.Rounded.ChevronRight, null, tint = ext.subtleText)
                 }
+
+                HorizontalDivider(color = ext.chromeHairline, modifier = Modifier.padding(vertical = 14.dp))
+
+                SettingsSwitchRow(
+                    title = "Khôi phục phiên nghe gần nhất",
+                    subtitle = "Tự giữ lại bài hát đang nghe dở để tiếp tục nhanh khi mở lại ứng dụng",
+                    checked = prefs.restoreLastSession,
+                    onCheckedChange = {
+                        haptics.trigger(HapticCue.TOGGLE)
+                        onSetRestoreLastSession(it)
+                    }
+                )
+
+                Spacer(Modifier.height(12.dp))
+
+                SettingsSwitchRow(
+                    title = "Chế độ tiết kiệm dữ liệu",
+                    subtitle = "Tạm tắt tải video nền MV và bìa động khi dùng 4G/5G để tiết kiệm dung lượng",
+                    checked = prefs.dataSaverEnabled,
+                    onCheckedChange = {
+                        haptics.trigger(HapticCue.TOGGLE)
+                        onSetDataSaverEnabled(it)
+                    }
+                )
             }
         }
 

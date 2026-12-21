@@ -123,7 +123,9 @@ class DesktopParityFeaturesTest {
                   "lyricScale": 120,
                   "lyricOffsetMs": -400,
                   "lyricDistanceBlur": false,
-                  "lyricGlow": true
+                  "lyricGlow": true,
+                  "dataSaver": true,
+                  "restoreLastSession": false
                 },
                 "favorites": [
                   { "id": "psZ1g9fMfeo", "title": "Chúng Ta Của Hiện Tại", "artist": "Sơn Tùng M-TP", "source": "YOUTUBE" }
@@ -149,11 +151,22 @@ class DesktopParityFeaturesTest {
         assertEquals("Dang", env.data.profile.userName)
         assertTrue(env.data.settings.eqEnabled)
         assertTrue(env.data.settings.skipSilence)
+        assertTrue(env.data.settings.dataSaver)
+        assertFalse(env.data.settings.restoreLastSession)
         assertEquals(6, env.data.settings.eqBands.size)
         assertEquals(120, env.data.settings.lyricScale)
         assertEquals(-400, env.data.settings.lyricOffsetMs)
         assertFalse(env.data.settings.lyricDistanceBlur)
         assertEquals(1, env.data.favorites.size)
         assertEquals("Chill Đêm", env.data.playlists.first().name)
+    }
+
+    @Test
+    fun liveYtmSearchSuggestionsAndMoodsGenresReturnRealVietnameseResults() = runTest {
+        val ytm = YouTubeMusicClient()
+        val sug = ytm.getSearchSuggestions("đừng làm trái tim an")
+        assertTrue("Expected autocomplete suggestions for Vietnamese query", sug.queries.isNotEmpty())
+        val groups = ytm.getMoodsAndGenres()
+        assertTrue("Expected Moods & Genres groups from YouTube Music", groups.size >= 2)
     }
 }

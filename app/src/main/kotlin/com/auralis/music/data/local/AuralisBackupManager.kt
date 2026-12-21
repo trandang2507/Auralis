@@ -56,7 +56,9 @@ data class BackupSettings(
     val lyricScale: Int = 100,
     val lyricOffsetMs: Int = 0,
     val lyricDistanceBlur: Boolean = true,
-    val lyricGlow: Boolean = true
+    val lyricGlow: Boolean = true,
+    val dataSaver: Boolean = false,
+    val restoreLastSession: Boolean = true
 )
 
 @Serializable
@@ -138,7 +140,9 @@ class AuralisBackupManager(
                     lyricScale = (prefs.lyricScale * 100f).toInt().coerceIn(80, 145),
                     lyricOffsetMs = prefs.lyricOffsetMs,
                     lyricDistanceBlur = prefs.lyricDistanceBlur,
-                    lyricGlow = prefs.lyricGlow
+                    lyricGlow = prefs.lyricGlow,
+                    dataSaver = prefs.dataSaverEnabled,
+                    restoreLastSession = prefs.restoreLastSession
                 ),
                 favorites = favs,
                 playlists = playlists,
@@ -172,7 +176,9 @@ class AuralisBackupManager(
             lyricScale = (payload.settings.lyricScale.toFloat() / 100f).coerceIn(0.80f, 1.45f),
             lyricOffsetMs = payload.settings.lyricOffsetMs,
             lyricDistanceBlur = payload.settings.lyricDistanceBlur,
-            lyricGlow = payload.settings.lyricGlow
+            lyricGlow = payload.settings.lyricGlow,
+            dataSaver = payload.settings.dataSaver,
+            restoreLastSession = payload.settings.restoreLastSession
         )
 
         var favCount = 0

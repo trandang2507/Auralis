@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('auralis', {
   ytm: {
     home: (moodQuery) => ipcRenderer.invoke('ytm:home', moodQuery),
     search: (query) => ipcRenderer.invoke('ytm:search', query),
+    suggest: (input) => ipcRenderer.invoke('ytm:suggest', input),
     related: (videoId) => ipcRenderer.invoke('ytm:related', videoId),
     moodsGenres: () => ipcRenderer.invoke('ytm:moodsGenres'),
     categoryDetail: (browseId, params) => ipcRenderer.invoke('ytm:categoryDetail', browseId, params),

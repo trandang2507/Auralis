@@ -67,6 +67,11 @@ class AuralisPlaybackManager(
     private val retryCountsByTrack = HashMap<String, Int>()
     private var radioJob: Job? = null
     private var radioRequestNonce: Long = 0L
+    private var lastSessionSavedAtMs: Long = 0L
+    private var sessionRestoreAttempted: Boolean = false
+    @Volatile private var restoreLastSessionEnabled: Boolean = true
+    @Volatile private var savedSessionTrackId: String = ""
+    @Volatile private var savedSessionPosMs: Long = 0L
 
     // Real continuous listening accumulator (only counts genuine playback, never seek jumps or quick clicks)
     private var listenedTrack: Track? = null
@@ -96,6 +101,12 @@ class AuralisPlaybackManager(
             scope.launch {
                 repo.preferencesFlow.collect { prefs ->
                     currentTargetBitrateKbps = prefs.audioQuality.targetBitrateKbps
+                    restoreLastSessionEnabled = prefs.restoreLastSession
+                    savedSessionTrackId = prefs.lastSessionTrackId
+                    savedSessionPosMs = prefs.lastSessionPositionMs
+                    if (prefs.isLoaded && !sessionRestoreAttempted && controller != null) {
+                        maybeRestoreLastSession(controller!!)
+                    }
                 }
             }
         }
@@ -118,8 +129,45 @@ class AuralisPlaybackManager(
                 startPositionTicker()
                 pendingQueueAction?.invoke()
                 pendingQueueAction = null
+                if (!sessionRestoreAttempted && savedSessionTrackId.isNotBlank()) {
+                    maybeRestoreLastSession(ctrl)
+                }
             }
         }, MoreExecutors.directExecutor())
+    }
+
+    private fun maybeRestoreLastSession(ctrl: MediaController) {
+        if (sessionRestoreAttempted) return
+        sessionRestoreAttempted = true
+        if (!restoreLastSessionEnabled || ctrl.mediaItemCount > 0 || pendingQueueAction != null) return
+        val targetId = savedSessionTrackId.takeIf { it.isNotBlank() } ?: return
+        val targetPos = savedSessionPosMs.coerceAtLeast(0L)
+        scope.launch(Dispatchers.IO) {
+            val savedTrack = dao.getTrackById(targetId)?.toModel()
+                ?: dao.getHistorySnapshot().firstOrNull()?.toModel()
+                ?: return@launch
+            launch(Dispatchers.Main.immediate) {
+                val activeCtrl = controller ?: return@launch
+                if (activeCtrl.mediaItemCount > 0) return@launch
+                trackRegistry[savedTrack.id] = savedTrack
+                val item = AuralisMediaService.trackToMediaItem(savedTrack)
+                activeCtrl.setMediaItems(listOf(item), 0, targetPos)
+                activeCtrl.prepare()
+                activeCtrl.pause()
+                syncFromController(activeCtrl)
+            }
+        }
+    }
+
+    private fun persistPlaybackCheckpoint(trackId: String?, posMs: Long, force: Boolean = false) {
+        val repo = preferences ?: return
+        if (trackId.isNullOrBlank()) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastSessionSavedAtMs < 4_000L) return
+        lastSessionSavedAtMs = now
+        scope.launch(Dispatchers.IO) {
+            repo.saveLastPlaybackSession(trackId, posMs.coerceAtLeast(0L))
+        }
     }
 
     private fun attachListener(ctrl: MediaController) {
@@ -127,6 +175,12 @@ class AuralisPlaybackManager(
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
                     _state.value.currentTrack?.id?.let { retryCountsByTrack.remove(it) }
+                } else {
+                    persistPlaybackCheckpoint(
+                        _state.value.currentTrack?.id,
+                        ctrl.currentPosition,
+                        force = true
+                    )
                 }
                 syncFromController(ctrl)
             }
@@ -143,6 +197,7 @@ class AuralisPlaybackManager(
                 st.currentTrack?.let { current ->
                     resetListenSession(current, st.durationMs)
                     touchTrackHistoryOnly(current)
+                    persistPlaybackCheckpoint(current.id, 0L, force = true)
                 }
                 // Folia-style nearby queue prefetch (2 ahead, 1 behind) for instant next/prev
                 scheduleNearbyPrefetch(st.queue, st.currentIndex)
@@ -229,6 +284,9 @@ class AuralisPlaybackManager(
                     val activeTrack = _state.value.currentTrack
                     if (activeTrack != null) {
                         trackListenTick(activeTrack, ctrl.isPlaying, pos, dur)
+                        if (ctrl.isPlaying) {
+                            persistPlaybackCheckpoint(activeTrack.id, pos, force = false)
+                        }
                     }
                     _state.update {
                         if (it.positionMs != pos || it.durationMs != dur) {
@@ -513,8 +571,10 @@ class AuralisPlaybackManager(
     }
 
     fun seekTo(positionMs: Long) {
-        controller?.seekTo(positionMs.coerceAtLeast(0L))
-        _state.update { it.copy(positionMs = positionMs.coerceAtLeast(0L)) }
+        val clamped = positionMs.coerceAtLeast(0L)
+        controller?.seekTo(clamped)
+        _state.update { it.copy(positionMs = clamped) }
+        persistPlaybackCheckpoint(_state.value.currentTrack?.id, clamped, force = true)
     }
 
     fun toggleShuffle() {

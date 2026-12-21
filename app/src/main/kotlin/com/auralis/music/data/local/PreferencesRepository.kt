@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.auralis.music.data.model.AudioQualityPref
@@ -51,6 +52,10 @@ data class UserPreferences(
     val playbackSpeed: Float = 1.0f,
     val crossfadeEnabled: Boolean = false,
     val crossfadeDurationSec: Int = 5,
+    val dataSaverEnabled: Boolean = false,
+    val restoreLastSession: Boolean = true,
+    val lastSessionTrackId: String = "",
+    val lastSessionPositionMs: Long = 0L,
     val recentSearches: List<String> = emptyList()
 )
 
@@ -84,6 +89,10 @@ class PreferencesRepository(private val context: Context) {
         val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
         val CROSSFADE_ENABLED = booleanPreferencesKey("crossfade_enabled")
         val CROSSFADE_DURATION_SEC = intPreferencesKey("crossfade_duration_sec")
+        val DATA_SAVER = booleanPreferencesKey("data_saver")
+        val RESTORE_LAST_SESSION = booleanPreferencesKey("restore_last_session")
+        val LAST_SESSION_TRACK_ID = stringPreferencesKey("last_session_track_id")
+        val LAST_SESSION_POSITION_MS = longPreferencesKey("last_session_position_ms")
         val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
     }
 
@@ -138,6 +147,10 @@ class PreferencesRepository(private val context: Context) {
             playbackSpeed = (prefs[Keys.PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 2.0f),
             crossfadeEnabled = prefs[Keys.CROSSFADE_ENABLED] ?: false,
             crossfadeDurationSec = (prefs[Keys.CROSSFADE_DURATION_SEC] ?: 5).coerceIn(1, 12),
+            dataSaverEnabled = prefs[Keys.DATA_SAVER] ?: false,
+            restoreLastSession = prefs[Keys.RESTORE_LAST_SESSION] ?: true,
+            lastSessionTrackId = prefs[Keys.LAST_SESSION_TRACK_ID].orEmpty(),
+            lastSessionPositionMs = (prefs[Keys.LAST_SESSION_POSITION_MS] ?: 0L).coerceAtLeast(0L),
             recentSearches = prefs[Keys.RECENT_SEARCHES]
                 ?.split("\u001F")
                 ?.filter { it.isNotBlank() }
@@ -277,6 +290,22 @@ class PreferencesRepository(private val context: Context) {
         context.auralisDataStore.edit { it[Keys.LAST_CONNECT_URL] = url.trim() }
     }
 
+    suspend fun setDataSaverEnabled(enabled: Boolean) {
+        context.auralisDataStore.edit { it[Keys.DATA_SAVER] = enabled }
+    }
+
+    suspend fun setRestoreLastSession(enabled: Boolean) {
+        context.auralisDataStore.edit { it[Keys.RESTORE_LAST_SESSION] = enabled }
+    }
+
+    suspend fun saveLastPlaybackSession(trackId: String, positionMs: Long) {
+        if (trackId.isBlank()) return
+        context.auralisDataStore.edit {
+            it[Keys.LAST_SESSION_TRACK_ID] = trackId
+            it[Keys.LAST_SESSION_POSITION_MS] = positionMs.coerceAtLeast(0L)
+        }
+    }
+
     suspend fun applyImportedPreferences(
         userName: String?,
         themeMode: ThemeMode?,
@@ -291,7 +320,9 @@ class PreferencesRepository(private val context: Context) {
         lyricScale: Float?,
         lyricOffsetMs: Int?,
         lyricDistanceBlur: Boolean?,
-        lyricGlow: Boolean?
+        lyricGlow: Boolean?,
+        dataSaver: Boolean? = null,
+        restoreLastSession: Boolean? = null
     ) {
         context.auralisDataStore.edit { prefs ->
             userName?.takeIf { it.isNotBlank() }?.let { prefs[Keys.USER_NAME] = it.trim() }
@@ -310,6 +341,8 @@ class PreferencesRepository(private val context: Context) {
             lyricOffsetMs?.let { prefs[Keys.LYRIC_OFFSET_MS] = it.coerceIn(-3000, 3000) }
             lyricDistanceBlur?.let { prefs[Keys.LYRIC_DISTANCE_BLUR] = it }
             lyricGlow?.let { prefs[Keys.LYRIC_GLOW] = it }
+            dataSaver?.let { prefs[Keys.DATA_SAVER] = it }
+            restoreLastSession?.let { prefs[Keys.RESTORE_LAST_SESSION] = it }
         }
     }
 

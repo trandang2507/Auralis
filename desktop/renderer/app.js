@@ -1633,8 +1633,164 @@
     });
   }
 
+  let suggestTimer = null;
+  let suggestNonce = 0;
+  let suggestItems = [];
+  let suggestActiveIdx = -1;
+
+  function hideSearchSuggestions() {
+    clearTimeout(suggestTimer);
+    suggestNonce++;
+    suggestItems = [];
+    suggestActiveIdx = -1;
+    $('#searchSuggestDropdown')?.classList.add('hidden');
+  }
+
+  function highlightSuggestMatch(text, query) {
+    const safeText = escapeHtml(text);
+    const q = String(query || '').trim();
+    if (!q) return safeText;
+    const idx = text.toLowerCase().indexOf(q.toLowerCase());
+    if (idx < 0) return safeText;
+    return `${escapeHtml(text.slice(0, idx))}<mark>${escapeHtml(text.slice(idx, idx + q.length))}</mark>${escapeHtml(text.slice(idx + q.length))}`;
+  }
+
+  function renderSearchSuggestions(query, data) {
+    const drop = $('#searchSuggestDropdown');
+    if (!drop) return;
+    const q = String(query || '').trim();
+    if (!q) {
+      hideSearchSuggestions();
+      return;
+    }
+
+    const queries = Array.isArray(data?.queries) ? data.queries : [];
+    const tracks = Array.isArray(data?.tracks) ? data.tracks : [];
+    const localHits = state.localTracks
+      .filter((t) => `${t.title} ${t.artist}`.toLowerCase().includes(q.toLowerCase()))
+      .slice(0, 2);
+    const combinedTracks = [...localHits, ...tracks.filter((t) => !localHits.some((l) => l.id === t.id))].slice(0, 4);
+
+    if (!queries.length && !combinedTracks.length) {
+      drop.classList.add('hidden');
+      suggestItems = [];
+      suggestActiveIdx = -1;
+      return;
+    }
+
+    suggestItems = [
+      ...queries.map((text) => ({ type: 'query', text })),
+      ...combinedTracks.map((track) => ({ type: 'track', track }))
+    ];
+    suggestActiveIdx = -1;
+
+    let html = '';
+    if (queries.length) {
+      html += queries
+        .map(
+          (text, idx) => `
+          <div class="suggest-row" data-sidx="${idx}" role="option">
+            <svg viewBox="0 0 24 24" class="suggest-row-ico"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="m20 20-3.8-3.8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+            <span class="suggest-row-text">${highlightSuggestMatch(text, q)}</span>
+            <button class="suggest-fill-btn" data-fill="${escapeHtml(text)}" aria-label="Điền từ khóa" tabindex="-1">↖</button>
+          </div>`
+        )
+        .join('');
+    }
+    if (combinedTracks.length) {
+      html += `<div class="suggest-section-label">Bài hát gợi ý — phát ngay</div>`;
+      html += combinedTracks
+        .map((t, i) => {
+          const sidx = queries.length + i;
+          return `
+            <div class="suggest-track-row" data-sidx="${sidx}" role="option">
+              <img src="${escapeHtml(t.artworkUrl || '../assets/auralis.png')}" alt="" />
+              <div class="suggest-track-meta">
+                <strong>${escapeHtml(t.title)}</strong>
+                <span>${escapeHtml(t.artist)}</span>
+              </div>
+              <span class="suggest-play-chip">▶ Phát</span>
+            </div>`;
+        })
+        .join('');
+    }
+
+    drop.innerHTML = html;
+    drop.classList.remove('hidden');
+
+    drop.querySelectorAll('.suggest-fill-btn').forEach((btn) => {
+      btn.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const val = btn.dataset.fill || '';
+        $('#searchInput').value = val;
+        $('#searchClearBtn').classList.remove('hidden');
+        $('#searchInput').focus();
+        requestSearchSuggestions(val);
+      });
+    });
+
+    drop.querySelectorAll('[data-sidx]').forEach((row) => {
+      row.addEventListener('mousedown', (e) => {
+        if (e.target.closest('.suggest-fill-btn')) return;
+        e.preventDefault();
+        executeSuggestionAt(Number(row.dataset.sidx));
+      });
+    });
+  }
+
+  function executeSuggestionAt(idx) {
+    const item = suggestItems[idx];
+    if (!item) return false;
+    hideSearchSuggestions();
+    if (item.type === 'query') {
+      $('#searchInput').value = item.text;
+      $('#searchClearBtn').classList.remove('hidden');
+      runSearch(item.text);
+    } else if (item.type === 'track' && item.track) {
+      $('#searchInput').value = item.track.title;
+      $('#searchClearBtn').classList.remove('hidden');
+      playTrackWithSmartRadio(item.track);
+    }
+    return true;
+  }
+
+  function moveSuggestionHighlight(delta) {
+    if (!suggestItems.length) return;
+    suggestActiveIdx = (suggestActiveIdx + delta + suggestItems.length) % suggestItems.length;
+    const drop = $('#searchSuggestDropdown');
+    if (!drop) return;
+    drop.querySelectorAll('[data-sidx]').forEach((el) => {
+      el.classList.toggle('active', Number(el.dataset.sidx) === suggestActiveIdx);
+    });
+  }
+
+  function requestSearchSuggestions(rawInput) {
+    const q = String(rawInput || '').trim();
+    clearTimeout(suggestTimer);
+    if (!q || /^https?:\/\//i.test(q)) {
+      hideSearchSuggestions();
+      return;
+    }
+    const nonce = ++suggestNonce;
+    // Instant local/recent prefix suggestions while live YouTube Music suggestions stream in (~150ms)
+    const quickQueries = (state.store?.recentSearches || [])
+      .filter((r) => r.toLowerCase().includes(q.toLowerCase()) && r.toLowerCase() !== q.toLowerCase())
+      .slice(0, 3);
+    if (quickQueries.length) {
+      renderSearchSuggestions(q, { queries: quickQueries, tracks: [] });
+    }
+    suggestTimer = setTimeout(async () => {
+      const data = await window.auralis.ytm.suggest(q).catch(() => ({ queries: [], tracks: [] }));
+      if (nonce !== suggestNonce) return;
+      if ($('#searchInput')?.value.trim() !== q) return;
+      renderSearchSuggestions(q, data);
+    }, 150);
+  }
+
   async function runSearch(query) {
     const q = String(query || '').trim();
+    hideSearchSuggestions();
     if (!q) {
       showSearchMode('browse');
       return;
@@ -3499,19 +3655,49 @@
       renderHero();
     };
 
-    // Search
+    // Search + Live Autocomplete Suggestions
     $('#searchInput').addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') runSearch($('#searchInput').value);
+      const dropOpen = !$('#searchSuggestDropdown')?.classList.contains('hidden');
+      if (e.key === 'ArrowDown' && dropOpen) {
+        e.preventDefault();
+        moveSuggestionHighlight(1);
+        return;
+      }
+      if (e.key === 'ArrowUp' && dropOpen) {
+        e.preventDefault();
+        moveSuggestionHighlight(-1);
+        return;
+      }
+      if (e.key === 'Escape' && dropOpen) {
+        e.preventDefault();
+        hideSearchSuggestions();
+        return;
+      }
+      if (e.key === 'Enter') {
+        if (dropOpen && suggestActiveIdx >= 0 && executeSuggestionAt(suggestActiveIdx)) return;
+        runSearch($('#searchInput').value);
+      }
     });
     $('#searchInput').addEventListener('input', () => {
       const val = $('#searchInput').value;
       $('#searchClearBtn').classList.toggle('hidden', !val);
       if (!val.trim()) {
+        hideSearchSuggestions();
         state.activeBrowseCategory = null;
         showSearchMode('browse');
+      } else {
+        requestSearchSuggestions(val);
       }
     });
+    $('#searchInput').addEventListener('focus', () => {
+      const val = $('#searchInput').value.trim();
+      if (val) requestSearchSuggestions(val);
+    });
+    document.addEventListener('mousedown', (e) => {
+      if (!e.target.closest('.search-box-wrap')) hideSearchSuggestions();
+    });
     $('#searchClearBtn').onclick = () => {
+      hideSearchSuggestions();
       $('#searchInput').value = '';
       $('#searchClearBtn').classList.add('hidden');
       state.activeBrowseCategory = null;
@@ -3519,6 +3705,7 @@
       $('#searchInput').focus();
     };
     $('#searchBackToBrowse').onclick = () => {
+      hideSearchSuggestions();
       $('#searchInput').value = '';
       $('#searchClearBtn').classList.add('hidden');
       state.activeBrowseCategory = null;

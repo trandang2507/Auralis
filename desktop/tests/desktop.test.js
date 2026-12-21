@@ -432,17 +432,23 @@ test('Collapsible left rail, Search Moods/Genres browse hub, and Library recap d
   assert.match(appJs, /function setLeftRailCollapsed/);
   assert.match(appJs, /function renderSidebarShortcuts/);
 
-  // Search Moods & Genres browse hub with dual overlapping thumbnails
+  // Search Moods & Genres browse hub + live search suggestions
   assert.match(mainJs, /ytm:moodsGenres/);
   assert.match(mainJs, /ytm:categoryDetail/);
+  assert.match(mainJs, /ytm:suggest/);
   assert.match(preloadJs, /moodsGenres:/);
   assert.match(preloadJs, /categoryDetail:/);
+  assert.match(preloadJs, /suggest:/);
   assert.match(html, /id="searchBrowseView"/);
   assert.match(html, /id="searchCategoryPanel"/);
+  assert.match(html, /id="searchSuggestDropdown"/);
+  assert.match(html, /spellcheck="false"/);
   assert.match(css, /\.browse-cat-card/);
   assert.match(css, /\.browse-cat-thumb\.front/);
+  assert.match(css, /\.search-suggest-dropdown/);
   assert.match(appJs, /async function ensureSearchBrowseLoaded/);
   assert.match(appJs, /async function openBrowseCategory/);
+  assert.match(appJs, /function requestSearchSuggestions/);
 
   // Library recap hero banner + 4 quick cards + Tất cả & Từ thiết bị tabs
   assert.match(html, /data-lib-tab="all"/);

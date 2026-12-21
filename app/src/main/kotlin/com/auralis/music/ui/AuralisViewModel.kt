@@ -25,6 +25,9 @@ import com.auralis.music.data.remote.AuralisConnectClient
 import com.auralis.music.data.remote.ImportDestination
 import com.auralis.music.data.remote.ImportPlatform
 import com.auralis.music.data.remote.ImportProgressState
+import com.auralis.music.data.remote.MoodGenreGroup
+import com.auralis.music.data.remote.MoodGenreItem
+import com.auralis.music.data.remote.SearchSuggestionsResult
 import com.auralis.music.data.remote.YouTubeMusicClient
 import com.auralis.music.playback.PlaybackUiState
 import com.auralis.music.ui.components.ConnectRemoteUiState
@@ -110,6 +113,15 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
     private val _searchResults = MutableStateFlow<List<Track>>(emptyList())
     val searchResults: StateFlow<List<Track>> = _searchResults.asStateFlow()
 
+    private val _searchSuggestions = MutableStateFlow(SearchSuggestionsResult())
+    val searchSuggestions: StateFlow<SearchSuggestionsResult> = _searchSuggestions.asStateFlow()
+
+    private val _isSearchSubmitted = MutableStateFlow(false)
+    val isSearchSubmitted: StateFlow<Boolean> = _isSearchSubmitted.asStateFlow()
+
+    private val _moodGenreGroups = MutableStateFlow<List<MoodGenreGroup>>(emptyList())
+    val moodGenreGroups: StateFlow<List<MoodGenreGroup>> = _moodGenreGroups.asStateFlow()
+
     private val _isSearching = MutableStateFlow(false)
     val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
 
@@ -139,16 +151,27 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
 
     private var importJob: Job? = null
     private var searchJob: Job? = null
+    private var suggestJob: Job? = null
     private var searchPrefetchJob: Job? = null
     private var connectPollJob: Job? = null
 
     init {
         container.playbackManager.connect()
         loadHomeFeed()
+        loadMoodsAndGenres()
         scanLocalMusic()
         observeCurrentTrackForLyrics()
         observeCurrentTrackForAnimatedBanner()
         container.updateManager.checkForUpdate(manual = false)
+    }
+
+    fun loadMoodsAndGenres() {
+        viewModelScope.launch {
+            val groups = runCatching { container.ytClient.getMoodsAndGenres() }.getOrDefault(emptyList())
+            if (groups.isNotEmpty()) {
+                _moodGenreGroups.value = groups
+            }
+        }
     }
 
     private fun observeCurrentTrackForLyrics() {
@@ -182,6 +205,7 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
                         return@collect
                     }
                     _animatedBanner.value = null
+                    if (preferences.value.dataSaverEnabled) return@collect
                     val media = runCatching {
                         container.animatedBannerResolver.resolveForTrack(track)
                     }.getOrNull()
@@ -193,6 +217,7 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
     }
 
     suspend fun resolveAnimatedBannerForHero(track: Track): AnimatedBannerMedia? {
+        if (preferences.value.dataSaverEnabled) return null
         return runCatching { container.animatedBannerResolver.resolveForTrack(track) }.getOrNull()
     }
 
@@ -234,14 +259,23 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
         searchJob?.cancel()
+        suggestJob?.cancel()
         if (query.isBlank()) {
+            _isSearchSubmitted.value = false
+            _searchSuggestions.value = SearchSuggestionsResult()
             _searchResults.value = emptyList()
             _isSearching.value = false
             return
         }
-        searchJob = viewModelScope.launch {
-            delay(380L)
-            executeSearch(query)
+        _isSearchSubmitted.value = false
+        val clean = query.trim()
+        suggestJob = viewModelScope.launch {
+            delay(160L)
+            val sug = runCatching { container.ytClient.getSearchSuggestions(clean) }
+                .getOrDefault(SearchSuggestionsResult())
+            if (_searchQuery.value.trim() == clean) {
+                _searchSuggestions.value = sug
+            }
         }
     }
 
@@ -249,10 +283,31 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
         val clean = query.trim()
         if (clean.isBlank()) return
         _searchQuery.value = clean
+        _isSearchSubmitted.value = true
+        suggestJob?.cancel()
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             container.preferences.addRecentSearch(clean)
             executeSearch(clean)
+        }
+    }
+
+    fun openMoodGenreCategory(item: MoodGenreItem) {
+        _searchQuery.value = item.label
+        _isSearchSubmitted.value = true
+        suggestJob?.cancel()
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            _isSearching.value = true
+            val tracks = runCatching {
+                container.ytClient.getCategoryTracks(
+                    browseId = item.browseId,
+                    params = item.params,
+                    fallbackQuery = item.label
+                )
+            }.getOrDefault(emptyList())
+            _searchResults.value = tracks
+            _isSearching.value = false
         }
     }
 
@@ -629,6 +684,17 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
 
     fun setLyricGlow(enabled: Boolean) {
         viewModelScope.launch { container.preferences.setLyricGlow(enabled) }
+    }
+
+    fun setDataSaverEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            container.preferences.setDataSaverEnabled(enabled)
+            if (enabled) _animatedBanner.value = null
+        }
+    }
+
+    fun setRestoreLastSession(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setRestoreLastSession(enabled) }
     }
 
     fun exportBackupToUri(context: Context, uri: Uri) {

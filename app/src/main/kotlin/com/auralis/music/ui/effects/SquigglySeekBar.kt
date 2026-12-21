@@ -223,59 +223,65 @@ fun SquigglySeekBar(
                     )
                 }
             } else {
-                // Ultra-refined slim sine-wave progress track with crisp vertical pill handle
-                val strokePx = 2.8.dp.toPx()
+                // Live Audio-Reactive Rounded Frequency Bar Waveform Seekbar (matches Auralis Desktop)
+                val trackStrokePx = 3.0.dp.toPx()
 
-                // Inactive smooth hairline
-                drawLine(
-                    color = ext.playerOnSurface.copy(alpha = 0.22f),
-                    start = Offset((activeEndX + 4.dp.toPx()).coerceAtMost(endX), cy),
-                    end = Offset(endX, cy),
-                    strokeWidth = strokePx,
-                    cap = StrokeCap.Round
-                )
-
-                val activeLen = (activeEndX - startX).coerceAtLeast(0f)
-                if (activeLen > 1f) {
-                    val wavelengthPx = 26.dp.toPx()
-                    val maxAmpPx = 2.6.dp.toPx() * waveAmpFraction
-                    val stepPx = 2.5f
-                    wavePath.reset()
-                    var x = startX
-                    var first = true
-                    while (x <= activeEndX) {
-                        val distFromThumb = (activeEndX - x).coerceAtLeast(0f)
-                        val distFromStart = (x - startX).coerceAtLeast(0f)
-                        val edgeTaper = minOf(
-                            (distFromStart / 12.dp.toPx()).coerceIn(0f, 1f),
-                            (distFromThumb / 14.dp.toPx()).coerceIn(0f, 1f)
-                        )
-                        val theta = ((x - startX) / wavelengthPx) * (2.0 * PI).toFloat() - phase
-                        val y = cy + sin(theta) * maxAmpPx * edgeTaper
-                        if (first) {
-                            wavePath.moveTo(x, y)
-                            first = false
-                        } else {
-                            wavePath.lineTo(x, y)
-                        }
-                        x += stepPx
-                    }
-                    wavePath.lineTo(activeEndX, cy)
-                    drawPath(
-                        path = wavePath,
-                        color = ext.playerOnSurface.copy(alpha = 0.95f),
-                        style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                // Unplayed smooth hairline ahead of playhead
+                if (activeEndX < endX - 3.dp.toPx()) {
+                    drawLine(
+                        color = ext.playerOnSurface.copy(alpha = 0.22f),
+                        start = Offset((activeEndX + 3.dp.toPx()).coerceAtMost(endX), cy),
+                        end = Offset(endX, cy),
+                        strokeWidth = trackStrokePx,
+                        cap = StrokeCap.Round
                     )
                 }
 
-                // Crisp minimalist vertical white pill cursor (zero glowing neon blob!)
-                val pillW = 3.6.dp.toPx() + 1.2.dp.toPx() * scrubLift
-                val pillH = 12.5.dp.toPx() + 3.5.dp.toPx() * scrubLift
-                drawRoundRect(
+                // Played span vibrates as rounded musical spectrum frequency bars
+                val barW = 3.0.dp.toPx()
+                val gap = 2.4.dp.toPx()
+                val pitch = barW + gap
+                val playedSpan = (activeEndX - startX - 2.dp.toPx()).coerceAtLeast(0f)
+                val barCount = (playedSpan / pitch).toInt()
+                val minBarH = 3.4.dp.toPx()
+                val maxBarH = (16.5.dp.toPx() + 2.5.dp.toPx() * scrubLift)
+
+                if (barCount >= 1) {
+                    val activeColor = ext.playerOnSurface.copy(alpha = 0.94f)
+                    for (i in 0 until barCount) {
+                        val bx = startX + i * pitch
+                        val norm = if (barCount > 1) i.toFloat() / (barCount - 1).toFloat() else 0f
+                        // Multi-harmonic acoustic envelope simulating bass -> mid -> treble spectrum bars
+                        val bassWeight = 1.0f - norm * 0.42f
+                        val h1 = 0.5f + 0.5f * sin(i * 0.62f - phase * 1.4f)
+                        val h2 = 0.5f + 0.5f * sin(i * 1.37f + phase * 2.1f)
+                        val h3 = 0.5f + 0.5f * sin(i * 0.29f - phase * 0.85f)
+                        val pulse = (h1 * 0.52f + h2 * 0.30f + h3 * 0.18f) * bassWeight
+                        val energy = (pulse * waveAmpFraction).coerceIn(0f, 1f)
+                        val barH = (minBarH + energy * (maxBarH - minBarH)).coerceIn(minBarH, maxBarH)
+                        drawRoundRect(
+                            color = activeColor,
+                            topLeft = Offset(bx, cy - barH / 2f),
+                            size = Size(barW, barH),
+                            cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                        )
+                    }
+                } else if (activeEndX > startX + 1f) {
+                    drawLine(
+                        color = ext.playerOnSurface.copy(alpha = 0.94f),
+                        start = Offset(startX, cy),
+                        end = Offset(activeEndX, cy),
+                        strokeWidth = trackStrokePx,
+                        cap = StrokeCap.Round
+                    )
+                }
+
+                // Crisp circular playhead thumb (swells softly while scrubbing)
+                val thumbR = 5.2.dp.toPx() + 1.8.dp.toPx() * scrubLift
+                drawCircle(
                     color = ext.playerOnSurface,
-                    topLeft = Offset(activeEndX - pillW / 2f, cy - pillH / 2f),
-                    size = Size(pillW, pillH),
-                    cornerRadius = CornerRadius(pillW / 2f, pillW / 2f)
+                    radius = thumbR,
+                    center = Offset(activeEndX, cy)
                 )
             }
         }

@@ -386,6 +386,7 @@ function registerIpcHandlers() {
 
   ipcMain.handle('ytm:home', async (_e, moodQuery) => ytmClient.getHomeFeed(moodQuery || null));
   ipcMain.handle('ytm:search', async (_e, query) => ytmClient.searchSongs(query, 28));
+  ipcMain.handle('ytm:suggest', async (_e, input) => ytmClient.getSearchSuggestions(input));
   ipcMain.handle('ytm:related', async (_e, videoId) => ytmClient.getRelatedTracks(videoId, 16));
   ipcMain.handle('ytm:moodsGenres', async () => ytmClient.getMoodsAndGenres());
   ipcMain.handle('ytm:categoryDetail', async (_e, browseId, params) =>
@@ -540,6 +541,7 @@ function registerIpcHandlers() {
     ytmClient.videoBackdropCache.clear();
     ytmClient.moodsGenresCache = null;
     ytmClient.categoryDetailCache.clear();
+    ytmClient.suggestionsCache.clear();
     animatedBanner.cache.clear();
     lyricsService.cache.clear();
     try {

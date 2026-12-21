@@ -157,8 +157,9 @@ fun AnimatedCoverBanner(
                             itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
                         }
                         setMediaItem(itemBuilder.build())
-                        if (activeMedia.syncToAudio && playbackPositionMs > 1_500L) {
-                            seekTo(playbackPositionMs)
+                        if (activeMedia.syncToAudio) {
+                            val initPos = (playbackPositionMs + activeMedia.startOffsetMs).coerceAtLeast(0L)
+                            if (initPos > 300L) seekTo(initPos)
                         } else if (activeMedia.startOffsetMs > 0L) {
                             seekTo(activeMedia.startOffsetMs)
                         }
@@ -197,12 +198,16 @@ fun AnimatedCoverBanner(
                 videoPlayer.playWhenReady = isPlaying && isVisible && isAppForeground
             }
 
-            // For direct YouTube MVs, gently keep video lip-synced when user scrubs or drifts > 2.8s
-            LaunchedEffect(videoPlayer, activeMedia.syncToAudio, playbackPositionMs / 1_500L) {
-                if (activeMedia.syncToAudio && firstFrameRendered && isPlaying && isVisible) {
-                    val drift = abs(videoPlayer.currentPosition - playbackPositionMs)
-                    if (drift > 2_800L && (videoPlayer.duration <= 0L || playbackPositionMs < videoPlayer.duration - 2_000L)) {
-                        videoPlayer.seekTo(playbackPositionMs)
+            // Lock Official MV playback clock tightly to audio + intro offset (<= 650ms drift)
+            LaunchedEffect(videoPlayer, activeMedia.syncToAudio, playbackPositionMs / 500L) {
+                if (activeMedia.syncToAudio && firstFrameRendered && isVisible) {
+                    val targetMs = (playbackPositionMs + activeMedia.startOffsetMs).coerceAtLeast(0L)
+                    val clampedTarget = if (videoPlayer.duration > 1_000L) {
+                        targetMs.coerceAtMost(videoPlayer.duration - 350L)
+                    } else targetMs
+                    val drift = abs(videoPlayer.currentPosition - clampedTarget)
+                    if (drift > 650L) {
+                        videoPlayer.seekTo(clampedTarget)
                     }
                 }
             }

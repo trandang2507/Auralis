@@ -56,6 +56,25 @@ data class ResolvedVideoBackdrop(
     val resolvedAtMs: Long = System.currentTimeMillis()
 )
 
+data class SearchSuggestionsResult(
+    val queries: List<String> = emptyList(),
+    val tracks: List<Track> = emptyList()
+)
+
+data class MoodGenreItem(
+    val id: String,
+    val label: String,
+    val browseId: String,
+    val params: String = "",
+    val colorArgb: Long = 0xFF78B0FFL
+)
+
+data class MoodGenreGroup(
+    val id: String,
+    val title: String,
+    val items: List<MoodGenreItem> = emptyList()
+)
+
 class YouTubeMusicClient(
     private val okHttpClient: OkHttpClient = defaultHttpClient(),
     private val poTokenEngine: AuralisPoTokenEngine? = null,
@@ -71,6 +90,8 @@ class YouTubeMusicClient(
     private val videoBackdropCache = ConcurrentHashMap<String, ResolvedVideoBackdrop>()
     private val inFlightResolves = ConcurrentHashMap<String, CompletableDeferred<ResolvedStream?>>()
     private val lastUsedClientByVideo = ConcurrentHashMap<String, String>()
+    private val suggestionsCache = ConcurrentHashMap<String, Pair<Long, SearchSuggestionsResult>>()
+    @Volatile private var moodsGenresCache: Pair<Long, List<MoodGenreGroup>>? = null
     private val newPipeInitialized = AtomicBoolean(false)
     @Volatile private var cachedVisitorData: String? = null
 
@@ -468,6 +489,135 @@ class YouTubeMusicClient(
             healthTracker.syncSession(fromSw)
         }
         return cachedVisitorData
+    }
+
+    suspend fun getSearchSuggestions(input: String): SearchSuggestionsResult = withContext(Dispatchers.IO) {
+        val clean = input.trim()
+        if (clean.isBlank()) return@withContext SearchSuggestionsResult()
+        val cacheKey = clean.lowercase()
+        val now = System.currentTimeMillis()
+        suggestionsCache[cacheKey]?.let { (ts, cached) ->
+            if (now - ts < 5L * 60L * 1000L) return@withContext cached
+        }
+        ensureVisitorData()
+        val body = buildJsonObject {
+            put("context", webRemixContext())
+            put("input", clean)
+        }.toString()
+        val root = postJson("${YTM_API}music/get_search_suggestions?prettyPrint=false", body, ytmHeaders())
+            ?: return@withContext SearchSuggestionsResult()
+
+        val suggestionNodes = mutableListOf<JsonObject>()
+        findObjectsByKey(root, "searchSuggestionRenderer", suggestionNodes)
+        val queries = mutableListOf<String>()
+        val seenQ = HashSet<String>()
+        for (node in suggestionNodes) {
+            val text = node["suggestion"]?.jsonObject?.let { extractRunsText(it) }?.trim().orEmpty()
+            if (text.isNotBlank() && seenQ.add(text.lowercase())) {
+                queries.add(text)
+            }
+        }
+        val tracks = mutableListOf<Track>()
+        collectMusicRenderers(root, tracks)
+        val result = SearchSuggestionsResult(
+            queries = queries.take(7),
+            tracks = tracks.distinctBy { it.id }.take(4)
+        )
+        suggestionsCache[cacheKey] = now to result
+        result
+    }
+
+    suspend fun getMoodsAndGenres(): List<MoodGenreGroup> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        moodsGenresCache?.let { (ts, cached) ->
+            if (now - ts < 6L * 60L * 60L * 1000L && cached.isNotEmpty()) return@withContext cached
+        }
+        ensureVisitorData()
+        val body = buildJsonObject {
+            put("context", webRemixContext())
+            put("browseId", "FEmusic_moods_and_genres")
+        }.toString()
+        val root = postJson("${YTM_API}browse?prettyPrint=false", body, ytmHeaders())
+            ?: return@withContext emptyList()
+
+        val grids = mutableListOf<JsonObject>()
+        findObjectsByKey(root, "gridRenderer", grids)
+        val groups = mutableListOf<MoodGenreGroup>()
+        grids.forEachIndexed { gIdx, grid ->
+            val title = grid["header"]?.jsonObject
+                ?.get("gridHeaderRenderer")?.jsonObject
+                ?.get("title")?.jsonObject
+                ?.let { extractRunsText(it) }
+                ?.trim()
+                .orEmpty()
+                .ifBlank { if (gIdx == 0) "Tâm trạng & khoảnh khắc" else "Dòng nhạc" }
+
+            val items = mutableListOf<MoodGenreItem>()
+            grid["items"]?.jsonArray.orEmpty().forEach { elem ->
+                val btn = elem.jsonObject["musicNavigationButtonRenderer"]?.jsonObject ?: return@forEach
+                val label = btn["buttonText"]?.jsonObject?.let { extractRunsText(it) }?.trim().orEmpty()
+                val ep = btn["clickCommand"]?.jsonObject?.get("browseEndpoint")?.jsonObject ?: return@forEach
+                val browseId = ep["browseId"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (label.isBlank() || browseId.isBlank()) return@forEach
+                val params = ep["params"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val stripeColor = btn["solid"]?.jsonObject?.get("leftStripeColor")?.jsonPrimitive?.longOrNull
+                    ?: 0xFF78B0FFL
+                items.add(
+                    MoodGenreItem(
+                        id = "$browseId:${params.ifBlank { label }}",
+                        label = label,
+                        browseId = browseId,
+                        params = params,
+                        colorArgb = stripeColor
+                    )
+                )
+            }
+            if (items.isNotEmpty()) {
+                groups.add(MoodGenreGroup(id = if (gIdx == 0) "moods" else "genres_$gIdx", title = title, items = items))
+            }
+        }
+        if (groups.isNotEmpty()) {
+            moodsGenresCache = now to groups
+        }
+        groups
+    }
+
+    suspend fun getCategoryTracks(
+        browseId: String,
+        params: String = "",
+        fallbackQuery: String = ""
+    ): List<Track> = withContext(Dispatchers.IO) {
+        if (browseId.isNotBlank()) {
+            ensureVisitorData()
+            val body = buildJsonObject {
+                put("context", webRemixContext())
+                put("browseId", browseId)
+                if (params.isNotBlank()) put("params", params)
+            }.toString()
+            val root = postJson("${YTM_API}browse?prettyPrint=false", body, ytmHeaders())
+            if (root != null) {
+                val directTracks = mutableListOf<Track>()
+                collectMusicRenderers(root, directTracks)
+                val cleanDirect = directTracks.distinctBy { it.id }
+                if (cleanDirect.size >= 6) return@withContext cleanDirect.take(25)
+
+                // Otherwise pick the first featured curated playlist in this category and load its tracks!
+                val twoRows = mutableListOf<JsonObject>()
+                findObjectsByKey(root, "musicTwoRowItemRenderer", twoRows)
+                val firstPlId = twoRows.firstNotNullOfOrNull { item ->
+                    item["navigationEndpoint"]?.jsonObject
+                        ?.get("browseEndpoint")?.jsonObject
+                        ?.get("browseId")?.jsonPrimitive?.contentOrNull
+                        ?.takeIf { it.startsWith("VL") || it.startsWith("MPREb") }
+                }
+                if (!firstPlId.isNullOrBlank()) {
+                    val (_, plTracks) = fetchPlaylistTracks(firstPlId, limit = 25)
+                    if (plTracks.isNotEmpty()) return@withContext plTracks
+                }
+                if (cleanDirect.isNotEmpty()) return@withContext cleanDirect
+            }
+        }
+        if (fallbackQuery.isNotBlank()) searchSongs(fallbackQuery, limit = 25) else emptyList()
     }
 
     suspend fun searchSongs(query: String, limit: Int = 25): List<Track> = withContext(Dispatchers.IO) {
