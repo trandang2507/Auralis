@@ -62,7 +62,13 @@ contextBridge.exposeInMainWorld('auralis', {
     onCommand: (cb) => ipcRenderer.on('connect:command', (_e, cmd) => cb(cmd))
   },
   updater: {
-    check: () => ipcRenderer.invoke('updater:check')
+    check: () => ipcRenderer.invoke('updater:check'),
+    downloadAndInstall: (updateInfo) => ipcRenderer.invoke('updater:downloadAndInstall', updateInfo),
+    onProgress: (cb) => {
+      const listener = (_e, prog) => cb(prog);
+      ipcRenderer.on('updater:progress', listener);
+      return () => ipcRenderer.removeListener('updater:progress', listener);
+    }
   },
   shell: {
     openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url)

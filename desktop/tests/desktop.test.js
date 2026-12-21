@@ -22,7 +22,12 @@ const {
   normalizeForMatch
 } = require('../services/animatedBanner');
 const { parseLrc } = require('../services/lyricsService');
-const { compareSemver } = require('../services/desktopUpdater');
+const {
+  compareSemver,
+  selectUpdateAsset,
+  buildUpdateHandoffScript,
+  detectPortableExecutablePath
+} = require('../services/desktopUpdater');
 const { StreamProxyServer } = require('../services/streamProxy');
 const { AuralisConnectServer } = require('../services/connectServer');
 const { scanFoldersRecursive } = require('../services/localMusic');
@@ -151,11 +156,52 @@ test('lyricsService parses and sorts synced LRC lines', () => {
   assert.equal(parsed[1].text, 'Câu hai');
 });
 
-test('desktopUpdater compares semver strings accurately', () => {
+test('desktopUpdater compares semver, picks matching Portable/Setup asset, and builds in-place handoff script', () => {
   assert.ok(compareSemver('1.0.1', '1.0.0') > 0);
   assert.ok(compareSemver('v2.0.0', '1.9.9') > 0);
   assert.equal(compareSemver('1.0.0', 'v1.0.0'), 0);
   assert.ok(compareSemver('1.0.0', '1.1.0') < 0);
+
+  const manifest = {
+    setupUrl: 'https://example.com/Setup.exe',
+    portableUrl: 'https://example.com/Portable.exe',
+    sha256Setup: 'a'.repeat(64),
+    sha256Portable: 'b'.repeat(64),
+    sizeBytesSetup: 81000000,
+    sizeBytesPortable: 80000000
+  };
+  const port = selectUpdateAsset(manifest, true);
+  assert.equal(port.url, 'https://example.com/Portable.exe');
+  assert.equal(port.sha256, 'b'.repeat(64));
+  assert.equal(port.isPortable, true);
+
+  const setup = selectUpdateAsset(manifest, false);
+  assert.equal(setup.url, 'https://example.com/Setup.exe');
+  assert.equal(setup.sha256, 'a'.repeat(64));
+  assert.equal(setup.isPortable, false);
+
+  assert.equal(detectPortableExecutablePath({ PORTABLE_EXECUTABLE_FILE: 'C:\\Users\\Test\\Desktop\\Auralis.exe' }), 'C:\\Users\\Test\\Desktop\\Auralis.exe');
+  assert.equal(detectPortableExecutablePath({}), null);
+
+  const portScript = buildUpdateHandoffScript({
+    downloadedPath: 'C:\\Temp\\next.exe',
+    isPortable: true,
+    targetPortablePath: 'C:\\Users\\Test\\Desktop\\Auralis.exe',
+    installedExePath: 'C:\\Temp\\extract\\Auralis.exe',
+    currentPid: 1234
+  });
+  assert.match(portScript, /Copy-Item -LiteralPath \$src -Destination \$dst -Force/);
+  assert.match(portScript, /Start-Process -FilePath \$dst/);
+
+  const nsisScript = buildUpdateHandoffScript({
+    downloadedPath: 'C:\\Temp\\Setup.exe',
+    isPortable: false,
+    targetPortablePath: null,
+    installedExePath: 'C:\\Program Files\\Auralis\\Auralis.exe',
+    currentPid: 1234
+  });
+  assert.match(nsisScript, /ArgumentList "\/S" -Wait/);
+  assert.match(nsisScript, /Start-Process -FilePath \$appExe/);
 });
 
 test('Equal-Power Crossfade obeys constant acoustic power cos^2 + sin^2 = 1', () => {

@@ -516,6 +516,32 @@
     </div>
   </div>
 
+  <!-- Native In-App Self-Update Modal -->
+  <div id="updateModal" class="modal-backdrop hidden">
+    <div class="modal-card compact-modal update-modal-card">
+      <div class="update-head">
+        <img src="../assets/auralis.png" alt="Auralis" class="update-logo" />
+        <div class="update-head-meta">
+          <span id="updateTagBadge" class="update-pill-badge">Bản cập nhật mới</span>
+          <h3 id="updateModalTitle">Auralis Desktop</h3>
+          <div id="updateVersionLine" class="bento-sub">Đang kiểm tra phiên bản...</div>
+        </div>
+      </div>
+      <div id="updateChangelogBox" class="update-changelog-box"></div>
+      <div id="updateProgressWrap" class="update-progress-wrap hidden">
+        <div class="update-progress-track">
+          <div id="updateProgressBar" class="update-progress-fill" style="width:0%"></div>
+        </div>
+        <div id="updateProgressText" class="update-progress-text">Đang chuẩn bị tải xuống...</div>
+      </div>
+      <div id="updateErrorBox" class="update-error-box hidden"></div>
+      <div class="modal-actions">
+        <button id="updateLaterBtn" class="btn-glass">Để sau</button>
+        <button id="updateInstallBtn" class="btn-primary">Cập nhật &amp; Mở lại ngay</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Auto-Dismiss Toast (2.4s) -->
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
 

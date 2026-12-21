@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. desktop-v1.0.8)'
+        description: 'Release tag (e.g. desktop-v1.0.9)'
         required: true
-        default: 'desktop-v1.0.8'
+        default: 'desktop-v1.0.9'
 
 permissions:
   contents: write
@@ -23,6 +23,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -34,13 +36,13 @@ jobs:
       - name: Install Desktop dependencies
         run: npm ci
 
-      - name: Run Desktop unit & integration tests
+      - name: Run Desktop unit tests
         run: node --test tests/desktop.test.js
 
       - name: Build Windows Setup & Portable installers
         run: npm run build:win
 
-      - name: Resolve release metadata
+      - name: Resolve release metadata & checksums
         id: meta
         shell: pwsh
         run: |
@@ -49,8 +51,18 @@ jobs:
           $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
           $manifest = Get-Content ..\desktop-version.json -Raw | ConvertFrom-Json
           $notes = $manifest.changelog -replace '\\n', "`n"
+
+          $setupFile = Get-Item "dist\Auralis-Desktop-v$ver-Setup.exe"
+          $portFile  = Get-Item "dist\Auralis-Desktop-v$ver-Portable.exe"
+          $shaSetup  = (Get-FileHash $setupFile.FullName -Algorithm SHA256).Hash.ToLower()
+          $shaPort   = (Get-FileHash $portFile.FullName  -Algorithm SHA256).Hash.ToLower()
+
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "sha_setup=$shaSetup" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "sha_port=$shaPort" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "size_setup=$($setupFile.Length)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "size_port=$($portFile.Length)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           Set-Content -Path ..\release-notes-desktop.md -Value $notes -Encoding utf8
 
       - name: Publish GitHub Release with Windows .exe assets
@@ -65,3 +77,33 @@ jobs:
           files: |
             desktop/dist/Auralis-Desktop-v*-Setup.exe
             desktop/dist/Auralis-Desktop-v*-Portable.exe
+
+      - name: Sync desktop-version.json on main for instant in-app OTA
+        shell: pwsh
+        working-directory: .
+        run: |
+          $ver = "${{ steps.meta.outputs.version }}"
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $setupUrl = "https://github.com/trandang2507/Auralis/releases/download/$tag/Auralis-Desktop-v$ver-Setup.exe"
+          $portUrl  = "https://github.com/trandang2507/Auralis/releases/download/$tag/Auralis-Desktop-v$ver-Portable.exe"
+          git fetch origin main
+          git checkout main
+          $m = Get-Content desktop-version.json -Raw | ConvertFrom-Json
+          $m.latestVersion = $ver
+          $m.minSupportedVersion = $ver
+          $m.releaseTag = $tag
+          $m.downloadUrl = $setupUrl
+          $m.setupUrl = $setupUrl
+          $m.portableUrl = $portUrl
+          $m.sha256Setup = "${{ steps.meta.outputs.sha_setup }}"
+          $m.sha256Portable = "${{ steps.meta.outputs.sha_port }}"
+          $m.sizeBytesSetup = [long]"${{ steps.meta.outputs.size_setup }}"
+          $m.sizeBytesPortable = [long]"${{ steps.meta.outputs.size_port }}"
+          [System.IO.File]::WriteAllText((Resolve-Path desktop-version.json).Path, ($m | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding($false)))
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ((git status --porcelain desktop-version.json)) {
+            git add desktop-version.json
+            git commit -m "chore(release): publish OTA manifest for desktop-v$ver"
+            git push origin main
+          }

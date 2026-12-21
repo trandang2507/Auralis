@@ -2086,9 +2086,15 @@
         showToast('Đang kiểm tra bản cập nhật...');
         state.updateStatus = await window.auralis.updater.check();
         renderSettingsTab('about');
+        if (state.updateStatus?.status === 'available') {
+          openUpdateModal(state.updateStatus);
+        } else if (state.updateStatus?.status === 'up_to_date') {
+          showToast(`Bạn đang dùng phiên bản mới nhất (v${state.version})`);
+        }
       };
       if ($('#btnDownloadUpdate')) {
-        $('#btnDownloadUpdate').onclick = () => window.auralis.shell.openExternal(upd.downloadUrl);
+        $('#btnDownloadUpdate').textContent = `Cập nhật v${upd.latestVersion}`;
+        $('#btnDownloadUpdate').onclick = () => openUpdateModal(upd);
       }
       $('#btnOpenRepo').onclick = () => window.auralis.shell.openExternal('https://github.com/trandang2507/Auralis');
       $('#btnOpenIssues').onclick = () => window.auralis.shell.openExternal('https://github.com/trandang2507/Auralis/issues');
@@ -2648,6 +2654,69 @@
     setTimeout(() => $('#importTextarea').focus(), 60);
   }
 
+  let updateInProgress = false;
+  function openUpdateModal(updateInfo) {
+    if (!updateInfo || updateInfo.status !== 'available') return;
+    const sizeMb = updateInfo.sizeBytes ? ` • ${(updateInfo.sizeBytes / (1024 * 1024)).toFixed(1)} MB` : '';
+    const modeTag = updateInfo.isPortable ? 'Cập nhật trực tiếp tại chỗ' : 'Tự động cài đè & mở lại';
+    $('#updateTagBadge').textContent = updateInfo.mandatory ? 'Bắt buộc cập nhật' : modeTag;
+    $('#updateModalTitle').textContent = `Auralis Desktop v${updateInfo.latestVersion}`;
+    $('#updateVersionLine').textContent = `Đang dùng v${updateInfo.currentVersion} → v${updateInfo.latestVersion}${sizeMb}`;
+    $('#updateChangelogBox').textContent =
+      (updateInfo.changelog || '• Cải thiện hiệu năng và trải nghiệm nghe nhạc.').trim();
+    $('#updateProgressWrap').classList.add('hidden');
+    $('#updateProgressBar').style.width = '0%';
+    $('#updateErrorBox').classList.add('hidden');
+    $('#updateLaterBtn').classList.toggle('hidden', Boolean(updateInfo.mandatory));
+    $('#updateLaterBtn').disabled = false;
+    $('#updateInstallBtn').disabled = false;
+    $('#updateInstallBtn').textContent = 'Cập nhật & Mở lại ngay';
+    openModal($('#updateModal'));
+
+    $('#updateLaterBtn').onclick = () => {
+      if (!updateInProgress) closeModal($('#updateModal'));
+    };
+    $('#updateInstallBtn').onclick = async () => {
+      if (updateInProgress) return;
+      updateInProgress = true;
+      $('#updateInstallBtn').disabled = true;
+      $('#updateLaterBtn').disabled = true;
+      $('#updateInstallBtn').textContent = 'Đang cập nhật...';
+      $('#updateErrorBox').classList.add('hidden');
+      $('#updateProgressWrap').classList.remove('hidden');
+      $('#updateProgressText').textContent = 'Đang kết nối máy chủ phát hành...';
+      persistSessionSnapshot(true);
+
+      const unsub = window.auralis.updater.onProgress((p) => {
+        if (!p) return;
+        const pct = Math.max(0, Math.min(100, Number(p.percent) || 0));
+        $('#updateProgressBar').style.width = `${pct}%`;
+        if (p.phase === 'downloading') {
+          const got = ((p.receivedBytes || 0) / (1024 * 1024)).toFixed(1);
+          const tot = p.totalBytes ? ` / ${(p.totalBytes / (1024 * 1024)).toFixed(1)} MB` : ' MB';
+          $('#updateProgressText').textContent = `Đang tải bản cập nhật... ${pct}% (${got}${tot})`;
+        } else if (p.phase === 'verifying') {
+          $('#updateProgressText').textContent = 'Đang xác thực toàn vẹn mã SHA-256...';
+        } else if (p.phase === 'installing') {
+          $('#updateProgressText').textContent = 'Đang áp dụng bản cập nhật và mở lại Auralis...';
+        }
+      });
+
+      try {
+        await window.auralis.updater.downloadAndInstall(updateInfo);
+      } catch (err) {
+        updateInProgress = false;
+        $('#updateInstallBtn').disabled = false;
+        $('#updateLaterBtn').disabled = false;
+        $('#updateInstallBtn').textContent = 'Thử cập nhật lại';
+        $('#updateErrorBox').textContent = err?.message || 'Cập nhật thất bại, hãy kiểm tra mạng và thử lại.';
+        $('#updateErrorBox').classList.remove('hidden');
+      } finally {
+        unsub();
+      }
+    };
+  }
+
   /* ---- Global Event Wiring ---- */
   function wireUiEvents() {
     // Window controls
@@ -2976,6 +3045,7 @@
         closeCinemaMode();
         closeModal($('#importModal'));
         closeModal($('#playlistModal'));
+        if (!updateInProgress && !state.updateStatus?.mandatory) closeModal($('#updateModal'));
         return;
       }
       if (typing) return;
@@ -3140,8 +3210,8 @@
     rescanLocalMusic(true);
     window.auralis.updater.check().then((u) => {
       state.updateStatus = u;
-      if (u?.status === 'available') {
-        showToast(`Đã có bản cập nhật Auralis Desktop v${u.latestVersion} trong Cài đặt`);
+      if (u?.status === 'available' && !boot.skipOnboarding) {
+        openUpdateModal(u);
       }
     }).catch(() => {});
   }

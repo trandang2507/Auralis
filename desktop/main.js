@@ -24,7 +24,11 @@ const { LyricsService } = require('./services/lyricsService');
 const { MusicImporter } = require('./services/musicImporter');
 const { scanFoldersRecursive } = require('./services/localMusic');
 const { AuralisConnectServer } = require('./services/connectServer');
-const { checkDesktopUpdate } = require('./services/desktopUpdater');
+const {
+  checkDesktopUpdate,
+  downloadAndVerifyUpdate,
+  launchSelfUpdateAndQuit
+} = require('./services/desktopUpdater');
 const { buildSmartUpNextQueue } = require('./services/recommendationEngine');
 
 // Prevent Chromium from throttling audio timers, Web Audio ramps, or track transitions when minimized/occluded
@@ -553,6 +557,39 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('updater:check', async () => checkDesktopUpdate(pkg.version));
+
+  ipcMain.handle('updater:downloadAndInstall', async (event, updateInfo) => {
+    const info =
+      updateInfo && updateInfo.downloadUrl
+        ? updateInfo
+        : await checkDesktopUpdate(pkg.version);
+    if (info.status !== 'available') {
+      return { ok: false, reason: 'up_to_date' };
+    }
+    const downloaded = await downloadAndVerifyUpdate(info, (prog) => {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('updater:progress', prog);
+      }
+    });
+    if (!event.sender.isDestroyed()) {
+      event.sender.send('updater:progress', {
+        phase: 'installing',
+        percent: 100,
+        receivedBytes: downloaded.sizeBytes,
+        totalBytes: downloaded.sizeBytes
+      });
+    }
+    launchSelfUpdateAndQuit({
+      downloadedPath: downloaded.filePath,
+      isPortable: downloaded.isPortable,
+      currentExePath: app.getPath('exe'),
+      onBeforeQuit: () => {
+        isQuitting = true;
+        app.quit();
+      }
+    });
+    return { ok: true, mode: downloaded.isPortable ? 'portable' : 'setup' };
+  });
 
   ipcMain.handle('shell:openExternal', async (_e, url) => {
     if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
