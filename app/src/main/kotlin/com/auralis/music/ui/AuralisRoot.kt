@@ -17,6 +17,8 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -137,6 +139,7 @@ fun AuralisRoot(
     var playlistTargetTrack by remember { mutableStateOf<Track?>(null) }
     var librarySubTab by remember(initialLibrarySubTab) { mutableIntStateOf(initialLibrarySubTab) }
     var activeToast by remember { mutableStateOf<String?>(null) }
+    var activeToastToken by remember { mutableIntStateOf(0) }
     var showSettingsDetail by remember { mutableStateOf(false) }
 
     val moodCoverPool = remember(homeSections, history) {
@@ -148,30 +151,36 @@ fun AuralisRoot(
     val hazeState = remember { HazeState() }
     val haptics = rememberAuralisHaptics(enabled = prefs.hapticsEnabled)
 
+    // Show toasts from any source and guarantee clean auto-dismiss after 2.3s
+    // (keying the dismiss timer on activeToastToken prevents consume*() from cancelling the delay!)
     LaunchedEffect(toastMessage) {
         toastMessage?.let {
             activeToast = it
+            activeToastToken++
             viewModel.consumeToast()
-            delay(2800L)
-            if (activeToast == it) activeToast = null
         }
     }
 
     LaunchedEffect(playback.errorMessage) {
         playback.errorMessage?.let {
             activeToast = it
+            activeToastToken++
             viewModel.clearPlaybackError()
-            delay(3600L)
-            if (activeToast == it) activeToast = null
         }
     }
 
     LaunchedEffect(updateState.statusNote) {
         updateState.statusNote?.let { note ->
             activeToast = note
+            activeToastToken++
             viewModel.consumeUpdateStatusNote()
-            delay(2800L)
-            if (activeToast == note) activeToast = null
+        }
+    }
+
+    LaunchedEffect(activeToastToken) {
+        if (activeToast != null) {
+            delay(2300L)
+            activeToast = null
         }
     }
 
@@ -697,7 +706,16 @@ fun AuralisRoot(
                             .zIndex(20f)
                             .padding(top = 56.dp)
                     ) {
-                        activeToast?.let { AuralisGlassToast(message = it) }
+                        activeToast?.let {
+                            Box(
+                                modifier = Modifier.clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { activeToast = null }
+                            ) {
+                                AuralisGlassToast(message = it)
+                            }
+                        }
                     }
 
                     optionsTrack?.let { tr ->

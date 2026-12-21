@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -500,10 +501,13 @@ private fun EditorialHeroHeader(
         modifier = Modifier
             .fillMaxWidth()
             .height(352.dp)
+            .clipToBounds()
     ) {
         HorizontalPager(
             state = pagerState,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
         ) { page ->
             val track = heroTracks[page]
             val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).coerceIn(-1f, 1f)
@@ -512,6 +516,7 @@ private fun EditorialHeroHeader(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .clipToBounds()
                     .clickable { onPlayHero(page) }
             ) {
                 if (isCurrentPage && animatedBannerEnabled) {
@@ -566,10 +571,11 @@ private fun EditorialHeroHeader(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                0.32f to Color.Transparent,
-                                0.68f to Color.Black.copy(alpha = if (isDark) 0.58f else 0.44f),
-                                0.90f to bg.copy(alpha = 0.88f),
-                                1.0f to bg
+                                0.28f to Color.Transparent,
+                                0.66f to Color.Black.copy(alpha = if (isDark) 0.56f else 0.42f),
+                                0.86f to bg.copy(alpha = 0.90f),
+                                0.96f to bg,
+                                1.00f to bg
                             )
                         )
                 )

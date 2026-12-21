@@ -1,12 +1,5 @@
 package com.auralis.music.ui.screens
 
-import android.content.Context
-import android.content.Intent
-import android.media.audiofx.AudioEffect
-import android.net.Uri
-import android.os.Build
-import android.os.PowerManager
-import android.provider.Settings
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,13 +22,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BlurOn
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
@@ -63,9 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -78,7 +67,6 @@ import com.auralis.music.data.model.BlurStyle
 import com.auralis.music.data.model.EqPreset
 import com.auralis.music.data.model.LyricStyle
 import com.auralis.music.data.model.ThemeMode
-import com.auralis.music.playback.AuralisMediaService
 import com.auralis.music.ui.effects.HapticCue
 import com.auralis.music.ui.effects.LocalAuralisHaptics
 import com.auralis.music.ui.theme.LocalAuralisColors
@@ -442,7 +430,7 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.CompareArrows,
+                        imageVector = Icons.AutoMirrored.Rounded.CompareArrows,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f),
                         modifier = Modifier.size(22.dp)
@@ -509,168 +497,6 @@ fun SettingsScreen(
                         Text(
                             text = "${prefs.crossfadeDurationSec}s",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = ext.subtleText
-                        )
-                    }
-                    Icon(Icons.Rounded.ChevronRight, null, tint = ext.subtleText)
-                }
-            }
-        }
-
-        // Section 3: OriginOS Island ("Đảo Origin") & Spotify-grade System Music Integration
-        item(key = "system_recognition") {
-            val ctx = LocalContext.current
-            val isVivoOrIqoo = remember {
-                val m = Build.MANUFACTURER.lowercase()
-                val b = Build.BRAND.lowercase()
-                m.contains("vivo") || m.contains("iqoo") || b.contains("vivo") || b.contains("iqoo")
-            }
-            val pm = remember(ctx) { ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager }
-            val batteryUnrestricted = remember(pm) {
-                runCatching { pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true }.getOrDefault(false)
-            }
-
-            SettingsGroupCard(
-                icon = Icons.Rounded.Headphones,
-                title = if (isVivoOrIqoo) "Đảo Origin & Tích hợp hệ thống" else "Đảo Origin & Nhận diện nghe nhạc"
-            ) {
-                val badges = listOf(
-                    "Media3 MediaLibraryService + Ảnh bìa HD 640px tức thì (Đảo Origin, Màn hình khóa, Bluetooth)",
-                    "Nút Yêu thích ♥ & Trộn bài trực tiếp trên thẻ Media / Đảo Origin chuẩn Spotify",
-                    "Phiên AudioEffect hệ thống (vivo Hi-Fi, Super Audio, Dolby, Equalizer hệ thống)",
-                    "Phát tín hiệu AVRCP / Origin Player (metachanged), Android Auto & giọng nói"
-                )
-                badges.forEach { text ->
-                    Row(
-                        modifier = Modifier.padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.CheckCircle,
-                            contentDescription = null,
-                            tint = Color(0xFF2ED573),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f))
-                    }
-                }
-
-                HorizontalDivider(color = ext.chromeHairline, modifier = Modifier.padding(vertical = 12.dp))
-
-                // 1-tap: Unrestricted Background (Prevents OriginOS from killing Origin Island capsule)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(ext.chipFill)
-                        .clickable {
-                            haptics.trigger(HapticCue.TAP)
-                            runCatching {
-                                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                                    data = Uri.parse("package:${ctx.packageName}")
-                                }
-                                ctx.startActivity(intent)
-                            }.onFailure {
-                                runCatching {
-                                    ctx.startActivity(
-                                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                            data = Uri.parse("package:${ctx.packageName}")
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (batteryUnrestricted) "Chạy nền không giới hạn · Đã bật" else "Cho phép chạy nền không giới hạn",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Giữ Đảo Origin & nhạc nền luôn mượt, không bị hệ thống đóng ngầm",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = ext.subtleText
-                        )
-                    }
-                    Icon(Icons.Rounded.ChevronRight, null, tint = ext.subtleText)
-                }
-
-                Spacer(Modifier.height(8.dp))
-
-                // 1-tap: Notification & Origin Island Settings
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(ext.chipFill)
-                        .clickable {
-                            haptics.trigger(HapticCue.TAP)
-                            runCatching {
-                                ctx.startActivity(
-                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                        putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
-                                    }
-                                )
-                            }
-                        }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Thông báo & Trung tâm thông báo",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Tắt thông báo thường để chỉ hiện gọn trên Đảo Origin (không lặp thẻ ở Trung tâm thông báo)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = ext.subtleText
-                        )
-                    }
-                    Icon(Icons.Rounded.ChevronRight, null, tint = ext.subtleText)
-                }
-
-                Spacer(Modifier.height(8.dp))
-
-                // 1-tap: System Audio Effect Panel (vivo Super Audio / Hi-Fi / Dolby)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(ext.chipFill)
-                        .clickable {
-                            haptics.trigger(HapticCue.TAP)
-                            runCatching {
-                                val eqIntent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
-                                    putExtra(AudioEffect.EXTRA_PACKAGE_NAME, ctx.packageName)
-                                    putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
-                                    if (AuralisMediaService.activeAudioSessionId > 0) {
-                                        putExtra(AudioEffect.EXTRA_AUDIO_SESSION, AuralisMediaService.activeAudioSessionId)
-                                    }
-                                }
-                                ctx.startActivity(eqIntent)
-                            }
-                        }
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Hiệu ứng âm thanh hệ thống (vivo Hi-Fi / EQ)",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Kết nối trực tiếp bộ xử lý âm thanh của điện thoại như Spotify",
-                            style = MaterialTheme.typography.bodySmall,
                             color = ext.subtleText
                         )
                     }

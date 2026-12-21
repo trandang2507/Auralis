@@ -21,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -104,7 +105,7 @@ fun AnimatedCoverBanner(
     val driftScale = if (kenBurnsActive) 1.0f + 0.065f * driftProgress else 1.0f
     val driftPanFraction = if (kenBurnsActive) (driftProgress - 0.5f) * 0.032f else 0f
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(modifier = modifier.fillMaxSize().clipToBounds()) {
         // Layer 0: Always-ready crisp 1200px HD artwork (0ms instant paint, zero black frame!)
         HighResBannerImage(
             artworkUrl = artworkUrl,
