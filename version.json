@@ -1,23 +1,23 @@
 {
-    "latestVersionCode":  220,
-    "latestVersionName":  "2.2.0",
-    "minRequiredVersionCode":  220,
+    "latestVersionCode":  221,
+    "latestVersionName":  "2.2.1",
+    "minRequiredVersionCode":  221,
     "forceUpdateWhenOnline":  true,
-    "changelog":  "• Gộp thành 1 bản APK duy nhất hỗ trợ trọn bộ mọi máy Android (vivo/iQOO Đảo Origin, Samsung, Xiaomi, OPPO, Pixel)\n• Giữ nguyên 100% tính năng: Đảo Origin, vivo AudioFX, vuốt mượt Bài tiếp theo ↔ Lời, Auto-Update trong app",
-    "apkUrl":  "https://github.com/trandang2507/Auralis/releases/download/v2.2.0/Auralis-v2.2.0.apk",
-    "sha256":  "7dd0b8fd94d2c1764899d0bf66871ff19b68f1ec3ed7c15d119acd6a4812b528",
-    "sizeBytes":  18463853,
+    "changelog":  "• Thêm hiển thị phiên bản rõ nét trên Thẻ thành viên 3D, tab Auralis và đầu trang Cài đặt\n• Chạm nhanh thanh phiên bản để kiểm tra cập nhật tức thì\n• Giữ nguyên 1 bản APK duy nhất hỗ trợ trọn bộ Đảo Origin \u0026 mọi máy Android",
+    "apkUrl":  "https://github.com/trandang2507/Auralis/releases/download/v2.2.1/Auralis-v2.2.1.apk",
+    "sha256":  "ae6a0d3ce7f9591280389803993b8e610b09ecfd259a8d17c923ecda97f6f421",
+    "sizeBytes":  18480237,
     "apk":  {
                 "originos":  {
-                                 "url":  "https://github.com/trandang2507/Auralis/releases/download/v2.2.0/Auralis-v2.2.0.apk",
-                                 "sha256":  "7dd0b8fd94d2c1764899d0bf66871ff19b68f1ec3ed7c15d119acd6a4812b528",
-                                 "sizeBytes":  18463853
+                                 "url":  "https://github.com/trandang2507/Auralis/releases/download/v2.2.1/Auralis-v2.2.1.apk",
+                                 "sha256":  "ae6a0d3ce7f9591280389803993b8e610b09ecfd259a8d17c923ecda97f6f421",
+                                 "sizeBytes":  18480237
                              },
                 "standard":  {
-                                 "url":  "https://github.com/trandang2507/Auralis/releases/download/v2.2.0/Auralis-v2.2.0.apk",
-                                 "sha256":  "7dd0b8fd94d2c1764899d0bf66871ff19b68f1ec3ed7c15d119acd6a4812b528",
-                                 "sizeBytes":  18463853
+                                 "url":  "https://github.com/trandang2507/Auralis/releases/download/v2.2.1/Auralis-v2.2.1.apk",
+                                 "sha256":  "ae6a0d3ce7f9591280389803993b8e610b09ecfd259a8d17c923ecda97f6f421",
+                                 "sizeBytes":  18480237
                              }
             },
-    "fallbackUrl":  "https://github.com/trandang2507/Auralis/releases/tag/v2.2.0"
+    "fallbackUrl":  "https://github.com/trandang2507/Auralis/releases/tag/v2.2.1"
 }

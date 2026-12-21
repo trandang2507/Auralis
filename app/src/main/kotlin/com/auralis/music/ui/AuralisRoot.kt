@@ -455,7 +455,9 @@ fun AuralisRoot(
                                                 onSetUserName = { viewModel.setUserName(it) },
                                                 onToggleTheme = { viewModel.toggleQuickDarkLight(ext.isDark) },
                                                 onRescanLocal = { viewModel.scanLocalMusic() },
-                                                onReopenGuide = { viewModel.reopenOnboarding() }
+                                                onReopenGuide = { viewModel.reopenOnboarding() },
+                                                isCheckingUpdate = updateState.phase == com.auralis.music.update.UpdateDownloadPhase.CHECKING,
+                                                onCheckForUpdate = { viewModel.checkForUpdate(manual = true) }
                                             )
                                         }
                                     }

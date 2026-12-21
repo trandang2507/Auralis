@@ -144,8 +144,26 @@ fun SettingsScreen(
                     Text(
                         text = "Cài đặt",
                         style = MaterialTheme.typography.displaySmall,
-                        color = MaterialTheme.colorScheme.onBackground
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.weight(1f)
                     )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(ext.chipFill)
+                            .border(0.65.dp, ext.chromeHairline, RoundedCornerShape(50))
+                            .clickable(enabled = !isCheckingUpdate) {
+                                haptics.trigger(HapticCue.TAP)
+                                onCheckForUpdate()
+                            }
+                            .padding(horizontal = 11.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -587,7 +605,7 @@ fun SettingsScreen(
                             Icon(Icons.Rounded.AutoAwesome, null, tint = ext.subtleText, modifier = Modifier.size(15.dp))
                         }
                         Text(
-                            "Phiên bản ${BuildConfig.VERSION_NAME} • Auto-Update",
+                            "Phiên bản v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}) • Auto-Update",
                             style = MaterialTheme.typography.bodyMedium,
                             color = ext.subtleText
                         )

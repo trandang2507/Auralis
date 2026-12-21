@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.auralis.music.BuildConfig
 import com.auralis.music.R
 import com.auralis.music.ui.theme.AuralisInterFont
 import com.auralis.music.ui.theme.LocalAuralisColors
@@ -135,12 +136,26 @@ fun AuralisMemberCard(
                     .fillMaxHeight()
                     .padding(start = unit * 20f, top = unit * 15f, end = unit * 10f, bottom = unit * 14f)
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_auralis_notification),
-                    contentDescription = "Auralis",
-                    tint = mutedText,
-                    modifier = Modifier.size(unit * 16f)
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_auralis_notification),
+                        contentDescription = "Auralis",
+                        tint = mutedText,
+                        modifier = Modifier.size(unit * 16f)
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME}",
+                        color = mutedText.copy(alpha = 0.85f),
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = (unit.value * 10f).sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.4.sp
+                    )
+                }
 
                 Spacer(Modifier.weight(1f))
 

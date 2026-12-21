@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -64,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.auralis.music.BuildConfig
 import com.auralis.music.R
 import com.auralis.music.data.local.UserPreferences
 import com.auralis.music.data.model.Track
@@ -96,7 +98,9 @@ fun ProfileHubScreen(
     onSetUserName: (String) -> Unit,
     onToggleTheme: () -> Unit,
     onRescanLocal: () -> Unit,
-    onReopenGuide: () -> Unit
+    onReopenGuide: () -> Unit,
+    isCheckingUpdate: Boolean = false,
+    onCheckForUpdate: () -> Unit = {}
 ) {
     val ext = LocalAuralisColors.current
     val haptics = LocalAuralisHaptics.current
@@ -291,6 +295,76 @@ fun ProfileHubScreen(
                                 color = ext.subtleText,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                // Crisp Version & Instant Update Check Pill directly on the Auralis Hub tab
+                SpringPressable(
+                    onClick = {
+                        if (!isCheckingUpdate) {
+                            haptics.trigger(HapticCue.TAP)
+                            onCheckForUpdate()
+                        }
+                    },
+                    shape = RoundedCornerShape(18.dp),
+                    pressedScale = 0.98f,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(ext.cardSurface)
+                            .border(0.65.dp, ext.chromeHairline, RoundedCornerShape(18.dp))
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(ext.chipFill),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "Phiên bản v${BuildConfig.VERSION_NAME}",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (isCheckingUpdate) "Đang kiểm tra bản mới..." else "Build ${BuildConfig.VERSION_CODE} • Chạm để kiểm tra cập nhật",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ext.subtleText
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(ext.chipFill)
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = "v${BuildConfig.VERSION_NAME}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
