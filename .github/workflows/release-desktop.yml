@@ -1,0 +1,67 @@
+name: Release Auralis Desktop (Windows x64)
+
+on:
+  push:
+    tags:
+      - 'desktop-v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. desktop-v1.0.8)'
+        required: true
+        default: 'desktop-v1.0.8'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install Desktop dependencies
+        run: npm ci
+
+      - name: Run Desktop unit & integration tests
+        run: node --test tests/desktop.test.js
+
+      - name: Build Windows Setup & Portable installers
+        run: npm run build:win
+
+      - name: Resolve release metadata
+        id: meta
+        shell: pwsh
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $ver = $pkg.version
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $manifest = Get-Content ..\desktop-version.json -Raw | ConvertFrom-Json
+          $notes = $manifest.changelog -replace '\\n', "`n"
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Set-Content -Path ..\release-notes-desktop.md -Value $notes -Encoding utf8
+
+      - name: Publish GitHub Release with Windows .exe assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Auralis Desktop v${{ steps.meta.outputs.version }} (Windows x64)
+          body_path: release-notes-desktop.md
+          draft: false
+          prerelease: false
+          make_latest: false
+          files: |
+            desktop/dist/Auralis-Desktop-v*-Setup.exe
+            desktop/dist/Auralis-Desktop-v*-Portable.exe
