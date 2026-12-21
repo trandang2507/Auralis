@@ -1,14 +1,14 @@
 {
-  "latestVersion": "1.0.12",
-  "minSupportedVersion": "1.0.12",
+  "latestVersion": "1.0.13",
+  "minSupportedVersion": "1.0.13",
   "forceUpdateWhenOnline": false,
-  "releaseTag": "desktop-v1.0.12",
-  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.12/Auralis-Desktop-v1.0.12-Setup.exe",
-  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.12/Auralis-Desktop-v1.0.12-Setup.exe",
-  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.12/Auralis-Desktop-v1.0.12-Portable.exe",
-  "sha256Setup": "e820e4eff8767657bac89fc4e60e60e4d2a80776ce650d5b50aa50b0719110ab",
-  "sha256Portable": "d53c35922c2eaa010e5dca9daf89e8fecaa0609356135785117be04ace71849c",
-  "sizeBytesSetup": 81415331,
-  "sizeBytesPortable": 81182515,
-  "changelog": "• Đồng bộ toàn bộ 6 nút điều khiển góc phải dưới trong Toàn màn hình Điện ảnh (Âm lượng, Yêu thích, Nền MV, Lời bài hát, Sóng âm, Hàng chờ) thành kiểu viên thuốc kính trượt chữ mượt khi rê chuột vào và gỡ bỏ hoàn toàn tooltip đen mặc định của Windows."
+  "releaseTag": "desktop-v1.0.13",
+  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.13/Auralis-Desktop-v1.0.13-Setup.exe",
+  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.13/Auralis-Desktop-v1.0.13-Setup.exe",
+  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.13/Auralis-Desktop-v1.0.13-Portable.exe",
+  "sha256Setup": "cf05b58a3acfed377c12ed23c6d8d675c3cff76e3e57a090a32f59c5c6ae6e39",
+  "sha256Portable": "7da7e965379285ab01dc1b471b8e3a3659a3e8e6cd2d6423e92d5b315133193a",
+  "sizeBytesSetup": 81415608,
+  "sizeBytesPortable": 81182790,
+  "changelog": "fix(desktop): v1.0.13 Job-Object-proof Portable self-updater via Task Scheduler COM + CI changelog sync"
 }
