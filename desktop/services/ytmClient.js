@@ -133,12 +133,26 @@ function findObjectsByKey(node, targetKey, out) {
   }
 }
 
+function argbIntToRgb(colorInt) {
+  const n = Number(colorInt);
+  if (!Number.isFinite(n)) return [120, 176, 255];
+  const u = n >>> 0;
+  const r = (u >> 16) & 255;
+  const g = (u >> 8) & 255;
+  const b = u & 255;
+  // Avoid near-black stripes so cards always have a vibrant colored glow
+  if (r + g + b < 72) return [110, 150, 235];
+  return [r, g, b];
+}
+
 class YouTubeMusicClient {
   constructor() {
     this.visitorData = null;
     this.streamCache = new Map();
     this.videoBackdropCache = new Map();
     this.inFlight = new Map();
+    this.moodsGenresCache = null;
+    this.categoryDetailCache = new Map();
   }
 
   webRemixContext() {
@@ -339,6 +353,131 @@ class YouTubeMusicClient {
       this.ytmHeaders()
     );
     return root ? this.collectTracks(root).slice(0, limit) : [];
+  }
+
+  parsePlaylistFromTwoRowItem(r) {
+    const browseId = r?.navigationEndpoint?.browseEndpoint?.browseId || '';
+    const playlistId =
+      r?.thumbnailOverlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchPlaylistEndpoint?.playlistId ||
+      r?.navigationEndpoint?.watchPlaylistEndpoint?.playlistId ||
+      (browseId.startsWith('VL') ? browseId.slice(2) : '');
+    const title = extractRunsText(r?.title).trim();
+    if (!title || (!browseId && !playlistId)) return null;
+    const subtitle = extractRunsText(r?.subtitle).trim();
+    const thumbs = r?.thumbnailRenderer?.musicThumbnailRenderer?.thumbnail?.thumbnails || [];
+    const bestThumb = thumbs[thumbs.length - 1]?.url || '';
+    if (!bestThumb) return null;
+    return {
+      id: browseId || `VL${playlistId}`,
+      browseId: browseId || `VL${playlistId}`,
+      playlistId: playlistId || browseId.replace(/^VL/, ''),
+      title,
+      subtitle: subtitle || 'Danh sách phát tuyển chọn',
+      artworkUrl: upscaleArtworkUrl(bestThumb, 544)
+    };
+  }
+
+  async getMoodsAndGenres() {
+    if (
+      this.moodsGenresCache &&
+      Date.now() - this.moodsGenresCache.fetchedAtMs < 6 * 60 * 60 * 1000
+    ) {
+      return this.moodsGenresCache.groups;
+    }
+    await this.ensureVisitorData();
+    const root = await this.postJson(
+      `${YTM_API}browse?prettyPrint=false`,
+      { context: this.webRemixContext(), browseId: 'FEmusic_moods_and_genres' },
+      this.ytmHeaders(),
+      9000
+    );
+    const groups = [];
+    if (root) {
+      const grids = [];
+      findObjectsByKey(root, 'gridRenderer', grids);
+      grids.forEach((grid, gIdx) => {
+        const title =
+          extractRunsText(grid?.header?.gridHeaderRenderer?.title).trim() ||
+          (gIdx === 0 ? 'Tâm trạng & Khoảnh khắc' : 'Thể loại');
+        const items = [];
+        for (const entry of grid.items || []) {
+          const btn = entry?.musicNavigationButtonRenderer;
+          if (!btn) continue;
+          const label = extractRunsText(btn.buttonText).trim();
+          const ep = btn.clickCommand?.browseEndpoint;
+          if (!label || !ep?.browseId) continue;
+          const rgb = argbIntToRgb(btn.solid?.leftStripeColor);
+          items.push({
+            id: `${ep.browseId}:${ep.params || label}`,
+            label,
+            browseId: ep.browseId,
+            params: ep.params || '',
+            rgb
+          });
+        }
+        if (items.length) {
+          groups.push({ id: gIdx === 0 ? 'moods' : `genres_${gIdx}`, title, items });
+        }
+      });
+    }
+    if (groups.length) {
+      this.moodsGenresCache = { fetchedAtMs: Date.now(), groups };
+    }
+    return groups;
+  }
+
+  async getCategoryDetail(browseId, params = '') {
+    const key = `${browseId}:${params || ''}`;
+    const hit = this.categoryDetailCache.get(key);
+    if (hit && Date.now() - hit.fetchedAtMs < 60 * 60 * 1000) {
+      return hit.data;
+    }
+    if (!browseId) return { title: '', thumbs: [], playlists: [], tracks: [] };
+    await this.ensureVisitorData();
+    const body = { context: this.webRemixContext(), browseId };
+    if (params) body.params = params;
+    const root = await this.postJson(`${YTM_API}browse?prettyPrint=false`, body, this.ytmHeaders(), 9000);
+    if (!root) return { title: '', thumbs: [], playlists: [], tracks: [] };
+
+    const headers = [];
+    findObjectsByKey(root, 'musicHeaderRenderer', headers);
+    const title = headers.map((h) => extractRunsText(h?.title).trim()).find(Boolean) || '';
+
+    const twoRows = [];
+    findObjectsByKey(root, 'musicTwoRowItemRenderer', twoRows);
+    const playlists = [];
+    const seenPl = new Set();
+    const thumbs = [];
+    const seenThumb = new Set();
+
+    for (const item of twoRows) {
+      const pl = this.parsePlaylistFromTwoRowItem(item);
+      if (pl && !seenPl.has(pl.id)) {
+        seenPl.add(pl.id);
+        playlists.push(pl);
+        if (!seenThumb.has(pl.artworkUrl)) {
+          seenThumb.add(pl.artworkUrl);
+          thumbs.push(pl.artworkUrl);
+        }
+      }
+    }
+
+    const tracks = this.collectTracks(root).slice(0, 24);
+    for (const t of tracks) {
+      if (t.artworkUrl && !seenThumb.has(t.artworkUrl)) {
+        seenThumb.add(t.artworkUrl);
+        thumbs.push(upscaleArtworkUrl(t.artworkUrl, 544));
+      }
+    }
+
+    const data = {
+      title,
+      thumbs: thumbs.slice(0, 4),
+      playlists: playlists.slice(0, 18),
+      tracks
+    };
+    this.categoryDetailCache.set(key, { fetchedAtMs: Date.now(), data });
+    return data;
   }
 
   async getHomeFeed(moodQuery = null) {
@@ -633,5 +772,6 @@ module.exports = {
   YouTubeMusicClient,
   upscaleArtworkUrl,
   parseDurationToMs,
-  extractVideoIdFromUrl
+  extractVideoIdFromUrl,
+  argbIntToRgb
 };

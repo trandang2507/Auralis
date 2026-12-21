@@ -10,7 +10,8 @@ const {
   YouTubeMusicClient,
   upscaleArtworkUrl,
   parseDurationToMs,
-  extractVideoIdFromUrl
+  extractVideoIdFromUrl,
+  argbIntToRgb
 } = require('../services/ytmClient');
 const {
   AnimatedBannerService,
@@ -409,6 +410,47 @@ test('Recommendation engine filters beat/karaoke junk, counts only true >=75% li
   });
   // First 2 are clean genre-matched Radio tracks, 3rd is user's truly most-completed song, zero beat spam or skipped tracks!
   assert.deepEqual(upNext.map((t) => t.id), ['r2', 'r3', 'trueFav', 'r4']);
+});
+
+test('Collapsible left rail, Search Moods/Genres browse hub, and Library recap dashboard are wired cleanly', () => {
+  const mainJs = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  const preloadJs = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'styles.css'), 'utf8');
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
+
+  // ARGB color conversion for Mood/Genre cards
+  assert.deepEqual(argbIntToRgb(0xff5090e0), [0x50, 0x90, 0xe0]);
+  assert.deepEqual(argbIntToRgb(0xff000000), [110, 150, 235]);
+
+  // Collapsible sidebar rail
+  assert.match(mainJs, /leftSidebarCollapsed:\s*false/);
+  assert.match(html, /id="navRail"/);
+  assert.match(html, /id="navCollapseBtn"/);
+  assert.match(html, /id="railPlaylistList"/);
+  assert.match(css, /\.nav-rail\.collapsed/);
+  assert.match(appJs, /function setLeftRailCollapsed/);
+  assert.match(appJs, /function renderSidebarShortcuts/);
+
+  // Search Moods & Genres browse hub with dual overlapping thumbnails
+  assert.match(mainJs, /ytm:moodsGenres/);
+  assert.match(mainJs, /ytm:categoryDetail/);
+  assert.match(preloadJs, /moodsGenres:/);
+  assert.match(preloadJs, /categoryDetail:/);
+  assert.match(html, /id="searchBrowseView"/);
+  assert.match(html, /id="searchCategoryPanel"/);
+  assert.match(css, /\.browse-cat-card/);
+  assert.match(css, /\.browse-cat-thumb\.front/);
+  assert.match(appJs, /async function ensureSearchBrowseLoaded/);
+  assert.match(appJs, /async function openBrowseCategory/);
+
+  // Library recap hero banner + 4 quick cards + Tất cả & Từ thiết bị tabs
+  assert.match(html, /data-lib-tab="all"/);
+  assert.match(html, /data-lib-tab="device"/);
+  assert.match(css, /\.lib-recap-card/);
+  assert.match(css, /\.lib-quick-grid/);
+  assert.match(appJs, /function computeListeningRecap/);
+  assert.match(appJs, /lib-recap-covers/);
 });
 
 test('Live YouTube Music search and audio stream resolution succeed', { skip: Boolean(process.env.CI) }, async () => {

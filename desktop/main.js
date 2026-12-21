@@ -73,6 +73,7 @@ function defaultSettings() {
     keepInTray: true,
     dataSaver: false,
     connectEnabled: false,
+    leftSidebarCollapsed: false,
     rightPanelCollapsed: false,
     watchedFolders: fs.existsSync(DEFAULT_MUSIC_DIR) ? [DEFAULT_MUSIC_DIR] : [],
     onboardingDone: false
@@ -326,6 +327,8 @@ function registerIpcHandlers() {
     connectStatus: connectServer.getStatus(),
     hostname: os.hostname(),
     initialView: getCliArg('--initial-view=') || 'home',
+    initialCollapseSidebar: process.argv.includes('--collapse-sidebar'),
+    initialCollapseRight: process.argv.includes('--collapse-right'),
     skipOnboarding: Boolean(getCliArg('--capture-screenshot='))
   }));
 
@@ -384,6 +387,13 @@ function registerIpcHandlers() {
   ipcMain.handle('ytm:home', async (_e, moodQuery) => ytmClient.getHomeFeed(moodQuery || null));
   ipcMain.handle('ytm:search', async (_e, query) => ytmClient.searchSongs(query, 28));
   ipcMain.handle('ytm:related', async (_e, videoId) => ytmClient.getRelatedTracks(videoId, 16));
+  ipcMain.handle('ytm:moodsGenres', async () => ytmClient.getMoodsAndGenres());
+  ipcMain.handle('ytm:categoryDetail', async (_e, browseId, params) =>
+    ytmClient.getCategoryDetail(browseId, params || '')
+  );
+  ipcMain.handle('ytm:playlistTracks', async (_e, browseId) =>
+    ytmClient.fetchPlaylistTracks(browseId, 50)
+  );
 
   ipcMain.handle('radio:buildQueue', async (_e, seedTrack, existingIds = [], recentIds = []) => {
     if (!seedTrack) return [];
@@ -528,6 +538,8 @@ function registerIpcHandlers() {
   ipcMain.handle('cache:clear', async () => {
     ytmClient.streamCache.clear();
     ytmClient.videoBackdropCache.clear();
+    ytmClient.moodsGenresCache = null;
+    ytmClient.categoryDetailCache.clear();
     animatedBanner.cache.clear();
     lyricsService.cache.clear();
     try {
