@@ -1,14 +1,14 @@
 {
-  "latestVersion": "1.0.13",
-  "minSupportedVersion": "1.0.13",
+  "latestVersion": "1.0.14",
+  "minSupportedVersion": "1.0.14",
   "forceUpdateWhenOnline": false,
-  "releaseTag": "desktop-v1.0.13",
-  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.13/Auralis-Desktop-v1.0.13-Setup.exe",
-  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.13/Auralis-Desktop-v1.0.13-Setup.exe",
-  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.13/Auralis-Desktop-v1.0.13-Portable.exe",
-  "sha256Setup": "cf05b58a3acfed377c12ed23c6d8d675c3cff76e3e57a090a32f59c5c6ae6e39",
-  "sha256Portable": "7da7e965379285ab01dc1b471b8e3a3659a3e8e6cd2d6423e92d5b315133193a",
-  "sizeBytesSetup": 81415608,
-  "sizeBytesPortable": 81182790,
-  "changelog": "fix(desktop): v1.0.13 Job-Object-proof Portable self-updater via Task Scheduler COM + CI changelog sync"
+  "releaseTag": "desktop-v1.0.14",
+  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.14/Auralis-Desktop-v1.0.14-Setup.exe",
+  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.14/Auralis-Desktop-v1.0.14-Setup.exe",
+  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.14/Auralis-Desktop-v1.0.14-Portable.exe",
+  "sha256Setup": "2a49ff76ef29c8a242fac15423be784490d91ce779cd1dec59ad4fa3d1dfcb4f",
+  "sha256Portable": "79b275d7d57618945039efb51caa480ce1095aec4351459dc8a46c6d662d5c62",
+  "sizeBytesSetup": 81417348,
+  "sizeBytesPortable": 81184527,
+  "changelog": "• Sửa triệt để lỗi \"Không thể phát luồng âm thanh bài này\" và tự nhảy hàng loạt bài: nâng cấp Stream Proxy sang phân mảnh tải giới hạn 512 KB/chunk (vượt tường 403 Range > 1 MB mới của YouTube CDN), kèm dự phòng tự động chuyển đổi giữa 7 client YouTube khỏe mạnh mà không ngắt nhạc.\r\n• Bổ sung cơ chế tự thử lại 1 lần ngầm ngay trên bài hiện tại kèm giữ nguyên vị trí phát, và bộ ngắt vòng lặp nhảy bài khi mất mạng để tránh spam hàng loạt thông báo góc phải.\r\n• Sửa quy trình phát hành CI để hộp thoại cập nhật luôn hiển thị đầy đủ danh sách thay đổi tiếng Việt của từng bản mới."
 }
