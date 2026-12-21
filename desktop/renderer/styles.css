@@ -1244,7 +1244,15 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
   margin-left: -12px;
   pointer-events: none;
 }
+.stage-header-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
 .stage-tabs {
+  flex: 1;
+  min-width: 0;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 4px;
@@ -1252,7 +1260,24 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
   border-radius: 13px;
   background: var(--bg-card);
   border: 1px solid var(--border-hairline);
-  margin-bottom: 14px;
+}
+.stage-collapse-btn {
+  width: 34px;
+  height: 36px;
+  border-radius: 11px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-card);
+  color: var(--ink-secondary);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: all 0.18s var(--spring);
+}
+.stage-collapse-btn:hover {
+  background: var(--bg-card-hover);
+  color: var(--ink-primary);
+  border-color: var(--border-strong);
 }
 .stage-tab {
   padding: 7px 6px;
@@ -1281,6 +1306,7 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
   background: var(--bg-surface-solid);
   box-shadow: var(--shadow-md);
   margin-bottom: 14px;
+  cursor: pointer;
 }
 .stage-art-frame img,
 .stage-art-video {
@@ -1289,10 +1315,15 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transition: transform 0.35s var(--spring), opacity 0.45s ease;
 }
-.stage-art-video { opacity: 0; transition: opacity 0.45s ease; }
+.stage-art-frame:hover img,
+.stage-art-frame:hover .stage-art-video {
+  transform: scale(1.03);
+}
+.stage-art-video { opacity: 0; }
 .stage-art-video.ready { opacity: 1; }
-#stageMotionTag { position: absolute; left: 10px; top: 10px; z-index: 2; }
+#stageMotionTag { position: absolute; left: 10px; top: 10px; z-index: 2; pointer-events: none; }
 .stage-expand-btn {
   position: absolute;
   right: 10px;
@@ -1308,6 +1339,11 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
   display: grid;
   place-items: center;
   cursor: pointer;
+  transition: transform 0.18s var(--spring), background 0.18s ease;
+}
+.stage-art-frame:hover .stage-expand-btn {
+  transform: scale(1.07);
+  background: rgba(10, 12, 18, 0.78);
 }
 .stage-track-meta {
   display: flex;
@@ -1412,7 +1448,7 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
   box-shadow: var(--specular), var(--shadow-md);
   backdrop-filter: blur(var(--blur-px));
   display: grid;
-  grid-template-columns: 280px 1fr 250px;
+  grid-template-columns: 280px 1fr 296px;
   align-items: center;
   gap: 16px;
 }
@@ -1426,8 +1462,25 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
   flex-shrink: 0;
   cursor: pointer;
   border: 1px solid var(--border-hairline);
+  transition: transform 0.18s var(--spring), border-color 0.18s ease;
 }
-.dock-art-wrap img { width: 100%; height: 100%; object-fit: cover; }
+.dock-art-wrap:hover {
+  transform: scale(1.05);
+  border-color: var(--border-strong);
+}
+.dock-art-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dock-art-hover {
+  position: absolute;
+  inset: 0;
+  background: rgba(8, 10, 16, 0.52);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+  pointer-events: none;
+}
+.dock-art-wrap:hover .dock-art-hover { opacity: 1; }
 .dock-spinner {
   position: absolute;
   inset: 0;
@@ -1446,7 +1499,18 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-.dock-meta { min-width: 0; flex: 1; }
+.dock-meta {
+  min-width: 0;
+  flex: 1;
+  cursor: pointer;
+  border-radius: 8px;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  transition: background 0.16s ease;
+}
+.dock-meta:hover {
+  background: var(--bg-card-hover);
+}
 .dock-title {
   font-size: 13.5px;
   font-weight: 600;

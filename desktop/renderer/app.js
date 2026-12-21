@@ -46,6 +46,8 @@
   let engine = null;
   let saveDebounce = null;
   let connectSyncTick = 0;
+  let sessionSaveTick = 0;
+  let lastWasPlaying = false;
 
   const $ = (sel) => document.querySelector(sel);
   const $$ = (sel) => [...document.querySelectorAll(sel)];
@@ -103,6 +105,60 @@
     }, 220);
   }
 
+  function setRightPanelCollapsed(collapsed, persist = true) {
+    const isCollapsed = Boolean(collapsed);
+    $('#liveStagePanel')?.classList.toggle('collapsed', isCollapsed);
+    const tip = isCollapsed ? 'Hiện bảng Đang phát bên phải' : 'Ẩn bảng Đang phát bên phải';
+    [$('#stageToggleBtn'), $('#dockStageToggleBtn')].forEach((btn) => {
+      if (!btn) return;
+      btn.classList.toggle('active', !isCollapsed);
+      btn.title = tip;
+    });
+    if (persist && state.store?.settings) {
+      state.store.settings.rightPanelCollapsed = isCollapsed;
+      scheduleSave({ settings: state.store.settings });
+    }
+  }
+
+  function persistSessionSnapshot(immediate = false) {
+    if (!state.store || !engine) return;
+    const snap = engine.getSnapshot();
+    const track = snap.track || state.queue[state.queueIdx] || null;
+    if (!track) return;
+    const durationMs = Math.max(0, Math.round(snap.durationMs || track.durationMs || 0));
+    const positionMs = Math.max(0, Math.round(snap.positionMs || 0));
+    const payload = {
+      lastSession: {
+        track: { ...track, durationMs },
+        queue: state.queue.slice(0, 40),
+        positionMs,
+        durationMs,
+        volume: engine.volume,
+        shuffle: state.shuffle,
+        repeat: state.repeat
+      }
+    };
+    state.store.lastSession = { ...state.store.lastSession, ...payload.lastSession };
+    if (immediate && typeof window.auralis?.store?.saveSync === 'function') {
+      try {
+        clearTimeout(saveDebounce);
+        window.auralis.store.saveSync({
+          profile: state.store.profile,
+          settings: state.store.settings,
+          favorites: state.store.favorites,
+          playlists: state.store.playlists,
+          history: state.store.history,
+          recentSearches: state.store.recentSearches,
+          lastSession: state.store.lastSession
+        });
+      } catch {
+        scheduleSave(payload);
+      }
+    } else {
+      scheduleSave(payload);
+    }
+  }
+
   function applyVisualSettings() {
     const s = state.store.settings;
     document.documentElement.setAttribute('data-theme', s.themeMode === 'light' ? 'light' : 'dark');
@@ -111,6 +167,7 @@
     document.documentElement.style.setProperty('--cover-radius', `${s.coverRadius || 18}px`);
     document.documentElement.style.setProperty('--lyric-scale', String((s.lyricScale || 100) / 100));
     $('#ambientBackdrop').classList.toggle('off', !s.ambientBackdrop);
+    setRightPanelCollapsed(Boolean(s.rightPanelCollapsed), false);
     $('#cinemaOverlay').setAttribute('data-style', s.playerStyle === 'card' ? 'card' : 'cinema');
     const styleBtn = $('#cinemaStyleSwitch');
     if (styleBtn) {
@@ -341,8 +398,9 @@
     else engine.seekToSec(0);
   }
 
-  async function onTrackChanged(track) {
+  async function onTrackChanged(track, opts = {}) {
     if (!track) return;
+    const { preservePositionMs = null, skipSave = false, skipHistory = false } = opts;
     const art = track.artworkUrl || '../assets/auralis.png';
     $('#dockArt').src = art;
     $('#dockTitle').textContent = track.title;
@@ -364,19 +422,25 @@
     updateHeartButtons();
     renderQueue();
 
-    // Record history
-    const hist = [track, ...state.store.history.filter((t) => t.id !== track.id)].slice(0, 60);
-    scheduleSave({
-      history: hist,
-      lastSession: {
-        track,
-        queue: state.queue.slice(0, 40),
-        positionMs: 0,
-        volume: engine.volume,
-        shuffle: state.shuffle,
-        repeat: state.repeat
-      }
-    });
+    if (!skipSave) {
+      const hist = skipHistory
+        ? state.store.history
+        : [track, ...state.store.history.filter((t) => t.id !== track.id)].slice(0, 60);
+      const posMs = preservePositionMs !== null ? preservePositionMs : 0;
+      const durMs = Math.max(0, Math.round(track.durationMs || 0));
+      scheduleSave({
+        history: hist,
+        lastSession: {
+          track: { ...track, durationMs: durMs },
+          queue: state.queue.slice(0, 40),
+          positionMs: posMs,
+          durationMs: durMs,
+          volume: engine.volume,
+          shuffle: state.shuffle,
+          repeat: state.repeat
+        }
+      });
+    }
 
     // Resolve lyrics + Motion Cover/MV concurrently
     state.lyrics = { hasSynced: false, syncedLines: [], plainLyrics: null };
@@ -444,8 +508,19 @@
       }
     }
 
-    // Throttle LAN Connect status push (~1/s)
+    // Throttle LAN Connect status push (~1/s) and persist playback timestamp (~2.5s + on pause)
     const now = Date.now();
+    if (snap.track && !snap.primed) {
+      if (lastWasPlaying && !playing) {
+        sessionSaveTick = now;
+        persistSessionSnapshot(false);
+      } else if (playing && now - sessionSaveTick > 2500) {
+        sessionSaveTick = now;
+        persistSessionSnapshot(false);
+      }
+    }
+    lastWasPlaying = playing;
+
     if (state.connectStatus.running && now - connectSyncTick > 900) {
       connectSyncTick = now;
       window.auralis.connect.syncState({
@@ -1924,6 +1999,23 @@
   }
 
   function openCinemaMode() {
+    const activeTrack = engine?.currentTrack || state.queue[state.queueIdx] || null;
+    if (!activeTrack && state.heroTracks.length) {
+      playFromList(state.heroTracks, state.heroIdx);
+    } else if (activeTrack) {
+      const art = activeTrack.artworkUrl || '../assets/auralis.png';
+      if (!$('#cinemaCardPoster').getAttribute('src') || $('#cinemaTitle').textContent === 'Chưa phát bài hát') {
+        $('#cinemaBgPoster').src = art;
+        $('#cinemaBgDrift').src = art;
+        $('#cinemaCardPoster').src = art;
+        $('#cinemaFloorReflect').src = art;
+        $('#cinemaTitle').textContent = activeTrack.title;
+        $('#cinemaArtist').textContent = activeTrack.album
+          ? `${activeTrack.artist} — ${activeTrack.album}`
+          : activeTrack.artist;
+      }
+      if (engine) syncPlaybackUI(engine.getSnapshot());
+    }
     $('#cinemaOverlay').classList.remove('hidden');
     syncCinemaRightPanel();
     if (state.currentBanner) {
@@ -1951,7 +2043,10 @@
     // Window controls
     $('#winMin').onclick = () => window.auralis.window.minimize();
     $('#winMax').onclick = () => window.auralis.window.maximize();
-    $('#winClose').onclick = () => window.auralis.window.close();
+    $('#winClose').onclick = () => {
+      persistSessionSnapshot(true);
+      window.auralis.window.close();
+    };
 
     $('#themeQuickToggle').onclick = () => {
       const s = state.store.settings;
@@ -1960,7 +2055,13 @@
       scheduleSave({ settings: s });
       if (state.activeView === 'settings') renderSettingsTab(state.activeSettingsTab);
     };
-    $('#stageToggleBtn').onclick = () => $('#liveStagePanel').classList.toggle('collapsed');
+    const toggleRightPanel = () => {
+      const collapsed = $('#liveStagePanel').classList.contains('collapsed');
+      setRightPanelCollapsed(!collapsed, true);
+    };
+    $('#stageToggleBtn').onclick = toggleRightPanel;
+    $('#dockStageToggleBtn').onclick = toggleRightPanel;
+    $('#stageCollapseBtn').onclick = () => setRightPanelCollapsed(true, true);
     $('#quickSearchTrigger').onclick = () => switchView('search');
 
     // Left Rail navigation
@@ -2054,11 +2155,11 @@
     $('#stageHeartBtn').onclick = () => toggleFavorite(engine.currentTrack);
     $('#stageAddPlBtn').onclick = () => openAddToPlaylistModal(engine.currentTrack);
     $('#stageOpenEqBtn').onclick = () => switchView('settings', 'audio-lab');
-    $('#stageExpandCinemaBtn').onclick = openCinemaMode;
-    $('#stageArtImg').style.cursor = 'pointer';
-    $('#stageArtImg').onclick = openCinemaMode;
-    $('#stageArtVideo').style.cursor = 'pointer';
-    $('#stageArtVideo').onclick = openCinemaMode;
+    $('#stageArtFrame').onclick = openCinemaMode;
+    $('#stageExpandCinemaBtn').onclick = (e) => {
+      e.stopPropagation();
+      openCinemaMode();
+    };
 
     // Dock Transport
     $('#btnPlay').onclick = () => engine.togglePlay();
@@ -2068,6 +2169,7 @@
       state.shuffle = !state.shuffle;
       $('#btnShuffle').classList.toggle('active', state.shuffle);
       $('#cinShuffle')?.classList.toggle('active', state.shuffle);
+      persistSessionSnapshot(false);
       showToast(state.shuffle ? 'Đã bật phát ngẫu nhiên' : 'Đã tắt phát ngẫu nhiên');
     };
     $('#btnRepeat').onclick = () => {
@@ -2075,6 +2177,7 @@
       state.repeat = order[(order.indexOf(state.repeat) + 1) % order.length];
       $('#btnRepeat').classList.toggle('active', state.repeat !== 'off');
       $('#cinRepeat')?.classList.toggle('active', state.repeat !== 'off');
+      persistSessionSnapshot(false);
       showToast(
         state.repeat === 'one'
           ? 'Lặp lại một bài'
@@ -2086,26 +2189,35 @@
     $('#dockHeartBtn').onclick = () => toggleFavorite(engine.currentTrack);
     $('#dockEqBadge').onclick = () => switchView('settings', 'audio-lab');
     $('#dockOpenCinema').onclick = openCinemaMode;
+    $('#dockMetaOpenCinema').onclick = openCinemaMode;
     $('#btnCinema').onclick = openCinemaMode;
 
     $('#seekRange').oninput = (e) => {
       const snap = engine.getSnapshot();
-      if (snap.durationMs > 0) engine.seekToSec((Number(e.target.value) / 1000) * (snap.durationMs / 1000));
+      if (snap.durationMs > 0) {
+        engine.seekToSec((Number(e.target.value) / 1000) * (snap.durationMs / 1000));
+        persistSessionSnapshot(false);
+      }
     };
     $('#cinSeek').oninput = (e) => {
       const snap = engine.getSnapshot();
-      if (snap.durationMs > 0) engine.seekToSec((Number(e.target.value) / 1000) * (snap.durationMs / 1000));
+      if (snap.durationMs > 0) {
+        engine.seekToSec((Number(e.target.value) / 1000) * (snap.durationMs / 1000));
+        persistSessionSnapshot(false);
+      }
     };
 
     $('#volumeSlider').oninput = (e) => {
       const v = Number(e.target.value) / 100;
       engine.setVolume(v);
       if ($('#cinVolumeSlider')) $('#cinVolumeSlider').value = e.target.value;
+      persistSessionSnapshot(false);
     };
     $('#cinVolumeSlider').oninput = (e) => {
       const v = Number(e.target.value) / 100;
       engine.setVolume(v);
       $('#volumeSlider').value = e.target.value;
+      persistSessionSnapshot(false);
     };
     $('#btnMute').onclick = () => {
       engine.toggleMute();
@@ -2119,7 +2231,10 @@
     $('#cinemaOsFullBtn').onclick = () => window.auralis.window.fullscreen();
     $('#cinWinMin').onclick = () => window.auralis.window.minimize();
     $('#cinWinMax').onclick = () => window.auralis.window.maximize();
-    $('#cinWinClose').onclick = () => window.auralis.window.close();
+    $('#cinWinClose').onclick = () => {
+      persistSessionSnapshot(true);
+      window.auralis.window.close();
+    };
     $('#cinPlay').onclick = () => engine.togglePlay();
     $('#cinPrev').onclick = playPrev;
     $('#cinNext').onclick = playNext;
@@ -2288,6 +2403,12 @@
         if (idx >= 0) state.queueIdx = idx;
         onTrackChanged(newTrack);
       },
+      onPrimedResumed: (resumedTrack) => {
+        if (!resumedTrack) return;
+        const hist = [resumedTrack, ...state.store.history.filter((t) => t.id !== resumedTrack.id)].slice(0, 60);
+        scheduleSave({ history: hist });
+        persistSessionSnapshot(false);
+      },
       onError: (msg) => {
         showToast(msg);
         setTimeout(() => playNext(), 900);
@@ -2296,25 +2417,45 @@
     engine.setProxyBaseUrl(state.proxyBaseUrl);
     engine.applySettings(state.store.settings);
     engine.setVolume(state.store.lastSession?.volume ?? 0.85);
-    $('#volumeSlider').value = String(Math.round(engine.volume * 100));
+    const volPct = String(Math.round(engine.volume * 100));
+    $('#volumeSlider').value = volPct;
+    if ($('#cinVolumeSlider')) $('#cinVolumeSlider').value = volPct;
 
     applyVisualSettings();
     wireUiEvents();
     renderMoodPills();
     startVisualLoop();
 
-    // Restore last session track metadata quietly without blasting audio on launch
+    // Flush exact listening position synchronously before app exit / hide
+    window.addEventListener('beforeunload', () => persistSessionSnapshot(true));
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) persistSessionSnapshot(true);
+    });
+
+    // Restore last session track fully (primed for instant resume at saved timestamp + Cinema ready)
     const ls = state.store.lastSession;
     if (state.store.settings.restoreLastSession && ls?.track) {
-      state.queue = ls.queue?.length ? ls.queue : [ls.track];
-      state.queueIdx = Math.max(0, state.queue.findIndex((t) => t.id === ls.track.id));
-      $('#dockArt').src = ls.track.artworkUrl || '../assets/auralis.png';
-      $('#dockTitle').textContent = ls.track.title;
-      $('#dockArtist').textContent = ls.track.artist;
-      $('#stageArtImg').src = ls.track.artworkUrl || '../assets/auralis.png';
-      $('#stageTitle').textContent = ls.track.title;
-      $('#stageArtist').textContent = ls.track.artist;
-      renderQueue();
+      const restoredTrack = {
+        ...ls.track,
+        durationMs: ls.durationMs || ls.track.durationMs || 0
+      };
+      state.queue = ls.queue?.length ? ls.queue : [restoredTrack];
+      state.queueIdx = Math.max(0, state.queue.findIndex((t) => t.id === restoredTrack.id));
+      state.shuffle = Boolean(ls.shuffle);
+      state.repeat = ls.repeat || 'off';
+      $('#btnShuffle').classList.toggle('active', state.shuffle);
+      $('#cinShuffle')?.classList.toggle('active', state.shuffle);
+      $('#btnRepeat').classList.toggle('active', state.repeat !== 'off');
+      $('#cinRepeat')?.classList.toggle('active', state.repeat !== 'off');
+
+      const savedPosMs = Math.max(0, Number(ls.positionMs) || 0);
+      engine.primeTrack(restoredTrack, savedPosMs);
+      onTrackChanged(restoredTrack, {
+        preservePositionMs: savedPosMs,
+        skipSave: true,
+        skipHistory: true
+      });
+      syncPlaybackUI(engine.getSnapshot());
     }
 
     if (!state.store.settings.onboardingDone && !boot.skipOnboarding) {

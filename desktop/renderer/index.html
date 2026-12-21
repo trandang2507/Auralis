@@ -234,14 +234,19 @@
 
       <!-- Collapsible Right Live Stage Panel -->
       <aside id="liveStagePanel" class="live-stage-panel">
-        <div class="stage-tabs">
-          <button class="stage-tab active" data-stage-tab="now">Đang phát</button>
-          <button class="stage-tab" data-stage-tab="lyrics">Lời bài hát</button>
-          <button class="stage-tab" data-stage-tab="queue">Hàng chờ</button>
+        <div class="stage-header-bar">
+          <div class="stage-tabs">
+            <button class="stage-tab active" data-stage-tab="now">Đang phát</button>
+            <button class="stage-tab" data-stage-tab="lyrics">Lời bài hát</button>
+            <button class="stage-tab" data-stage-tab="queue">Hàng chờ</button>
+          </div>
+          <button id="stageCollapseBtn" class="stage-collapse-btn" title="Ẩn bảng bên phải">
+            <svg viewBox="0 0 24 24" class="ico-xs"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
         </div>
 
         <div id="stage-now" class="stage-pane active">
-          <div class="stage-art-frame">
+          <div id="stageArtFrame" class="stage-art-frame" title="Nhấn để mở toàn màn hình Đang phát (F)">
             <img id="stageArtImg" src="../assets/auralis.png" alt="" />
             <video id="stageArtVideo" class="stage-art-video" muted loop playsinline></video>
             <span id="stageMotionTag" class="glass-badge motion hidden">Bìa động</span>
@@ -280,11 +285,14 @@
     <!-- Floating Capsule Playback Dock -->
     <footer class="player-dock">
       <div class="dock-left">
-        <div class="dock-art-wrap" id="dockOpenCinema" title="Mở chế độ Điện ảnh (F)">
+        <div class="dock-art-wrap" id="dockOpenCinema" title="Mở toàn màn hình bài hát (F)">
           <img id="dockArt" src="../assets/auralis.png" alt="" />
+          <div class="dock-art-hover" aria-hidden="true">
+            <svg viewBox="0 0 24 24" class="ico-xs"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          </div>
           <div id="dockBuffering" class="dock-spinner hidden"></div>
         </div>
-        <div class="dock-meta">
+        <div id="dockMetaOpenCinema" class="dock-meta" title="Mở toàn màn hình bài hát (F)">
           <div id="dockTitle" class="dock-title">Sẵn sàng phát nhạc</div>
           <div id="dockArtist" class="dock-artist">Auralis Desktop</div>
         </div>
@@ -326,6 +334,9 @@
           <svg viewBox="0 0 24 24" class="ico-sm"><path d="M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a9.5 9.5 0 0 1 0 14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
         <input id="volumeSlider" class="vol-slider" type="range" min="0" max="100" value="85" aria-label="Âm lượng" />
+        <button id="dockStageToggleBtn" class="icon-btn active" title="Ẩn / Hiện bảng Đang phát bên phải">
+          <svg viewBox="0 0 24 24" class="ico-sm"><rect x="3" y="4" width="18" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M15 4v16" stroke="currentColor" stroke-width="1.9"/></svg>
+        </button>
         <button id="btnCinema" class="icon-btn" title="Toàn màn hình Điện ảnh (F)">
           <svg viewBox="0 0 24 24" class="ico-sm"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
         </button>

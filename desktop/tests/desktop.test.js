@@ -251,6 +251,29 @@ test('Background playback anti-throttling & hardware-clock crossfade guards are 
   assert.equal(/requestAnimationFrame/.test(audioJs), false, 'audioEngine must NEVER depend on rAF (freezes in background)');
 });
 
+test('Right panel toggle, cover-to-cinema click, and session restore/resume wiring are intact', () => {
+  const mainJs = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  const preloadJs = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'index.html'), 'utf8');
+  const audioJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'audioEngine.js'), 'utf8');
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
+
+  assert.match(mainJs, /rightPanelCollapsed:\s*false/);
+  assert.match(mainJs, /store:saveSync/);
+  assert.match(preloadJs, /saveSync/);
+  assert.match(html, /id="stageCollapseBtn"/);
+  assert.match(html, /id="dockStageToggleBtn"/);
+  assert.match(html, /id="stageArtFrame"/);
+  assert.match(html, /id="dockMetaOpenCinema"/);
+  assert.match(audioJs, /primeTrack\(/);
+  assert.match(audioJs, /loadedmetadata/);
+  assert.match(audioJs, /this\._isPrimedOnly/);
+  assert.match(appJs, /setRightPanelCollapsed/);
+  assert.match(appJs, /persistSessionSnapshot/);
+  assert.match(appJs, /engine\.primeTrack\(/);
+  assert.match(appJs, /beforeunload/);
+});
+
 test('Live YouTube Music search and audio stream resolution succeed', async () => {
   const ytm = new YouTubeMusicClient();
   const tracks = await ytm.searchSongs('Sơn Tùng M-TP Chúng Ta Của Hiện Tại', 5);

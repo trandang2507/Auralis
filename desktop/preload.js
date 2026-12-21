@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('auralis', {
   },
   store: {
     save: (patch) => ipcRenderer.invoke('store:save', patch),
+    saveSync: (patch) => ipcRenderer.sendSync('store:saveSync', patch),
     resetSettings: () => ipcRenderer.invoke('store:resetSettings')
   },
   ytm: {

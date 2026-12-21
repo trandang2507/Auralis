@@ -53,6 +53,10 @@
 
       this.currentTrack = null;
       this.standbyTrack = null;
+      this._isPrimedOnly = false;
+      this.primedPositionMs = 0;
+      this._pendingSeekSec = 0;
+      this._loadedMetaHandlers = [null, null];
       this.crossfading = false;
       this.crossfadeTimer = null;
       this.crossfadeStartMs = 0;
@@ -236,6 +240,18 @@
       }
     }
 
+    primeTrack(track, positionMs = 0) {
+      if (!track) return;
+      this.cancelCrossfade();
+      this.currentTrack = track;
+      this.standbyTrack = null;
+      this._isPrimedOnly = true;
+      this.primedPositionMs = Math.max(0, Number(positionMs) || 0);
+      this._pendingSeekSec = 0;
+      this._updateMediaSession(track);
+      this.cb.onStateChange?.(this.getSnapshot());
+    }
+
     async playTrack(track, startAtSec = 0) {
       if (!track) return;
       this.ensureGraph();
@@ -246,10 +262,17 @@
 
       this.currentTrack = track;
       this.standbyTrack = null;
+      this._isPrimedOnly = false;
+      this.primedPositionMs = 0;
       this.silenceFrames = 0;
 
       const deck = this.decks[this.activeIdx];
       const standby = this.decks[1 - this.activeIdx];
+      if (this._loadedMetaHandlers[this.activeIdx]) {
+        deck.removeEventListener('loadedmetadata', this._loadedMetaHandlers[this.activeIdx]);
+        deck.removeEventListener('canplay', this._loadedMetaHandlers[this.activeIdx]);
+        this._loadedMetaHandlers[this.activeIdx] = null;
+      }
       standby.pause();
       standby.removeAttribute('src');
       standby.load();
@@ -265,11 +288,31 @@
       }
 
       this.cb.onLoadingChange?.(true);
+      const targetSec = Math.max(0, Number(startAtSec) || 0);
+      this._pendingSeekSec = targetSec > 0.25 ? targetSec : 0;
       deck.src = this.buildStreamUrl(track);
       deck.playbackRate = this.playbackRate;
-      if (startAtSec > 0) {
-        deck.currentTime = startAtSec;
+
+      if (targetSec > 0.25) {
+        let seekApplied = false;
+        const applyStartSeek = () => {
+          if (seekApplied || this.currentTrack?.id !== track.id) return;
+          seekApplied = true;
+          this._pendingSeekSec = 0;
+          try {
+            const maxSeek = Number.isFinite(deck.duration) && deck.duration > 2 ? deck.duration - 1 : targetSec;
+            deck.currentTime = Math.min(targetSec, maxSeek);
+          } catch {
+            // ignore seek clamp error
+          }
+          this.cb.onStateChange?.(this.getSnapshot());
+        };
+        this._loadedMetaHandlers[this.activeIdx] = applyStartSeek;
+        deck.addEventListener('loadedmetadata', applyStartSeek, { once: true });
+        deck.addEventListener('canplay', applyStartSeek, { once: true });
       }
+
+      deck.load();
       this._updateMediaSession(track);
       try {
         await deck.play();
@@ -383,6 +426,14 @@
     togglePlay() {
       const deck = this.decks[this.activeIdx];
       if (!this.currentTrack) return;
+      if (this._isPrimedOnly) {
+        const resumeTrack = this.currentTrack;
+        const resumeSec = this.primedPositionMs / 1000;
+        this.playTrack(resumeTrack, resumeSec).then(() => {
+          this.cb.onPrimedResumed?.(resumeTrack);
+        });
+        return;
+      }
       this.ensureGraph();
       if (deck.paused) {
         deck.play().catch(() => {});
@@ -394,21 +445,40 @@
     }
 
     pause() {
+      if (this._isPrimedOnly) return;
       this.cancelCrossfade();
       this.decks[this.activeIdx].pause();
       this.cb.onStateChange?.(this.getSnapshot());
     }
 
     resume() {
+      if (!this.currentTrack) return;
+      if (this._isPrimedOnly) {
+        const resumeTrack = this.currentTrack;
+        const resumeSec = this.primedPositionMs / 1000;
+        this.playTrack(resumeTrack, resumeSec).then(() => {
+          this.cb.onPrimedResumed?.(resumeTrack);
+        });
+        return;
+      }
       this.ensureGraph();
       this.decks[this.activeIdx].play().catch(() => {});
       this.cb.onStateChange?.(this.getSnapshot());
     }
 
     seekToSec(sec) {
+      if (this._isPrimedOnly && this.currentTrack) {
+        const resumeTrack = this.currentTrack;
+        const target = Math.max(0, Number(sec) || 0);
+        this.playTrack(resumeTrack, target).then(() => {
+          this.cb.onPrimedResumed?.(resumeTrack);
+        });
+        return;
+      }
       const deck = this.decks[this.activeIdx];
       if (!deck || !Number.isFinite(deck.duration)) return;
       this.cancelCrossfade();
+      this._pendingSeekSec = 0;
       deck.currentTime = Math.max(0, Math.min(deck.duration - 0.1, sec));
       this.cb.onStateChange?.(this.getSnapshot());
     }
@@ -459,10 +529,26 @@
 
     getSnapshot() {
       const deck = this.decks[this.activeIdx];
+      if (this._isPrimedOnly && this.currentTrack) {
+        const durMs = Math.max(0, Math.round(this.currentTrack.durationMs || 0));
+        const posMs = durMs > 0 ? Math.min(this.primedPositionMs, durMs) : this.primedPositionMs;
+        return {
+          track: this.currentTrack,
+          isPlaying: false,
+          positionMs: posMs,
+          durationMs: durMs,
+          volume: this.muted ? 0 : this.volume,
+          muted: this.muted,
+          crossfading: false,
+          primed: true
+        };
+      }
       const durationSec = Number.isFinite(deck.duration) && deck.duration > 0
         ? deck.duration
         : (this.currentTrack?.durationMs || 0) / 1000;
-      const positionSec = Number.isFinite(deck.currentTime) ? deck.currentTime : 0;
+      const rawPosSec = Number.isFinite(deck.currentTime) ? deck.currentTime : 0;
+      const positionSec =
+        this._pendingSeekSec > 0 && rawPosSec < 0.5 ? this._pendingSeekSec : rawPosSec;
       return {
         track: this.currentTrack,
         isPlaying: Boolean(this.currentTrack && !deck.paused && !deck.ended),
@@ -470,7 +556,8 @@
         durationMs: Math.round(durationSec * 1000),
         volume: this.muted ? 0 : this.volume,
         muted: this.muted,
-        crossfading: this.crossfading
+        crossfading: this.crossfading,
+        primed: false
       };
     }
 

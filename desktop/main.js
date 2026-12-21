@@ -68,6 +68,7 @@ function defaultSettings() {
     keepInTray: true,
     dataSaver: false,
     connectEnabled: false,
+    rightPanelCollapsed: false,
     watchedFolders: fs.existsSync(DEFAULT_MUSIC_DIR) ? [DEFAULT_MUSIC_DIR] : [],
     onboardingDone: false
   };
@@ -100,6 +101,7 @@ function defaultStore() {
       track: null,
       queue: [],
       positionMs: 0,
+      durationMs: 0,
       volume: 0.85,
       shuffle: false,
       repeat: 'off'
@@ -341,7 +343,7 @@ function registerIpcHandlers() {
     return next;
   });
 
-  ipcMain.handle('store:save', (_e, patch) => {
+  const applyStorePatch = (patch) => {
     if (!patch || typeof patch !== 'object') return storeData;
     if (patch.profile) storeData.profile = { ...storeData.profile, ...patch.profile };
     if (patch.settings) storeData.settings = { ...storeData.settings, ...patch.settings };
@@ -352,6 +354,12 @@ function registerIpcHandlers() {
     if (Array.isArray(patch.recentSearches)) storeData.recentSearches = patch.recentSearches.slice(0, 12);
     saveStore();
     return storeData;
+  };
+
+  ipcMain.handle('store:save', (_e, patch) => applyStorePatch(patch));
+  ipcMain.on('store:saveSync', (event, patch) => {
+    applyStorePatch(patch);
+    event.returnValue = true;
   });
 
   ipcMain.handle('store:resetSettings', () => {
