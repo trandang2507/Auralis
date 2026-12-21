@@ -6,9 +6,9 @@
     "downloadUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.8/Auralis-Desktop-v1.0.8-Setup.exe",
     "setupUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.8/Auralis-Desktop-v1.0.8-Setup.exe",
     "portableUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.8/Auralis-Desktop-v1.0.8-Portable.exe",
-    "sha256Setup":  "544694dec0879eecfbc33ebf99e511d0e3d9555622c986fa1ffe4e76f32c1f9b",
-    "sha256Portable":  "63c0b99386b89a54d20b0c611ea2bb6713511066ef7982a6dca2eead7915e687",
-    "sizeBytesSetup":  81410330,
-    "sizeBytesPortable":  81177554,
-    "changelog":  "• Đồng bộ MV chính thức 1:1 với nhịp âm thanh \u0026 lời bài hát: tự động dò đoạn mở đầu MV qua SponsorBlock / chênh lệch thời lượng, khóa chạy/tạm dừng, tốc độ phát và tự nhảy đúng mốc giây khi tua nhạc hoặc bấm chọn câu lời\\n• Gỡ bỏ hoàn toàn các nhãn phủ (MV chính thức / Bìa động) trên ảnh bìa để khung hình sạch đẹp tuyệt đối\\n• Thu gọn nút Hàng chờ thành biểu tượng tròn đồng bộ thẳng hàng ở góc phải dưới — chỉ trượt mở mượt chữ \u0027Hàng chờ\u0027 khi rê chuột vào hoặc khi đang bấm mở."
+    "sha256Setup":  "444b62e90d7023583002cafddb4001955021292bd524750f511483e51c72c8d9",
+    "sha256Portable":  "91e3cc910a07cd0aba74b358bb2425d7a582a2a9f3d4100cf781928dc3e8276d",
+    "sizeBytesSetup":  81413456,
+    "sizeBytesPortable":  81180669,
+    "changelog":  "â€¢ Äá»“ng bá»™ MV chÃ­nh thá»©c 1:1 vá»›i nhá»‹p Ã¢m thanh \u0026 lá»i bÃ i hÃ¡t: tá»± Ä‘á»™ng dÃ² Ä‘oáº¡n má»Ÿ Ä‘áº§u MV qua SponsorBlock / chÃªnh lá»‡ch thá»i lÆ°á»£ng, khÃ³a cháº¡y/táº¡m dá»«ng, tá»‘c Ä‘á»™ phÃ¡t vÃ  tá»± nháº£y Ä‘Ãºng má»‘c giÃ¢y khi tua nháº¡c hoáº·c báº¥m chá»n cÃ¢u lá»i\\nâ€¢ Gá»¡ bá» hoÃ n toÃ n cÃ¡c nhÃ£n phá»§ (MV chÃ­nh thá»©c / BÃ¬a Ä‘á»™ng) trÃªn áº£nh bÃ¬a Ä‘á»ƒ khung hÃ¬nh sáº¡ch Ä‘áº¹p tuyá»‡t Ä‘á»‘i\\nâ€¢ Thu gá»n nÃºt HÃ ng chá» thÃ nh biá»ƒu tÆ°á»£ng trÃ²n Ä‘á»“ng bá»™ tháº³ng hÃ ng á»Ÿ gÃ³c pháº£i dÆ°á»›i â€” chá»‰ trÆ°á»£t má»Ÿ mÆ°á»£t chá»¯ \u0027HÃ ng chá»\u0027 khi rÃª chuá»™t vÃ o hoáº·c khi Ä‘ang báº¥m má»Ÿ."
 }
