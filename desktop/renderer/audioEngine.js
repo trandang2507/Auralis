@@ -54,7 +54,7 @@
       this.currentTrack = null;
       this.standbyTrack = null;
       this.crossfading = false;
-      this.crossfadeRaf = null;
+      this.crossfadeTimer = null;
       this.crossfadeStartMs = 0;
       this.crossfadeDurationMs = 5000;
       this.silenceFrames = 0;
@@ -213,17 +213,24 @@
     }
 
     cancelCrossfade() {
-      if (this.crossfadeRaf) {
-        cancelAnimationFrame(this.crossfadeRaf);
-        this.crossfadeRaf = null;
+      if (this.crossfadeTimer) {
+        clearTimeout(this.crossfadeTimer);
+        this.crossfadeTimer = null;
       }
+      const now = this.ctx ? this.ctx.currentTime : 0;
       if (this.crossfading) {
         const standby = 1 - this.activeIdx;
         this.decks[standby].pause();
         this.decks[standby].removeAttribute('src');
         this.decks[standby].load();
-        if (this.deckGains[this.activeIdx]) this.deckGains[this.activeIdx].gain.value = 1;
-        if (this.deckGains[standby]) this.deckGains[standby].gain.value = 0;
+        if (this.deckGains[this.activeIdx] && this.ctx) {
+          this.deckGains[this.activeIdx].gain.cancelScheduledValues(now);
+          this.deckGains[this.activeIdx].gain.setValueAtTime(1, now);
+        }
+        if (this.deckGains[standby] && this.ctx) {
+          this.deckGains[standby].gain.cancelScheduledValues(now);
+          this.deckGains[standby].gain.setValueAtTime(0, now);
+        }
         this.crossfading = false;
         this.standbyTrack = null;
       }
@@ -233,6 +240,9 @@
       if (!track) return;
       this.ensureGraph();
       this.cancelCrossfade();
+      if (this.ctx && this.ctx.state === 'suspended') {
+        await this.ctx.resume().catch(() => {});
+      }
 
       this.currentTrack = track;
       this.standbyTrack = null;
@@ -244,8 +254,15 @@
       standby.removeAttribute('src');
       standby.load();
 
-      if (this.deckGains[this.activeIdx]) this.deckGains[this.activeIdx].gain.value = 1;
-      if (this.deckGains[1 - this.activeIdx]) this.deckGains[1 - this.activeIdx].gain.value = 0;
+      const now = this.ctx ? this.ctx.currentTime : 0;
+      if (this.deckGains[this.activeIdx] && this.ctx) {
+        this.deckGains[this.activeIdx].gain.cancelScheduledValues(now);
+        this.deckGains[this.activeIdx].gain.setValueAtTime(1, now);
+      }
+      if (this.deckGains[1 - this.activeIdx] && this.ctx) {
+        this.deckGains[1 - this.activeIdx].gain.cancelScheduledValues(now);
+        this.deckGains[1 - this.activeIdx].gain.setValueAtTime(0, now);
+      }
 
       this.cb.onLoadingChange?.(true);
       deck.src = this.buildStreamUrl(track);
@@ -276,18 +293,28 @@
     _beginCrossfade() {
       if (this.crossfading || !this.standbyTrack) return;
       this.ensureGraph();
+      if (this.ctx && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
 
       const fromIdx = this.activeIdx;
       const toIdx = 1 - this.activeIdx;
       const toDeck = this.decks[toIdx];
       const targetTrack = this.standbyTrack;
+      const now = this.ctx ? this.ctx.currentTime : 0;
 
       if (this.crossfadeMode === 'gapless') {
         toDeck.currentTime = 0;
         toDeck.play().catch(() => {});
         this.decks[fromIdx].pause();
-        if (this.deckGains[fromIdx]) this.deckGains[fromIdx].gain.value = 0;
-        if (this.deckGains[toIdx]) this.deckGains[toIdx].gain.value = 1;
+        if (this.deckGains[fromIdx] && this.ctx) {
+          this.deckGains[fromIdx].gain.cancelScheduledValues(now);
+          this.deckGains[fromIdx].gain.setValueAtTime(0, now);
+        }
+        if (this.deckGains[toIdx] && this.ctx) {
+          this.deckGains[toIdx].gain.cancelScheduledValues(now);
+          this.deckGains[toIdx].gain.setValueAtTime(1, now);
+        }
         this.activeIdx = toIdx;
         this.currentTrack = targetTrack;
         this.standbyTrack = null;
@@ -297,41 +324,60 @@
         return;
       }
 
+      // Schedule equal-power gain ramps directly on the Web Audio C++ hardware thread
+      // (immune to Chromium background window / System Tray / occluded-tab rAF throttling!)
       this.crossfading = true;
-      this.crossfadeDurationMs = this.crossfadeSec * 1000;
+      const durSec = Math.max(0.5, this.crossfadeSec);
+      this.crossfadeDurationMs = Math.round(durSec * 1000);
       this.crossfadeStartMs = performance.now();
 
-      if (this.deckGains[toIdx]) this.deckGains[toIdx].gain.value = 0.001;
+      const steps = 64;
+      const outCurve = new Float32Array(steps);
+      const inCurve = new Float32Array(steps);
+      for (let i = 0; i < steps; i++) {
+        const { outGain, inGain } = equalPowerGains(i / (steps - 1));
+        outCurve[i] = outGain;
+        inCurve[i] = inGain;
+      }
+
+      const fromGain = this.deckGains[fromIdx]?.gain;
+      const toGain = this.deckGains[toIdx]?.gain;
+      if (fromGain && toGain && this.ctx) {
+        fromGain.cancelScheduledValues(now);
+        toGain.cancelScheduledValues(now);
+        fromGain.setValueAtTime(1, now);
+        toGain.setValueAtTime(0.001, now);
+        fromGain.setValueCurveAtTime(outCurve, now, durSec);
+        toGain.setValueCurveAtTime(inCurve, now, durSec);
+      }
+
       toDeck.currentTime = 0;
       toDeck.play().catch(() => {});
 
-      const step = () => {
+      // Switch visible UI/SMTC & commit deck cleanly via unthrottled timer when ramp ends
+      this.crossfadeTimer = setTimeout(() => {
         if (!this.crossfading) return;
-        const elapsed = performance.now() - this.crossfadeStartMs;
-        const t = Math.min(1, elapsed / this.crossfadeDurationMs);
-        const { outGain, inGain } = equalPowerGains(t);
-        if (this.deckGains[fromIdx]) this.deckGains[fromIdx].gain.value = outGain;
-        if (this.deckGains[toIdx]) this.deckGains[toIdx].gain.value = inGain;
-
-        if (t >= 1) {
-          this.decks[fromIdx].pause();
-          this.decks[fromIdx].removeAttribute('src');
-          this.decks[fromIdx].load();
-          if (this.deckGains[fromIdx]) this.deckGains[fromIdx].gain.value = 0;
-          if (this.deckGains[toIdx]) this.deckGains[toIdx].gain.value = 1;
-          this.activeIdx = toIdx;
-          this.currentTrack = targetTrack;
-          this.standbyTrack = null;
-          this.crossfading = false;
-          this.crossfadeRaf = null;
-          this._updateMediaSession(targetTrack);
-          this.cb.onCrossfadeCommitted?.(targetTrack);
-          this.cb.onStateChange?.(this.getSnapshot());
-        } else {
-          this.crossfadeRaf = requestAnimationFrame(step);
+        const doneAt = this.ctx ? this.ctx.currentTime : 0;
+        this.decks[fromIdx].pause();
+        this.decks[fromIdx].removeAttribute('src');
+        this.decks[fromIdx].load();
+        if (fromGain && this.ctx) {
+          fromGain.cancelScheduledValues(doneAt);
+          fromGain.setValueAtTime(0, doneAt);
         }
-      };
-      this.crossfadeRaf = requestAnimationFrame(step);
+        if (toGain && this.ctx) {
+          toGain.cancelScheduledValues(doneAt);
+          toGain.setValueAtTime(1, doneAt);
+        }
+        this.activeIdx = toIdx;
+        this.currentTrack = targetTrack;
+        this.standbyTrack = null;
+        this.crossfading = false;
+        this.crossfadeTimer = null;
+        this._updateMediaSession(targetTrack);
+        this.cb.onCrossfadeCommitted?.(targetTrack);
+        this.cb.onStateChange?.(this.getSnapshot());
+      }, this.crossfadeDurationMs + 60);
     }
 
     togglePlay() {

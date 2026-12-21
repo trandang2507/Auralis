@@ -240,6 +240,17 @@ test('UI strictly excludes Community (Cộng đồng) and License (Giấy phép)
   assert.equal(/Giấy phép/i.test(js), false);
 });
 
+test('Background playback anti-throttling & hardware-clock crossfade guards are active', () => {
+  const mainJs = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  const audioJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'audioEngine.js'), 'utf8');
+  assert.match(mainJs, /backgroundThrottling:\s*false/);
+  assert.match(mainJs, /disable-background-timer-throttling/);
+  assert.match(mainJs, /disable-renderer-backgrounding/);
+  assert.match(mainJs, /disable-backgrounding-occluded-windows/);
+  assert.match(audioJs, /setValueCurveAtTime/);
+  assert.equal(/requestAnimationFrame/.test(audioJs), false, 'audioEngine must NEVER depend on rAF (freezes in background)');
+});
+
 test('Live YouTube Music search and audio stream resolution succeed', async () => {
   const ytm = new YouTubeMusicClient();
   const tracks = await ytm.searchSongs('Sơn Tùng M-TP Chúng Ta Của Hiện Tại', 5);

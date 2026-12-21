@@ -26,6 +26,12 @@ const { scanFoldersRecursive } = require('./services/localMusic');
 const { AuralisConnectServer } = require('./services/connectServer');
 const { checkDesktopUpdate } = require('./services/desktopUpdater');
 
+// Prevent Chromium from throttling audio timers, Web Audio ramps, or track transitions when minimized/occluded
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock && !process.argv.some((a) => a.startsWith('--capture-screenshot='))) {
   app.quit();
@@ -252,7 +258,8 @@ async function createMainWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      sandbox: false,
+      backgroundThrottling: false
     }
   });
 

@@ -1,14 +1,14 @@
 {
-    "latestVersion":  "1.0.2",
-    "minSupportedVersion":  "1.0.2",
+    "latestVersion":  "1.0.3",
+    "minSupportedVersion":  "1.0.3",
     "forceUpdateWhenOnline":  false,
-    "releaseTag":  "desktop-v1.0.2",
-    "downloadUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.2/Auralis-Desktop-v1.0.2-Setup.exe",
-    "setupUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.2/Auralis-Desktop-v1.0.2-Setup.exe",
-    "portableUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.2/Auralis-Desktop-v1.0.2-Portable.exe",
-    "sha256Setup":  "283892ca6ec77064918946c18e1a26dd0c3042858a13f263c8d99dfe8c5ff834",
-    "sha256Portable":  "fce3edd49adb40484c37e3bdd9a3f54eef1f3cd0345e78977d93a89fdda1f57b",
-    "sizeBytesSetup":  81404258,
-    "sizeBytesPortable":  81171482,
-    "changelog":  "• Thiết kế lại đột phá màn hình Đang phát Toàn màn hình (Spatial Cinema Stage): bỏ hoàn toàn khung thanh trên/dưới thô cứng, thay bằng nền lỏng chiết xuất màu động, bìa đĩa nổi 3D nghiêng theo chuột với hào quang phản ứng theo bass \u0026 phản chiếu đáy, thanh tua gợn sóng tích hợp ngay dưới bìa, lời bài hát cỡ lớn mờ chiều sâu tràn dọc 100%, chuyển mượt giữa Lời / Sóng âm FFT / Hàng chờ\\n• Giữ trọn bộ sửa lỗi xác thực MV chính chủ nghiêm ngặt từ v1.0.1 (không bao giờ ghép nhầm cover/rock/remix)."
+    "releaseTag":  "desktop-v1.0.3",
+    "downloadUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.3/Auralis-Desktop-v1.0.3-Setup.exe",
+    "setupUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.3/Auralis-Desktop-v1.0.3-Setup.exe",
+    "portableUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.3/Auralis-Desktop-v1.0.3-Portable.exe",
+    "sha256Setup":  "1ec747a793c73a0c8a468d56e2f6a918e9684c0b3d4e18b7758cd0382fa78350",
+    "sha256Portable":  "41389d9def8004a92d1fcdc54d2f581382e2ad5571b11e1c6510e5353e3fdb7a",
+    "sizeBytesSetup":  81400405,
+    "sizeBytesPortable":  81167596,
+    "changelog":  "• Sửa triệt để lỗi mất tiếng khi tự chuyển bài lúc cửa sổ đang ẩn / thu gọn / chạy sau trình duyệt: tắt hoàn toàn backgroundThrottling \u0026 gắn cờ chống ngủ nền cho Chromium, đồng thời chuyển toàn bộ đường cong hòa âm Equal-Power Crossfade sang chạy trực tiếp trên luồng phần cứng Web Audio (setValueCurveAtTime), không còn phụ thuộc requestAnimationFrame\\n• Tích hợp sẵn giao diện Toàn màn hình Điện ảnh đột phá (v1.0.2) và bộ xác thực MV chính chủ nghiêm ngặt (v1.0.1)."
 }
