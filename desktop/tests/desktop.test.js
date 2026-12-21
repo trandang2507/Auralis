@@ -297,6 +297,8 @@ test('Zero-jank 60fps spring lyric physics and ResizeObserver canvas caching are
   assert.match(css, /\.cinema-overlay\.is-open/);
   assert.match(css, /\.cinema-overlay\.is-closing/);
   assert.match(css, /--spring-bounce:/);
+  assert.match(appJs, /function drawAudioSpectrumSeekbar/);
+  assert.match(appJs, /seekBins:\s*new Float32Array/);
 });
 
 test('Recommendation engine filters beat/karaoke junk, counts only true >=75% listens, and blends genre radio + most-listened', () => {

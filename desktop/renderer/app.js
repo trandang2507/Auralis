@@ -147,6 +147,7 @@
       : null;
 
   const smoothState = {
+    seekBins: new Float32Array(48),
     stageBins: new Float32Array(28),
     vizBins: new Float32Array(44),
     eqBins: new Float32Array(36),
@@ -2225,7 +2226,90 @@
     });
   }
 
-  /* ---- 60–120fps Master Visual Loop: Spring Lyrics + Smooth Wave + Liquid FFT + 3D Tilt ---- */
+  /* ---- Live Audio-Reactive Bar Waveform Seekbar Renderer ---- */
+  function drawAudioSpectrumSeekbar(ctx, opts) {
+    const {
+      w,
+      h,
+      ratio,
+      bins,
+      bassEnergy,
+      wavePhase,
+      isPlaying,
+      springsOn,
+      activeColor,
+      trackColor,
+      thumbColor,
+      barW = 3.2,
+      gap = 2.6,
+      padX = 6,
+      thumbRadius = 5.2
+    } = opts;
+
+    const cy = h / 2;
+    const splitX = Math.max(padX, Math.min(w - padX, padX + ratio * (w - padX * 2)));
+    ctx.clearRect(0, 0, w, h);
+
+    // 1. Calm translucent track line for the unplayed portion ahead of the playhead
+    if (splitX < w - padX - 2) {
+      ctx.beginPath();
+      ctx.moveTo(splitX + 2, cy);
+      ctx.lineTo(w - padX, cy);
+      ctx.strokeStyle = trackColor;
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
+
+    // 2. Played portion vibrates as live rounded audio spectrum bars synced to Web Audio FFT
+    const pitch = barW + gap;
+    const playedWidth = Math.max(0, splitX - padX - 3);
+    const playedBars = Math.floor(playedWidth / pitch);
+    const minH = 3.4;
+    const maxH = Math.max(10, h - 4);
+    const usableBins = Math.min(28, bins ? bins.length : 0);
+
+    if (playedBars >= 1) {
+      ctx.fillStyle = activeColor;
+      for (let i = 0; i < playedBars; i++) {
+        const bx = padX + i * pitch;
+        let energy = 0;
+        if (springsOn && usableBins > 1) {
+          // Spread musical low->mid->treble spectrum smoothly across the played span
+          // (smoothly settles to calm resting capsules when paused via smoothState.seekBins decay!)
+          const norm = playedBars > 1 ? i / (playedBars - 1) : 0;
+          const pos = norm * (usableBins - 1);
+          const lo = Math.floor(pos);
+          const hi = Math.min(usableBins - 1, lo + 1);
+          const frac = pos - lo;
+          const spec = bins[lo] + (bins[hi] - bins[lo]) * frac;
+          // Blend subtle live bass-driven ripple so bars near the playhead pulse vividly on beats too
+          const ripple = bassEnergy * (0.45 + 0.55 * Math.sin(i * 0.58 - wavePhase * 1.15));
+          energy = Math.max(0, Math.min(1, spec * 0.86 + Math.max(0, ripple) * 0.28));
+        }
+        const barH = Math.min(maxH, minH + Math.pow(energy, 0.82) * (maxH - minH));
+        ctx.beginPath();
+        ctx.roundRect(bx, cy - barH / 2, barW, barH, barW / 2);
+        ctx.fill();
+      }
+    } else if (splitX > padX + 1) {
+      ctx.beginPath();
+      ctx.moveTo(padX, cy);
+      ctx.lineTo(splitX, cy);
+      ctx.strokeStyle = activeColor;
+      ctx.lineWidth = 3.4;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
+
+    // 3. Crisp playhead thumb
+    ctx.beginPath();
+    ctx.arc(splitX, cy, thumbRadius, 0, Math.PI * 2);
+    ctx.fillStyle = thumbColor;
+    ctx.fill();
+  }
+
+  /* ---- 60–120fps Master Visual Loop: Spring Lyrics + Live Spectrum Seekbar + Liquid FFT + 3D Tilt ---- */
   function startVisualLoop() {
     const waveCanvas = $('#waveSeekCanvas');
     const waveCtx = waveCanvas.getContext('2d');
@@ -2252,8 +2336,8 @@
       const accent = state.accentColor || 'rgb(120, 176, 255)';
       const isLight = state.store?.settings?.themeMode === 'light';
       const springsOn = Boolean(state.store?.settings?.motionSprings);
-      const attack = 1 - Math.exp(-24 * dt);
-      const release = 1 - Math.exp(-8.5 * dt);
+      const attack = 1 - Math.exp(-26 * dt);
+      const release = 1 - Math.exp(-9.0 * dt);
 
       // 0. Frame-accurate lyric highlighting + Critically-damped Spring Scroll step
       if (snap.isPlaying && state.lyrics.hasSynced) {
@@ -2261,37 +2345,41 @@
       }
       lyricScrollers.forEach((sc) => sc.step(dt));
 
-      // 1. Squiggly-wave seekbar (dt-normalized, zero-reflow HiDPI)
-      const { w: ww, h: wh, dpr: wdpr } = syncCanvasSize(waveCanvas);
-      waveCtx.setTransform(wdpr, 0, 0, wdpr, 0, 0);
-      const cy = wh / 2;
-      const splitX = Math.max(6, Math.min(ww - 6, ratio * ww));
+      // Sample live Web Audio FFT spectrum once per frame and smooth with liquid attack/release LERP
+      const rawSeekBins = engine && snap.isPlaying ? engine.getSpectrumBins(48) : null;
+      for (let i = 0; i < smoothState.seekBins.length; i++) {
+        const target = rawSeekBins ? rawSeekBins[i] || 0 : 0;
+        const prev = smoothState.seekBins[i];
+        smoothState.seekBins[i] = prev + (target - prev) * (target > prev ? attack : release);
+      }
+      const liveBass =
+        (smoothState.seekBins[0] +
+          smoothState.seekBins[1] +
+          smoothState.seekBins[2] +
+          smoothState.seekBins[3]) /
+        4;
       if (snap.isPlaying) state.wavePhase += dt * 8.4;
 
-      waveCtx.clearRect(0, 0, ww, wh);
-      waveCtx.beginPath();
-      waveCtx.moveTo(splitX, cy);
-      waveCtx.lineTo(ww - 6, cy);
-      waveCtx.strokeStyle = isLight ? 'rgba(15,22,42,0.16)' : 'rgba(255,255,255,0.18)';
-      waveCtx.lineWidth = 3;
-      waveCtx.lineCap = 'round';
-      waveCtx.stroke();
-
-      const amp = snap.isPlaying && springsOn ? 3.2 : 0;
-      waveCtx.beginPath();
-      for (let x = 6; x <= splitX; x += 2) {
-        const y = cy + Math.sin(x * 0.085 - state.wavePhase) * amp;
-        if (x === 6) waveCtx.moveTo(x, y);
-        else waveCtx.lineTo(x, y);
-      }
-      waveCtx.strokeStyle = accent;
-      waveCtx.lineWidth = 3.2;
-      waveCtx.stroke();
-
-      waveCtx.beginPath();
-      waveCtx.arc(splitX, cy, 5, 0, Math.PI * 2);
-      waveCtx.fillStyle = isLight ? '#111520' : '#ffffff';
-      waveCtx.fill();
+      // 1. Bottom Dock Audio-Reactive Spectrum Seekbar (played section vibrates like live frequency bars!)
+      const { w: ww, h: wh, dpr: wdpr } = syncCanvasSize(waveCanvas);
+      waveCtx.setTransform(wdpr, 0, 0, wdpr, 0, 0);
+      drawAudioSpectrumSeekbar(waveCtx, {
+        w: ww,
+        h: wh,
+        ratio,
+        bins: smoothState.seekBins,
+        bassEnergy: liveBass,
+        wavePhase: state.wavePhase,
+        isPlaying: snap.isPlaying,
+        springsOn,
+        activeColor: accent,
+        trackColor: isLight ? 'rgba(15,22,42,0.16)' : 'rgba(255,255,255,0.18)',
+        thumbColor: isLight ? '#111520' : '#ffffff',
+        barW: 3.2,
+        gap: 2.6,
+        padX: 6,
+        thumbRadius: 5.2
+      });
 
       // 2. Right Stage Live FFT Spectrum (only when visible, liquid LERP smoothing)
       const stageVisible =
@@ -2332,35 +2420,30 @@
         drawEqCanvas();
       }
 
-      // 4. Breakthrough Cinema Living Seekbar, Smoothed Bass Halo, Liquid 3D Tilt & Mirror Spectrum
+      // 4. Breakthrough Cinema Living Spectrum Seekbar, Smoothed Bass Halo, Liquid 3D Tilt & Mirror Spectrum
       if (cinemaOpen) {
-        // 4a. Inline Cinema Squiggly Wave Seekbar
+        // 4a. Inline Cinema Audio-Reactive Frequency Bar Seekbar
         if (cinWave) {
           const { w: cw, h: ch, dpr: cdpr } = syncCanvasSize(cinWave);
           const cctx = cinWave.getContext('2d');
           cctx.setTransform(cdpr, 0, 0, cdpr, 0, 0);
-          const ccy = ch / 2;
-          const cSplit = Math.max(4, Math.min(cw - 4, ratio * cw));
-          cctx.clearRect(0, 0, cw, ch);
-
-          cctx.beginPath();
-          cctx.moveTo(cSplit, ccy);
-          cctx.lineTo(cw - 4, ccy);
-          cctx.strokeStyle = 'rgba(255,255,255,0.24)';
-          cctx.lineWidth = 4;
-          cctx.lineCap = 'round';
-          cctx.stroke();
-
-          const cAmp = snap.isPlaying && springsOn ? 2.6 : 0;
-          cctx.beginPath();
-          for (let x = 4; x <= cSplit; x += 2) {
-            const y = ccy + Math.sin(x * 0.085 - state.wavePhase) * cAmp;
-            if (x === 4) cctx.moveTo(x, y);
-            else cctx.lineTo(x, y);
-          }
-          cctx.strokeStyle = '#ffffff';
-          cctx.lineWidth = 4;
-          cctx.stroke();
+          drawAudioSpectrumSeekbar(cctx, {
+            w: cw,
+            h: ch,
+            ratio,
+            bins: smoothState.seekBins,
+            bassEnergy: liveBass,
+            wavePhase: state.wavePhase,
+            isPlaying: snap.isPlaying,
+            springsOn,
+            activeColor: '#ffffff',
+            trackColor: 'rgba(255,255,255,0.24)',
+            thumbColor: '#ffffff',
+            barW: 3.0,
+            gap: 2.5,
+            padX: 5,
+            thumbRadius: 4.8
+          });
         }
 
         // 4b. Liquid-Smoothed Bass-Reactive Acoustic Halo

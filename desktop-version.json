@@ -1,14 +1,14 @@
 {
-    "latestVersion":  "1.0.6",
-    "minSupportedVersion":  "1.0.6",
+    "latestVersion":  "1.0.7",
+    "minSupportedVersion":  "1.0.7",
     "forceUpdateWhenOnline":  false,
-    "releaseTag":  "desktop-v1.0.6",
-    "downloadUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.6/Auralis-Desktop-v1.0.6-Setup.exe",
-    "setupUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.6/Auralis-Desktop-v1.0.6-Setup.exe",
-    "portableUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.6/Auralis-Desktop-v1.0.6-Portable.exe",
-    "sha256Setup":  "3d96e884e65470f60821d6bcf0523c97edad1af82ba93ece0e34008e4fe73a5a",
-    "sha256Portable":  "f8613e418b753ad62daa57e83da03e491cd3f2b3ee43dfdacef9c2eda3c1236e",
-    "sizeBytesSetup":  81410752,
-    "sizeBytesPortable":  81177970,
-    "changelog":  "• Sửa triệt để hàng chờ khi tìm bài hát: bấm 1 bài từ Tìm kiếm / Khám phá chỉ phát bài đó và tự tạo hàng chờ đề xuất thông minh theo đúng thể loại/giai điệu bài đang nghe (YouTube Music Radio) pha trộn cùng các bài bạn thực sự hay nghe, lọc sạch beat/karaoke/cover rác\\n• Bộ đếm Hay nghe chuẩn thực tế: chỉ tính 1 lượt khi bạn nghe trọn \u003e= 75% thời lượng bài hát (bấm nhầm hoặc bỏ qua sớm \u003c 25s không bao giờ tính là hay nghe và bị hạ ưu tiên đề xuất), bổ sung mục Hay nghe trong Thư viện."
+    "releaseTag":  "desktop-v1.0.7",
+    "downloadUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.7/Auralis-Desktop-v1.0.7-Setup.exe",
+    "setupUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.7/Auralis-Desktop-v1.0.7-Setup.exe",
+    "portableUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.7/Auralis-Desktop-v1.0.7-Portable.exe",
+    "sha256Setup":  "f056732c73460eb7e7b91f37a0d1854329db737721397aee402e7e528bc7447d",
+    "sha256Portable":  "ae6d9be5f09a587090c21a79a73471ee2e806c726f19286395c60e6820c15fef",
+    "sizeBytesSetup":  81413397,
+    "sizeBytesPortable":  81180617,
+    "changelog":  "• Thanh tiến độ phần đã phát chuyển thành dải cột âm thanh sống (Live FFT Spectrum Bars) rung trực tiếp theo nhịp bass/giọng hát thực của bài nhạc — áp dụng trên cả thanh phát nhạc dưới cùng và giao diện Toàn màn hình Điện ảnh, tự hạ êm về vạch nghỉ khi tạm dừng."
 }
