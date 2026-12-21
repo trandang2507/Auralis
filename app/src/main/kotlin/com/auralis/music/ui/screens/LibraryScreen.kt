@@ -92,6 +92,7 @@ fun LibraryScreen(
     localTracks: List<Track>,
     downloads: List<Track>,
     history: List<Track>,
+    mostListened: List<Track> = emptyList(),
     profilePicPath: String,
     hasAudioPermission: Boolean,
     isScanningLocal: Boolean,
@@ -110,6 +111,7 @@ fun LibraryScreen(
     onCreatePlaylist: (String) -> Unit,
     onDeletePlaylist: (Long) -> Unit,
     onPlayTracks: (List<Track>, Int) -> Unit,
+    onPlayTrackRadio: (Track) -> Unit = { onPlayTracks(listOf(it), 0) },
     onTrackMore: (Track) -> Unit
 ) {
     val ext = LocalAuralisColors.current
@@ -131,7 +133,8 @@ fun LibraryScreen(
         "Playlist (${playlists.size})",
         "Trên máy (${localTracks.size})",
         "Đã tải (${downloads.size})",
-        "Lịch sử"
+        "Lịch sử",
+        "Hay nghe (${mostListened.size})"
     )
 
     if (openedPlaylist != null) {
@@ -489,7 +492,7 @@ fun LibraryScreen(
                 }
             }
 
-            else -> {
+            4 -> {
                 val list = history.applyFilter()
                 if (list.isEmpty()) {
                     item {
@@ -499,7 +502,38 @@ fun LibraryScreen(
                         )
                     }
                 } else {
-                    itemsIndexed(list, key = { _, t -> "hist_${t.id}" }) { idx, track ->
+                    itemsIndexed(list, key = { _, t -> "hist_${t.id}" }) { _, track ->
+                        TrackRowItem(
+                            track = track,
+                            isActive = track.id == activeTrackId,
+                            isPlaying = isPlaying,
+                            downloadProgress = activeDownloads[track.id],
+                            onClick = { onPlayTrackRadio(track) },
+                            onMoreClick = { onTrackMore(track) },
+                            modifier = Modifier.padding(horizontal = 10.dp)
+                        )
+                    }
+                }
+            }
+
+            else -> {
+                val list = mostListened.applyFilter()
+                if (list.isEmpty()) {
+                    item {
+                        EmptyLibraryCard(
+                            title = "Chưa có bài hát Hay nghe",
+                            subtitle = "Chỉ những bài bạn nghe trọn từ 75% thời lượng trở lên mới được tính vào Hay nghe."
+                        )
+                    }
+                } else {
+                    item {
+                        PlayShuffleActionBar(
+                            onPlayAll = { onPlayTracks(list, 0) },
+                            onShuffleAll = { onPlayTracks(list.shuffled(), 0) },
+                            modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp)
+                        )
+                    }
+                    itemsIndexed(list, key = { _, t -> "top_${t.id}" }) { idx, track ->
                         TrackRowItem(
                             track = track,
                             isActive = track.id == activeTrackId,

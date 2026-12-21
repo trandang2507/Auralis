@@ -87,6 +87,7 @@ fun HomeScreen(
     userName: String,
     sections: List<HomeSection>,
     history: List<Track>,
+    mostListened: List<Track> = emptyList(),
     localTracks: List<Track>,
     isLoading: Boolean,
     selectedMood: MoodFilter,
@@ -102,6 +103,7 @@ fun HomeScreen(
     onToggleTheme: () -> Unit,
     onOpenSearch: () -> Unit,
     onPlayTracks: (List<Track>, Int) -> Unit,
+    onPlayTrackRadio: (Track) -> Unit = { onPlayTracks(listOf(it), 0) },
     onTrackMore: (Track) -> Unit
 ) {
     val ext = LocalAuralisColors.current
@@ -120,9 +122,10 @@ fun HomeScreen(
         sections.flatMap { it.tracks }.distinctBy { it.id }.take(5)
     }
 
-    // 3x3 Speed Dial square tiles (Recently Played or Instant Picks)
-    val speedDialSource = remember(history, sections, selectedMood) {
+    // 3x3 Speed Dial square tiles: prefer genuinely most-completed songs, then recent history, then instant picks
+    val speedDialSource = remember(mostListened, history, sections, selectedMood) {
         if (selectedMood.id != "all") emptyList()
+        else if (mostListened.size >= 3) mostListened.take(6)
         else if (history.size >= 3) history.take(6)
         else sections.flatMap { it.tracks }.distinctBy { it.id }.drop(1).take(6)
     }
@@ -143,7 +146,7 @@ fun HomeScreen(
                     resolveHeroBanner = resolveHeroBanner,
                     onPlayHero = { idx ->
                         haptics.trigger(HapticCue.PLAY)
-                        onPlayTracks(heroTracks, idx)
+                        heroTracks.getOrNull(idx)?.let { onPlayTrackRadio(it) }
                     },
                     onOpenSearch = {
                         haptics.trigger(HapticCue.TAP)
@@ -224,7 +227,11 @@ fun HomeScreen(
                         .padding(horizontal = 20.dp, vertical = 10.dp)
                 ) {
                     Text(
-                        text = if (history.size >= 3) "NGHE TIẾP GẦN ĐÂY" else "CHỌN NHANH",
+                        text = when {
+                            mostListened.size >= 3 -> "HAY NGHE NHẤT"
+                            history.size >= 3 -> "NGHE TIẾP GẦN ĐÂY"
+                            else -> "CHỌN NHANH"
+                        },
                         style = MaterialTheme.typography.labelSmall.copy(
                             letterSpacing = 0.08.em,
                             fontWeight = FontWeight.Bold
@@ -233,7 +240,11 @@ fun HomeScreen(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = if (history.size >= 3) "Quay lại giai điệu quen" else "Mở ngay trong một chạm",
+                        text = when {
+                            mostListened.size >= 3 -> "Bài bạn nghe trọn nhiều nhất"
+                            history.size >= 3 -> "Quay lại giai điệu quen"
+                            else -> "Mở ngay trong một chạm"
+                        },
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onBackground
                     )
@@ -244,15 +255,13 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             rowTracks.forEach { tr ->
-                                val targetList = if (history.size >= 3) history else speedDialSource
-                                val idx = targetList.indexOfFirst { it.id == tr.id }.coerceAtLeast(0)
                                 SpeedDialSquareTile(
                                     track = tr,
                                     isActive = tr.id == activeTrackId,
                                     isPlaying = isPlaying,
                                     onClick = {
                                         haptics.trigger(HapticCue.PLAY)
-                                        onPlayTracks(targetList, idx)
+                                        onPlayTrackRadio(tr)
                                     },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -343,7 +352,7 @@ fun HomeScreen(
                                     isPlaying = isPlaying,
                                     onClick = {
                                         haptics.trigger(HapticCue.PLAY)
-                                        onPlayTracks(section.tracks, idx)
+                                        onPlayTrackRadio(track)
                                     },
                                     onMoreClick = { onTrackMore(track) }
                                 )
@@ -362,7 +371,7 @@ fun HomeScreen(
                             downloadProgress = activeDownloads[track.id],
                             onClick = {
                                 haptics.trigger(HapticCue.PLAY)
-                                onPlayTracks(section.tracks, idx)
+                                onPlayTrackRadio(track)
                             },
                             onMoreClick = { onTrackMore(track) },
                             modifier = Modifier.padding(horizontal = 8.dp)

@@ -22,6 +22,10 @@ contextBridge.exposeInMainWorld('auralis', {
     search: (query) => ipcRenderer.invoke('ytm:search', query),
     related: (videoId) => ipcRenderer.invoke('ytm:related', videoId)
   },
+  radio: {
+    buildQueue: (seedTrack, existingIds = [], recentIds = []) =>
+      ipcRenderer.invoke('radio:buildQueue', seedTrack, existingIds, recentIds)
+  },
   banner: {
     resolve: (track, preferTall = false) => ipcRenderer.invoke('banner:resolve', track, preferTall)
   },

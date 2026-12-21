@@ -219,6 +219,7 @@
     if (patch.favorites) state.store.favorites = patch.favorites;
     if (patch.playlists) state.store.playlists = patch.playlists;
     if (patch.history) state.store.history = patch.history;
+    if (patch.playStats) state.store.playStats = patch.playStats;
     if (patch.recentSearches) state.store.recentSearches = patch.recentSearches;
     if (patch.lastSession) state.store.lastSession = { ...state.store.lastSession, ...patch.lastSession };
 
@@ -230,6 +231,7 @@
         favorites: state.store.favorites,
         playlists: state.store.playlists,
         history: state.store.history,
+        playStats: state.store.playStats || {},
         recentSearches: state.store.recentSearches,
         lastSession: state.store.lastSession
       });
@@ -279,6 +281,7 @@
           favorites: state.store.favorites,
           playlists: state.store.playlists,
           history: state.store.history,
+          playStats: state.store.playStats || {},
           recentSearches: state.store.recentSearches,
           lastSession: state.store.lastSession
         });
@@ -470,35 +473,188 @@
     });
   }
 
+  /* ---- True-Completion Listening Tracker & Smart Radio Queue ---- */
+  let listenTracker = {
+    trackId: null,
+    track: null,
+    accumulatedMs: 0,
+    lastPosMs: -1,
+    durationMs: 0,
+    completedAwarded: false
+  };
+  let radioFetchNonce = 0;
+
+  function ensurePlayStatsMap() {
+    if (!state.store) return {};
+    if (!state.store.playStats || typeof state.store.playStats !== 'object') {
+      state.store.playStats = {};
+    }
+    return state.store.playStats;
+  }
+
+  function recordCompletedListen(track, listenedMs) {
+    if (!track || !track.id || !state.store) return;
+    const stats = ensurePlayStatsMap();
+    const prev = stats[track.id] || {
+      track,
+      completedCount: 0,
+      totalListenMs: 0,
+      lastCompletedAt: 0,
+      quickSkipCount: 0
+    };
+    stats[track.id] = {
+      track: { ...track, durationMs: Math.max(track.durationMs || 0, listenTracker.durationMs || 0) },
+      completedCount: (prev.completedCount || 0) + 1,
+      totalListenMs: (prev.totalListenMs || 0) + Math.max(0, Math.round(listenedMs)),
+      lastCompletedAt: Date.now(),
+      quickSkipCount: prev.quickSkipCount || 0
+    };
+    scheduleSave({ playStats: stats });
+    if (state.activeView === 'library' && state.activeLibTab === 'most-played') {
+      renderLibrary();
+    }
+  }
+
+  function finalizeListenSession(reachedNaturalEnd = false) {
+    const lt = listenTracker;
+    if (!lt.trackId || !lt.track || !state.store) return;
+    const acc = lt.accumulatedMs;
+    const dur = lt.durationMs || lt.track.durationMs || 0;
+
+    if (!lt.completedAwarded) {
+      const completed =
+        dur >= 20000
+          ? acc >= Math.min(dur * 0.75, 180000) || (reachedNaturalEnd && acc >= dur * 0.65)
+          : acc >= 90000;
+      if (completed) {
+        lt.completedAwarded = true;
+        recordCompletedListen(lt.track, acc);
+      } else if (acc >= 1000) {
+        const stats = ensurePlayStatsMap();
+        const prev = stats[lt.trackId] || {
+          track: lt.track,
+          completedCount: 0,
+          totalListenMs: 0,
+          lastCompletedAt: 0,
+          quickSkipCount: 0
+        };
+        const quickSkip = !reachedNaturalEnd && acc < 25000 && (!dur || acc < dur * 0.25);
+        stats[lt.trackId] = {
+          ...prev,
+          track: lt.track,
+          totalListenMs: (prev.totalListenMs || 0) + (acc >= 5000 ? Math.round(acc) : 0),
+          quickSkipCount: (prev.quickSkipCount || 0) + (quickSkip ? 1 : 0)
+        };
+        scheduleSave({ playStats: stats });
+      }
+    }
+    listenTracker = {
+      trackId: null,
+      track: null,
+      accumulatedMs: 0,
+      lastPosMs: -1,
+      durationMs: 0,
+      completedAwarded: false
+    };
+  }
+
+  function resetListenSession(track) {
+    listenTracker = {
+      trackId: track?.id || null,
+      track: track || null,
+      accumulatedMs: 0,
+      lastPosMs: -1,
+      durationMs: track?.durationMs || 0,
+      completedAwarded: false
+    };
+  }
+
+  function updateListenProgress(snap) {
+    if (!snap || !snap.track || snap.primed) return;
+    if (listenTracker.trackId !== snap.track.id) {
+      resetListenSession(snap.track);
+    }
+    if (snap.durationMs > 0) listenTracker.durationMs = snap.durationMs;
+    if (!snap.isPlaying) {
+      listenTracker.lastPosMs = -1;
+      return;
+    }
+    const pos = Math.max(0, snap.positionMs || 0);
+    if (listenTracker.lastPosMs >= 0) {
+      const delta = pos - listenTracker.lastPosMs;
+      // Only count continuous real listening (seeking forward by >2s adds 0ms!)
+      if (delta > 0 && delta <= 2000) {
+        listenTracker.accumulatedMs += delta;
+      } else if (delta < -10000 && listenTracker.completedAwarded && pos < 5000) {
+        // User replayed track from beginning after finishing -> allow next genuine completion
+        listenTracker.accumulatedMs = 0;
+        listenTracker.completedAwarded = false;
+      }
+    }
+    listenTracker.lastPosMs = pos;
+
+    if (!listenTracker.completedAwarded) {
+      const dur = listenTracker.durationMs || snap.track.durationMs || 0;
+      const threshold = dur >= 20000 ? Math.min(dur * 0.75, 180000) : 90000;
+      if (listenTracker.accumulatedMs >= threshold) {
+        listenTracker.completedAwarded = true;
+        recordCompletedListen(snap.track, listenTracker.accumulatedMs);
+      }
+    }
+  }
+
+  function extendSmartRadioQueue(seedTrack, expectedNonce = null) {
+    if (!seedTrack || !window.auralis?.radio?.buildQueue) return;
+    const existingIds = state.queue.map((t) => t.id);
+    const recentIds = (state.store?.history || []).slice(0, 4).map((t) => t.id);
+    window.auralis.radio.buildQueue(seedTrack, existingIds, recentIds).then((nextTracks) => {
+      if (expectedNonce !== null && expectedNonce !== radioFetchNonce) return;
+      if (!Array.isArray(nextTracks) || !nextTracks.length) return;
+      const existing = new Set(state.queue.map((t) => t.id));
+      const fresh = nextTracks.filter((r) => r && r.id && !existing.has(r.id));
+      if (fresh.length) {
+        state.queue.push(...fresh);
+        renderQueue();
+        persistSessionSnapshot(false);
+      }
+    }).catch(() => {});
+  }
+
+  async function playTrackWithSmartRadio(track) {
+    if (!track) return;
+    finalizeListenSession(false);
+    const nonce = ++radioFetchNonce;
+    state.queue = [track];
+    state.queueIdx = 0;
+    await engine.playTrack(track);
+    resetListenSession(track);
+    onTrackChanged(track);
+    extendSmartRadioQueue(track, nonce);
+  }
+
   async function playFromList(tracks, startIndex = 0) {
     if (!Array.isArray(tracks) || !tracks.length) return;
+    finalizeListenSession(false);
+    radioFetchNonce++;
     state.queue = [...tracks];
     state.queueIdx = Math.max(0, Math.min(startIndex, tracks.length - 1));
     await startQueueIndex(state.queueIdx);
   }
 
-  async function startQueueIndex(idx) {
+  async function startQueueIndex(idx, fromNaturalEnd = false) {
     const track = state.queue[idx];
     if (!track) return;
+    if (listenTracker.trackId && listenTracker.trackId !== track.id) {
+      finalizeListenSession(fromNaturalEnd);
+    }
     state.queueIdx = idx;
     await engine.playTrack(track);
+    resetListenSession(track);
     onTrackChanged(track);
 
-    // Fetch related tracks automatically when queue is near the end
-    if (
-      state.store.settings.autoPlay &&
-      track.source === 'YOUTUBE' &&
-      state.queue.length - idx <= 2
-    ) {
-      window.auralis.ytm.related(track.id).then((rel) => {
-        if (!Array.isArray(rel) || !rel.length) return;
-        const existing = new Set(state.queue.map((t) => t.id));
-        const fresh = rel.filter((r) => !existing.has(r.id));
-        if (fresh.length) {
-          state.queue.push(...fresh);
-          renderQueue();
-        }
-      }).catch(() => {});
+    // Extend with Smart Genre Radio + Truly Most-Listened songs when nearing the end
+    if (state.store.settings.autoPlay && state.queue.length - idx <= 2) {
+      extendSmartRadioQueue(track, null);
     }
   }
 
@@ -515,9 +671,11 @@
     return -1;
   }
 
-  function playNext() {
+  function playNext(fromNaturalEnd = false) {
+    const natural = fromNaturalEnd === true;
+    if (natural) finalizeListenSession(true);
     const nextIdx = getNextIndex();
-    if (nextIdx >= 0) startQueueIndex(nextIdx);
+    if (nextIdx >= 0) startQueueIndex(nextIdx, natural);
   }
 
   function playPrev() {
@@ -643,6 +801,9 @@
 
     // Sync active lyric line with user time offset
     syncActiveLyricAt(snap.positionMs, Boolean(snap.primed));
+
+    // Track true completed listening time (ignores quick skips & seekbar jumps)
+    updateListenProgress(snap);
 
     // Throttle LAN Connect status push (~1/s) and persist playback timestamp (~2.5s + on pause)
     const now = Date.now();
@@ -854,7 +1015,7 @@
           )
           .join('');
         $('#speedDialGrid').querySelectorAll('.dial-card').forEach((el) => {
-          el.addEventListener('click', () => playFromList(dialTracks, Number(el.dataset.didx)));
+          el.addEventListener('click', () => playTrackWithSmartRadio(dialTracks[Number(el.dataset.didx)]));
         });
       }
 
@@ -888,7 +1049,7 @@
       shelvesEl.querySelectorAll('.track-card').forEach((card) => {
         card.addEventListener('click', () => {
           const sec = state.homeSections[Number(card.dataset.sidx)];
-          if (sec) playFromList(sec.tracks, Number(card.dataset.tidx));
+          if (sec) playTrackWithSmartRadio(sec.tracks[Number(card.dataset.tidx)]);
         });
       });
     } catch {
@@ -945,7 +1106,9 @@
   }
 
   /* ---- Track Table Renderer (Search / Library / Local) ---- */
-  function renderTrackRows(container, tracks, emptyMsg) {
+  function renderTrackRows(container, tracks, emptyMsg, opts = {}) {
+    const mode = opts.mode || 'list';
+    const badgeFn = opts.badgeFn || null;
     if (!tracks || !tracks.length) {
       container.innerHTML = `<div class="empty-state">${emptyMsg}</div>`;
       return;
@@ -960,7 +1123,7 @@
           <div class="track-row-title">${escapeHtml(t.title)}</div>
           <div class="track-row-artist">${escapeHtml(t.artist)}</div>
         </div>
-        <span class="source-pill">${escapeHtml(t.formatLabel || (t.source === 'LOCAL' ? 'Tệp cục bộ' : 'Trực tuyến'))}</span>
+        <span class="source-pill">${escapeHtml(badgeFn ? badgeFn(t) : t.formatLabel || (t.source === 'LOCAL' ? 'Tệp cục bộ' : 'Trực tuyến'))}</span>
         <span class="track-row-dur">${t.durationMs ? fmtTime(t.durationMs) : '—'}</span>
         <div class="track-row-actions">
           <button class="icon-btn row-fav ${isFavorite(t.id) ? 'loved' : ''}" data-fidx="${idx}" title="Yêu thích">${isFavorite(t.id) ? '♥' : '♡'}</button>
@@ -973,14 +1136,16 @@
     container.querySelectorAll('.track-row').forEach((row) => {
       row.addEventListener('click', (e) => {
         if (e.target.closest('button')) return;
-        playFromList(tracks, Number(row.dataset.ridx));
+        const idx = Number(row.dataset.ridx);
+        if (mode === 'radio') playTrackWithSmartRadio(tracks[idx]);
+        else playFromList(tracks, idx);
       });
     });
     container.querySelectorAll('.row-fav').forEach((btn) => {
       btn.addEventListener('click', () => {
         const t = tracks[Number(btn.dataset.fidx)];
         toggleFavorite(t);
-        renderTrackRows(container, tracks, emptyMsg);
+        renderTrackRows(container, tracks, emptyMsg, opts);
       });
     });
     container.querySelectorAll('.row-add').forEach((btn) => {
@@ -1020,7 +1185,7 @@
     const remoteHits = await window.auralis.ytm.search(q).catch(() => []);
     state.searchResults = [...localHits, ...remoteHits];
     $('#searchStatus').textContent = `Tìm thấy ${state.searchResults.length} bài hát cho "${q}"`;
-    renderTrackRows($('#searchResults'), state.searchResults, 'Không tìm thấy bài hát phù hợp.');
+    renderTrackRows($('#searchResults'), state.searchResults, 'Không tìm thấy bài hát phù hợp.', { mode: 'radio' });
   }
 
   /* ---- Library & Playlists ---- */
@@ -1036,9 +1201,27 @@
       return;
     }
 
+    if (state.activeLibTab === 'most-played') {
+      const entries = Object.values(state.store.playStats || {})
+        .filter((e) => e && e.track && (e.completedCount || 0) >= 1)
+        .sort((a, b) => (b.completedCount || 0) - (a.completedCount || 0) || (b.totalListenMs || 0) - (a.totalListenMs || 0));
+      const countMap = new Map(entries.map((e) => [e.track.id, e.completedCount]));
+      body.innerHTML = '<div id="libMostPlayedList" class="track-table"></div>';
+      renderTrackRows(
+        $('#libMostPlayedList'),
+        entries.map((e) => e.track),
+        'Chưa có bài hát nào nghe trọn vẹn. Chỉ những bài bạn nghe từ 75% thời lượng trở lên mới được tính vào Hay nghe.',
+        {
+          mode: 'list',
+          badgeFn: (t) => `Nghe trọn ${countMap.get(t.id) || 1} lần`
+        }
+      );
+      return;
+    }
+
     if (state.activeLibTab === 'history') {
       body.innerHTML = '<div id="libHistList" class="track-table"></div>';
-      renderTrackRows($('#libHistList'), state.store.history, 'Chưa có lịch sử phát nhạc.');
+      renderTrackRows($('#libHistList'), state.store.history, 'Chưa có lịch sử phát nhạc.', { mode: 'radio' });
       return;
     }
 
@@ -2268,7 +2451,7 @@
   function openCinemaMode() {
     const activeTrack = engine?.currentTrack || state.queue[state.queueIdx] || null;
     if (!activeTrack && state.heroTracks.length) {
-      playFromList(state.heroTracks, state.heroIdx);
+      playTrackWithSmartRadio(state.heroTracks[state.heroIdx]);
     } else if (activeTrack) {
       const art = activeTrack.artworkUrl || '../assets/auralis.png';
       if (!$('#cinemaCardPoster').getAttribute('src') || $('#cinemaTitle').textContent === 'Chưa phát bài hát') {
@@ -2370,10 +2553,10 @@
 
     // Hero buttons
     $('#heroPlayBtn').onclick = () => {
-      if (state.heroTracks.length) playFromList(state.heroTracks, state.heroIdx);
+      if (state.heroTracks.length) playTrackWithSmartRadio(state.heroTracks[state.heroIdx]);
     };
     $('#heroRadioBtn').onclick = () => {
-      if (!engine.currentTrack && state.heroTracks.length) playFromList(state.heroTracks, state.heroIdx);
+      if (!engine.currentTrack && state.heroTracks.length) playTrackWithSmartRadio(state.heroTracks[state.heroIdx]);
       openCinemaMode();
     };
     $('#heroPrev').onclick = () => {
@@ -2454,7 +2637,7 @@
     // Dock Transport
     $('#btnPlay').onclick = () => engine.togglePlay();
     $('#btnPrev').onclick = playPrev;
-    $('#btnNext').onclick = playNext;
+    $('#btnNext').onclick = () => playNext(false);
     $('#btnShuffle').onclick = () => {
       state.shuffle = !state.shuffle;
       $('#btnShuffle').classList.toggle('active', state.shuffle);
@@ -2527,7 +2710,7 @@
     };
     $('#cinPlay').onclick = () => engine.togglePlay();
     $('#cinPrev').onclick = playPrev;
-    $('#cinNext').onclick = playNext;
+    $('#cinNext').onclick = () => playNext(false);
     $('#cinShuffle').onclick = () => $('#btnShuffle').click();
     $('#cinRepeat').onclick = () => $('#btnRepeat').click();
     $('#cinHeartBtn').onclick = () => toggleFavorite(engine.currentTrack);
@@ -2630,7 +2813,7 @@
     window.auralis.connect.onCommand((cmd) => {
       if (!cmd) return;
       if (cmd.type === 'toggle') engine.togglePlay();
-      else if (cmd.type === 'next') playNext();
+      else if (cmd.type === 'next') playNext(false);
       else if (cmd.type === 'prev') playPrev();
       else if (cmd.type === 'volume' && typeof cmd.value === 'number') {
         engine.setVolume(cmd.value);
@@ -2687,17 +2870,22 @@
       onStateChange: syncPlaybackUI,
       onTimeTick: syncPlaybackUI,
       onLoadingChange: (loading) => $('#dockBuffering').classList.toggle('hidden', !loading),
-      onTrackEnded: playNext,
-      onMediaNext: playNext,
+      onTrackEnded: () => playNext(true),
+      onMediaNext: () => playNext(false),
       onMediaPrev: playPrev,
       getNextTrack: () => {
         const ni = getNextIndex();
         return ni >= 0 ? state.queue[ni] : null;
       },
       onCrossfadeCommitted: (newTrack) => {
+        finalizeListenSession(true);
         const idx = state.queue.findIndex((t) => t.id === newTrack.id);
         if (idx >= 0) state.queueIdx = idx;
+        resetListenSession(newTrack);
         onTrackChanged(newTrack);
+        if (state.store.settings.autoPlay && state.queue.length - state.queueIdx <= 2) {
+          extendSmartRadioQueue(newTrack, null);
+        }
       },
       onPrimedResumed: (resumedTrack) => {
         if (!resumedTrack) return;
@@ -2707,7 +2895,7 @@
       },
       onError: (msg) => {
         showToast(msg);
-        setTimeout(() => playNext(), 900);
+        setTimeout(() => playNext(false), 900);
       }
     });
     engine.setProxyBaseUrl(state.proxyBaseUrl);

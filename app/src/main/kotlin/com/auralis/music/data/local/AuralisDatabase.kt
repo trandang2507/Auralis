@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.auralis.music.data.model.PlaylistSummary
 import com.auralis.music.data.model.Track
 import com.auralis.music.data.model.TrackSource
@@ -28,7 +30,9 @@ data class TrackEntity(
     val isFavorite: Boolean,
     val localDownloadPath: String?,
     val playCount: Int,
-    val lastPlayedAt: Long
+    val lastPlayedAt: Long,
+    val totalListenMs: Long = 0L,
+    val quickSkipCount: Int = 0
 ) {
     fun toModel(): Track = Track(
         id = id,
@@ -42,7 +46,9 @@ data class TrackEntity(
         isFavorite = isFavorite,
         localDownloadPath = localDownloadPath,
         playCount = playCount,
-        lastPlayedAt = lastPlayedAt
+        lastPlayedAt = lastPlayedAt,
+        totalListenMs = totalListenMs,
+        quickSkipCount = quickSkipCount
     )
 
     companion object {
@@ -58,7 +64,9 @@ data class TrackEntity(
             isFavorite = t.isFavorite,
             localDownloadPath = t.localDownloadPath,
             playCount = t.playCount,
-            lastPlayedAt = t.lastPlayedAt
+            lastPlayedAt = t.lastPlayedAt,
+            totalListenMs = t.totalListenMs,
+            quickSkipCount = t.quickSkipCount
         )
     }
 }
@@ -100,6 +108,21 @@ interface AuralisDao {
 
     @Query("SELECT * FROM tracks WHERE lastPlayedAt > 0 ORDER BY lastPlayedAt DESC LIMIT 30")
     suspend fun getHistorySnapshot(): List<TrackEntity>
+
+    @Query("SELECT * FROM tracks WHERE playCount >= 1 ORDER BY playCount DESC, totalListenMs DESC LIMIT 40")
+    fun observeMostListened(): Flow<List<TrackEntity>>
+
+    @Query("SELECT * FROM tracks WHERE playCount >= 1 ORDER BY playCount DESC, totalListenMs DESC LIMIT 30")
+    suspend fun getFrequentlyCompletedSnapshot(): List<TrackEntity>
+
+    @Query("SELECT id FROM tracks WHERE quickSkipCount >= 2 AND playCount = 0")
+    suspend fun getHeavilySkippedIdsSnapshot(): List<String>
+
+    @Query("UPDATE tracks SET playCount = playCount + 1, totalListenMs = totalListenMs + :addedListenMs, lastPlayedAt = :now WHERE id = :id")
+    suspend fun recordCompletedListen(id: String, addedListenMs: Long, now: Long = System.currentTimeMillis())
+
+    @Query("UPDATE tracks SET totalListenMs = totalListenMs + :addedListenMs, quickSkipCount = quickSkipCount + :quickSkipDelta WHERE id = :id")
+    suspend fun recordPartialListen(id: String, addedListenMs: Long, quickSkipDelta: Int)
 
     @Query("SELECT * FROM tracks WHERE localDownloadPath IS NOT NULL AND localDownloadPath != '' ORDER BY lastPlayedAt DESC")
     fun observeDownloads(): Flow<List<TrackEntity>>
@@ -169,7 +192,7 @@ interface AuralisDao {
 
 @Database(
     entities = [TrackEntity::class, PlaylistEntity::class, PlaylistTrackEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class AuralisDatabase : RoomDatabase() {
@@ -179,13 +202,22 @@ abstract class AuralisDatabase : RoomDatabase() {
         @Volatile
         private var instance: AuralisDatabase? = null
 
+        val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tracks ADD COLUMN totalListenMs INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE tracks ADD COLUMN quickSkipCount INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): AuralisDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     AuralisDatabase::class.java,
                     "auralis_music.db"
-                ).fallbackToDestructiveMigration().build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2)
+                    .fallbackToDestructiveMigration()
+                    .build().also { instance = it }
             }
     }
 }

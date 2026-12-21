@@ -124,6 +124,7 @@ fun SearchScreen(
     onSubmitSearch: (String) -> Unit,
     onClearRecent: () -> Unit,
     onPlayTracks: (List<Track>, Int) -> Unit,
+    onPlayTrackRadio: (Track) -> Unit = { onPlayTracks(listOf(it), 0) },
     onTrackMore: (Track) -> Unit
 ) {
     val ext = LocalAuralisColors.current
@@ -259,7 +260,7 @@ fun SearchScreen(
                         downloadProgress = activeDownloads[track.id],
                         onClick = {
                             haptics.trigger(HapticCue.PLAY)
-                            onPlayTracks(onlineResults, idx)
+                            onPlayTrackRadio(track)
                         },
                         onMoreClick = { onTrackMore(track) },
                         modifier = Modifier.padding(horizontal = 8.dp)
@@ -290,7 +291,7 @@ fun SearchScreen(
                         isPlaying = isPlaying,
                         onClick = {
                             haptics.trigger(HapticCue.PLAY)
-                            onPlayTracks(filteredLocal, idx)
+                            onPlayTrackRadio(track)
                         },
                         onMoreClick = { onTrackMore(track) },
                         modifier = Modifier.padding(horizontal = 8.dp)

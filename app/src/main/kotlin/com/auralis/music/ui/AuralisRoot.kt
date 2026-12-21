@@ -117,6 +117,7 @@ fun AuralisRoot(
     val isSearching by viewModel.isSearching.collectAsState()
     val favorites by viewModel.favorites.collectAsState()
     val history by viewModel.history.collectAsState()
+    val mostListened by viewModel.mostListened.collectAsState()
     val downloads by viewModel.downloads.collectAsState()
     val localTracks by viewModel.localTracks.collectAsState()
     val isScanningLocal by viewModel.isScanningLocal.collectAsState()
@@ -373,6 +374,7 @@ fun AuralisRoot(
                                     userName = prefs.userName,
                                     sections = homeSections,
                                     history = history,
+                                    mostListened = mostListened,
                                     localTracks = localTracks,
                                     isLoading = isHomeLoading,
                                     selectedMood = selectedMood,
@@ -388,6 +390,7 @@ fun AuralisRoot(
                                     onToggleTheme = { viewModel.toggleQuickDarkLight(ext.isDark) },
                                     onOpenSearch = { viewModel.selectTab(MainTab.SEARCH) },
                                     onPlayTracks = { list, idx -> viewModel.playTracks(list, idx, expandPlayer = false) },
+                                    onPlayTrackRadio = { tr -> viewModel.playTrackWithSmartRadio(tr, expandPlayer = false) },
                                     onTrackMore = { optionsTrack = it }
                                 )
 
@@ -411,6 +414,7 @@ fun AuralisRoot(
                                     onSubmitSearch = { viewModel.submitSearch(it) },
                                     onClearRecent = { viewModel.clearRecentSearches() },
                                     onPlayTracks = { list, idx -> viewModel.playTracks(list, idx, expandPlayer = false) },
+                                    onPlayTrackRadio = { tr -> viewModel.playTrackWithSmartRadio(tr, expandPlayer = false) },
                                     onTrackMore = { optionsTrack = it }
                                 )
 
@@ -420,6 +424,7 @@ fun AuralisRoot(
                                     localTracks = localTracks,
                                     downloads = downloads,
                                     history = history,
+                                    mostListened = mostListened,
                                     profilePicPath = prefs.profilePicPath,
                                     hasAudioPermission = hasAudioPermission,
                                     isScanningLocal = isScanningLocal,
@@ -441,6 +446,7 @@ fun AuralisRoot(
                                     onCreatePlaylist = { viewModel.createPlaylist(it) },
                                     onDeletePlaylist = { viewModel.deletePlaylist(it) },
                                     onPlayTracks = { list, idx -> viewModel.playTracks(list, idx, expandPlayer = false) },
+                                    onPlayTrackRadio = { tr -> viewModel.playTrackWithSmartRadio(tr, expandPlayer = false) },
                                     onTrackMore = { optionsTrack = it }
                                 )
 

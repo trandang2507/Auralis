@@ -21,7 +21,9 @@ data class Track(
     val isFavorite: Boolean = false,
     val localDownloadPath: String? = null,
     val playCount: Int = 0,
-    val lastPlayedAt: Long = 0L
+    val lastPlayedAt: Long = 0L,
+    val totalListenMs: Long = 0L,
+    val quickSkipCount: Int = 0
 ) {
     val displayArtist: String
         get() = artist.ifBlank { "Nghệ sĩ chưa rõ" }

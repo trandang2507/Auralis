@@ -65,6 +65,15 @@ class AuralisPlaybackManager(
 
     private val trackRegistry = LinkedHashMap<String, Track>()
     private val retryCountsByTrack = HashMap<String, Int>()
+    private var radioJob: Job? = null
+    private var radioRequestNonce: Long = 0L
+
+    // Real continuous listening accumulator (only counts genuine playback, never seek jumps or quick clicks)
+    private var listenedTrack: Track? = null
+    private var accumulatedListenMs: Long = 0L
+    private var lastObservedPosMs: Long = -1L
+    private var observedDurationMs: Long = 0L
+    private var completedAwarded: Boolean = false
 
     companion object {
         private const val MAX_AUTO_RETRIES_PER_TRACK = 3
@@ -127,18 +136,23 @@ class AuralisPlaybackManager(
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                val naturalEnd = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
+                finalizeListenSession(reachedNaturalEnd = naturalEnd)
                 syncFromController(ctrl)
-                // Folia-style nearby queue prefetch (2 ahead, 1 behind) for instant next/prev
                 val st = _state.value
+                st.currentTrack?.let { current ->
+                    resetListenSession(current, st.durationMs)
+                    touchTrackHistoryOnly(current)
+                }
+                // Folia-style nearby queue prefetch (2 ahead, 1 behind) for instant next/prev
                 scheduleNearbyPrefetch(st.queue, st.currentIndex)
-                // Auto-extend radio queue when reaching the final YouTube track
+                // Auto-extend with Smart Genre Radio + Truly Most-Listened when nearing end of queue
                 val track = st.currentTrack
                 if (track != null &&
-                    track.source == TrackSource.YOUTUBE &&
-                    st.currentIndex >= st.queue.lastIndex &&
-                    st.queue.size < 25
+                    st.currentIndex >= (st.queue.lastIndex - 1).coerceAtLeast(0) &&
+                    st.queue.size < 30
                 ) {
-                    appendRelatedRadio(track.id)
+                    appendSmartRadio(track, expectedNonce = null)
                 }
             }
 
@@ -212,6 +226,10 @@ class AuralisPlaybackManager(
                     val dur = ctrl.duration.takeIf { it > 0L }
                         ?: _state.value.currentTrack?.durationMs
                         ?: 0L
+                    val activeTrack = _state.value.currentTrack
+                    if (activeTrack != null) {
+                        trackListenTick(activeTrack, ctrl.isPlaying, pos, dur)
+                    }
                     _state.update {
                         if (it.positionMs != pos || it.durationMs != dur) {
                             it.copy(positionMs = pos, durationMs = dur)
@@ -220,6 +238,108 @@ class AuralisPlaybackManager(
                 }
                 delay(200L)
             }
+        }
+    }
+
+    private fun resetListenSession(track: Track?, durationMs: Long = 0L) {
+        listenedTrack = track
+        accumulatedListenMs = 0L
+        lastObservedPosMs = -1L
+        observedDurationMs = durationMs.coerceAtLeast(track?.durationMs ?: 0L)
+        completedAwarded = false
+    }
+
+    private fun trackListenTick(track: Track, isPlaying: Boolean, posMs: Long, durMs: Long) {
+        if (listenedTrack?.id != track.id) {
+            resetListenSession(track, durMs)
+        }
+        if (durMs > 0L) observedDurationMs = durMs
+        if (!isPlaying) {
+            lastObservedPosMs = -1L
+            return
+        }
+        if (lastObservedPosMs >= 0L) {
+            val delta = posMs - lastObservedPosMs
+            if (delta in 1L..1_500L) {
+                accumulatedListenMs += delta
+            } else if (delta < -10_000L && completedAwarded && posMs < 5_000L) {
+                // Replayed from start after finishing -> allow counting next genuine listen
+                accumulatedListenMs = 0L
+                completedAwarded = false
+            }
+        }
+        lastObservedPosMs = posMs
+
+        if (!completedAwarded && SmartRecommendationEngine.shouldCountCompletedListen(
+                accumulatedMs = accumulatedListenMs,
+                durationMs = observedDurationMs,
+                reachedNaturalEnd = false
+            )
+        ) {
+            completedAwarded = true
+            val awardedMs = accumulatedListenMs
+            persistCompletedListen(track, awardedMs)
+        }
+    }
+
+    private fun finalizeListenSession(reachedNaturalEnd: Boolean) {
+        val tr = listenedTrack ?: return
+        val acc = accumulatedListenMs
+        val dur = observedDurationMs.coerceAtLeast(tr.durationMs)
+        if (!completedAwarded) {
+            if (SmartRecommendationEngine.shouldCountCompletedListen(acc, dur, reachedNaturalEnd)) {
+                completedAwarded = true
+                persistCompletedListen(tr, acc)
+            } else if (acc >= 1_000L) {
+                val quickSkip = SmartRecommendationEngine.isQuickSkip(acc, dur, reachedNaturalEnd)
+                val addMs = if (acc >= 5_000L) acc else 0L
+                if (quickSkip || addMs > 0L) {
+                    scope.launch(Dispatchers.IO) {
+                        ensureTrackRowExists(tr)
+                        dao.recordPartialListen(tr.id, addMs, if (quickSkip) 1 else 0)
+                    }
+                }
+            }
+        }
+        resetListenSession(null, 0L)
+    }
+
+    private suspend fun ensureTrackRowExists(track: Track) {
+        val existing = dao.getTrackById(track.id)
+        if (existing == null) {
+            dao.upsertTrack(
+                TrackEntity.fromModel(
+                    track.copy(
+                        playCount = 0,
+                        lastPlayedAt = System.currentTimeMillis()
+                    )
+                )
+            )
+        }
+    }
+
+    private fun touchTrackHistoryOnly(track: Track) {
+        scope.launch(Dispatchers.IO) {
+            val existing = dao.getTrackById(track.id)
+            dao.upsertTrack(
+                TrackEntity.fromModel(
+                    track.copy(
+                        isFavorite = existing?.isFavorite ?: track.isFavorite,
+                        localDownloadPath = existing?.localDownloadPath ?: track.localDownloadPath,
+                        playCount = existing?.playCount ?: 0,
+                        totalListenMs = existing?.totalListenMs ?: 0L,
+                        quickSkipCount = existing?.quickSkipCount ?: 0,
+                        lastPlayedAt = System.currentTimeMillis()
+                    )
+                )
+            )
+        }
+    }
+
+    private fun persistCompletedListen(track: Track, listenedMs: Long) {
+        scope.launch(Dispatchers.IO) {
+            ensureTrackRowExists(track)
+            dao.recordCompletedListen(track.id, listenedMs.coerceAtLeast(0L), System.currentTimeMillis())
         }
     }
 
@@ -271,26 +391,50 @@ class AuralisPlaybackManager(
         )
     }
 
+    /**
+     * Plays a single chosen track immediately (e.g. from Search / Home / History)
+     * and fills Up Next with a Smart Genre Radio + Truly Most-Listened blend
+     * instead of dumping raw keyword-matched search results into the queue.
+     */
+    fun playTrackWithSmartRadio(track: Track) {
+        finalizeListenSession(reachedNaturalEnd = false)
+        val nonce = ++radioRequestNonce
+        radioJob?.cancel()
+        trackRegistry[track.id] = track
+        touchTrackHistoryOnly(track)
+
+        val action = {
+            val ctrl = controller
+            if (ctrl != null) {
+                retryCountsByTrack.remove(track.id)
+                val item = AuralisMediaService.trackToMediaItem(track)
+                ctrl.setMediaItems(listOf(item), 0, 0L)
+                ctrl.prepare()
+                ctrl.play()
+                resetListenSession(track, track.durationMs)
+                _state.update { it.copy(errorMessage = null, isBuffering = true) }
+                appendSmartRadio(track, expectedNonce = nonce)
+            }
+        }
+
+        if (controller != null) {
+            action()
+        } else {
+            pendingQueueAction = action
+            connect()
+        }
+    }
+
     fun playTracks(tracks: List<Track>, startIndex: Int = 0) {
         if (tracks.isEmpty()) return
+        finalizeListenSession(reachedNaturalEnd = false)
+        val nonce = ++radioRequestNonce
+        radioJob?.cancel()
         val safeIdx = startIndex.coerceIn(0, tracks.lastIndex)
         tracks.forEach { trackRegistry[it.id] = it }
 
-        // Save active track into Room DB so favorites & history always have full metadata
-        scope.launch(Dispatchers.IO) {
-            val active = tracks[safeIdx]
-            val existing = dao.getTrackById(active.id)
-            dao.upsertTrack(
-                TrackEntity.fromModel(
-                    active.copy(
-                        isFavorite = existing?.isFavorite ?: active.isFavorite,
-                        localDownloadPath = existing?.localDownloadPath ?: active.localDownloadPath,
-                        playCount = (existing?.playCount ?: 0) + 1,
-                        lastPlayedAt = System.currentTimeMillis()
-                    )
-                )
-            )
-        }
+        // Save active track metadata into Room DB WITHOUT falsely inflating playCount on click
+        touchTrackHistoryOnly(tracks[safeIdx])
 
         val action = {
             val ctrl = controller
@@ -300,11 +444,12 @@ class AuralisPlaybackManager(
                 ctrl.setMediaItems(items, safeIdx, 0L)
                 ctrl.prepare()
                 ctrl.play()
+                resetListenSession(tracks[safeIdx], tracks[safeIdx].durationMs)
                 _state.update { it.copy(errorMessage = null, isBuffering = true) }
                 scheduleNearbyPrefetch(tracks, safeIdx)
-                // Pre-populate radio suggestions when playing a single YouTube track
-                if (tracks.size == 1 && tracks.first().source == TrackSource.YOUTUBE) {
-                    appendRelatedRadio(tracks.first().id)
+                // Pre-populate Smart Radio suggestions when playing a single track
+                if (tracks.size == 1) {
+                    appendSmartRadio(tracks.first(), expectedNonce = nonce)
                 }
             }
         }
@@ -469,18 +614,52 @@ class AuralisPlaybackManager(
         }
     }
 
-    private fun appendRelatedRadio(videoId: String) {
-        scope.launch(Dispatchers.IO) {
-            val related = runCatching { ytClient.getRelatedTracks(videoId, limit = 10) }.getOrDefault(emptyList())
-            if (related.isEmpty()) return@launch
+    private fun appendSmartRadio(seedTrack: Track, expectedNonce: Long?) {
+        radioJob?.cancel()
+        radioJob = scope.launch(Dispatchers.IO) {
+            var seedVideoId = if (seedTrack.source == TrackSource.YOUTUBE && seedTrack.id.length == 11) {
+                seedTrack.id
+            } else null
+
+            if (seedVideoId == null && seedTrack.title.isNotBlank()) {
+                val query = "${seedTrack.artist} ${seedTrack.title}".trim()
+                val hit = runCatching { ytClient.searchSongs(query, limit = 3).firstOrNull() }.getOrNull()
+                if (hit != null && hit.id.length == 11) seedVideoId = hit.id
+            }
+
+            val related = if (seedVideoId != null) {
+                runCatching { ytClient.getRelatedTracks(seedVideoId, limit = 24) }.getOrDefault(emptyList())
+            } else emptyList()
+
+            val frequent = runCatching {
+                dao.getFrequentlyCompletedSnapshot().map { it.toModel() }
+            }.getOrDefault(emptyList())
+            val heavilySkipped = runCatching {
+                dao.getHeavilySkippedIdsSnapshot().toSet()
+            }.getOrDefault(emptySet())
+            val recentIds = runCatching {
+                dao.getHistorySnapshot().take(4).map { it.id }
+            }.getOrDefault(emptyList())
+
             launch(Dispatchers.Main.immediate) {
+                if (expectedNonce != null && expectedNonce != radioRequestNonce) return@launch
                 val ctrl = controller ?: return@launch
                 val existingIds = (0 until ctrl.mediaItemCount).map { ctrl.getMediaItemAt(it).mediaId }.toSet()
-                val toAdd = related.filter { it.id !in existingIds }
-                toAdd.forEach { trackRegistry[it.id] = it }
-                if (toAdd.isNotEmpty()) {
-                    ctrl.addMediaItems(toAdd.map { AuralisMediaService.trackToMediaItem(it) })
+                val blended = SmartRecommendationEngine.buildSmartUpNextQueue(
+                    seedTrack = seedTrack,
+                    relatedTracks = related,
+                    frequentTracks = frequent,
+                    existingIds = existingIds,
+                    recentIds = recentIds,
+                    heavilySkippedIds = heavilySkipped,
+                    limit = 16
+                )
+                blended.forEach { trackRegistry[it.id] = it }
+                if (blended.isNotEmpty()) {
+                    ctrl.addMediaItems(blended.map { AuralisMediaService.trackToMediaItem(it) })
                     syncFromController(ctrl)
+                    val st = _state.value
+                    scheduleNearbyPrefetch(st.queue, st.currentIndex)
                 }
             }
         }

@@ -25,6 +25,7 @@ const { MusicImporter } = require('./services/musicImporter');
 const { scanFoldersRecursive } = require('./services/localMusic');
 const { AuralisConnectServer } = require('./services/connectServer');
 const { checkDesktopUpdate } = require('./services/desktopUpdater');
+const { buildSmartUpNextQueue } = require('./services/recommendationEngine');
 
 // Prevent Chromium from throttling audio timers, Web Audio ramps, or track transitions when minimized/occluded
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -96,6 +97,7 @@ function defaultStore() {
     favorites: [],
     playlists: [],
     history: [],
+    playStats: {},
     recentSearches: ['Sơn Tùng M-TP', 'Wren Evans', 'Chill V-Pop', 'Lofi Study'],
     lastSession: {
       track: null,
@@ -127,6 +129,10 @@ function loadStore() {
         favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
         playlists: Array.isArray(parsed.playlists) ? parsed.playlists : [],
         history: Array.isArray(parsed.history) ? parsed.history : [],
+        playStats:
+          parsed.playStats && typeof parsed.playStats === 'object' && !Array.isArray(parsed.playStats)
+            ? parsed.playStats
+            : {},
         recentSearches: Array.isArray(parsed.recentSearches)
           ? parsed.recentSearches
           : defaults.recentSearches
@@ -351,6 +357,9 @@ function registerIpcHandlers() {
     if (Array.isArray(patch.favorites)) storeData.favorites = patch.favorites;
     if (Array.isArray(patch.playlists)) storeData.playlists = patch.playlists;
     if (Array.isArray(patch.history)) storeData.history = patch.history.slice(0, 80);
+    if (patch.playStats && typeof patch.playStats === 'object' && !Array.isArray(patch.playStats)) {
+      storeData.playStats = patch.playStats;
+    }
     if (Array.isArray(patch.recentSearches)) storeData.recentSearches = patch.recentSearches.slice(0, 12);
     saveStore();
     return storeData;
@@ -371,6 +380,36 @@ function registerIpcHandlers() {
   ipcMain.handle('ytm:home', async (_e, moodQuery) => ytmClient.getHomeFeed(moodQuery || null));
   ipcMain.handle('ytm:search', async (_e, query) => ytmClient.searchSongs(query, 28));
   ipcMain.handle('ytm:related', async (_e, videoId) => ytmClient.getRelatedTracks(videoId, 16));
+
+  ipcMain.handle('radio:buildQueue', async (_e, seedTrack, existingIds = [], recentIds = []) => {
+    if (!seedTrack) return [];
+    let seedVideoId = seedTrack.source === 'YOUTUBE' && seedTrack.id?.length === 11 ? seedTrack.id : null;
+    if (!seedVideoId && seedTrack.title) {
+      try {
+        const q = `${seedTrack.artist || ''} ${seedTrack.title}`.trim();
+        const found = await ytmClient.searchSongs(q, 3);
+        if (found.length && found[0].id?.length === 11) seedVideoId = found[0].id;
+      } catch {
+        // Offline local fallback will rely on personal completed favorites
+      }
+    }
+    let relatedTracks = [];
+    if (seedVideoId) {
+      try {
+        relatedTracks = await ytmClient.getRelatedTracks(seedVideoId, 24);
+      } catch {
+        relatedTracks = [];
+      }
+    }
+    return buildSmartUpNextQueue({
+      seedTrack,
+      relatedTracks,
+      playStats: storeData.playStats || {},
+      existingIds,
+      recentIds,
+      limit: 16
+    });
+  });
 
   ipcMain.handle('banner:resolve', async (_e, track, preferTall) =>
     animatedBanner.resolveForTrack(track, { preferTall: Boolean(preferTall) })
@@ -454,7 +493,11 @@ function registerIpcHandlers() {
       settings: { ...storeData.settings, ...(imported.settings || {}), onboardingDone: true },
       favorites: Array.isArray(imported.favorites) ? imported.favorites : storeData.favorites,
       playlists: Array.isArray(imported.playlists) ? imported.playlists : storeData.playlists,
-      history: Array.isArray(imported.history) ? imported.history : storeData.history
+      history: Array.isArray(imported.history) ? imported.history : storeData.history,
+      playStats:
+        imported.playStats && typeof imported.playStats === 'object' && !Array.isArray(imported.playStats)
+          ? { ...(storeData.playStats || {}), ...imported.playStats }
+          : storeData.playStats || {}
     };
     saveStore();
     return { canceled: false, store: storeData };

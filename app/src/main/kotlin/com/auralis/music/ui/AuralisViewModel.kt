@@ -78,6 +78,10 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
         .map { list -> list.map { it.toModel() } }
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
+    val mostListened: StateFlow<List<Track>> = container.database.dao().observeMostListened()
+        .map { list -> list.map { it.toModel() } }
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
     val downloads: StateFlow<List<Track>> = container.database.dao().observeDownloads()
         .map { list -> list.map { it.toModel() } }
         .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
@@ -287,8 +291,13 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
         if (expandPlayer) _isPlayerExpanded.value = true
     }
 
+    fun playTrackWithSmartRadio(track: Track, expandPlayer: Boolean = false) {
+        container.playbackManager.playTrackWithSmartRadio(track)
+        if (expandPlayer) _isPlayerExpanded.value = true
+    }
+
     fun playSingleTrack(track: Track, expandPlayer: Boolean = true) {
-        container.playbackManager.playTracks(listOf(track), 0)
+        container.playbackManager.playTrackWithSmartRadio(track)
         if (expandPlayer) _isPlayerExpanded.value = true
     }
 

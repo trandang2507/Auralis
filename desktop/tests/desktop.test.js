@@ -25,6 +25,13 @@ const { compareSemver } = require('../services/desktopUpdater');
 const { StreamProxyServer } = require('../services/streamProxy');
 const { AuralisConnectServer } = require('../services/connectServer');
 const { scanFoldersRecursive } = require('../services/localMusic');
+const {
+  isUnwantedRadioVariant,
+  shouldCountCompletedListen,
+  isQuickSkip,
+  rankFrequentlyCompleted,
+  buildSmartUpNextQueue
+} = require('../services/recommendationEngine');
 
 test('ytmClient helpers upscale artwork, parse duration, and extract video IDs', () => {
   const up = upscaleArtworkUrl('https://lh3.googleusercontent.com/abc=w120-h120-l90-rj', 1200);
@@ -290,6 +297,62 @@ test('Zero-jank 60fps spring lyric physics and ResizeObserver canvas caching are
   assert.match(css, /\.cinema-overlay\.is-open/);
   assert.match(css, /\.cinema-overlay\.is-closing/);
   assert.match(css, /--spring-bounce:/);
+});
+
+test('Recommendation engine filters beat/karaoke junk, counts only true >=75% listens, and blends genre radio + most-listened', () => {
+  const seed = { id: 'seed1', title: 'TỪNG QUEN', artist: 'WREN EVANS', durationMs: 174000, source: 'YOUTUBE' };
+
+  // Reject beat/karaoke/cover/remix/sped-up spam when seed is an original track
+  assert.equal(isUnwantedRadioVariant({ title: 'Giá Như Chưa Từng Quen (Beat)', artist: 'Beta Remix' }, seed), true);
+  assert.equal(isUnwantedRadioVariant({ title: 'Chưa Từng Quen (Beat)', artist: 'Tạo Rain' }, seed), true);
+  assert.equal(isUnwantedRadioVariant({ title: 'Từng Quen Karaoke', artist: 'Karaoke VN' }, seed), true);
+  assert.equal(isUnwantedRadioVariant({ title: 'Từng Quen Sped Up', artist: 'Nightcore' }, seed), true);
+  assert.equal(isUnwantedRadioVariant({ title: 'Phóng Đổ Tim Em', artist: 'WREN EVANS' }, seed), false);
+  assert.equal(isUnwantedRadioVariant({ title: 'Chịu Cách Mình Nói Thua', artist: 'RHYDER' }, seed), false);
+
+  // True completion: clicking and bouncing after 5s, 20s, or 60s on a 180s song NEVER counts!
+  assert.equal(shouldCountCompletedListen({ accumulatedMs: 5000, durationMs: 180000, reachedNaturalEnd: false }), false);
+  assert.equal(shouldCountCompletedListen({ accumulatedMs: 20000, durationMs: 180000, reachedNaturalEnd: false }), false);
+  assert.equal(shouldCountCompletedListen({ accumulatedMs: 60000, durationMs: 180000, reachedNaturalEnd: false }), false);
+  assert.equal(shouldCountCompletedListen({ accumulatedMs: 140000, durationMs: 180000, reachedNaturalEnd: false }), true);
+  assert.equal(shouldCountCompletedListen({ accumulatedMs: 120000, durationMs: 180000, reachedNaturalEnd: true }), true);
+  assert.equal(isQuickSkip({ accumulatedMs: 8000, durationMs: 180000, reachedNaturalEnd: false }), true);
+  assert.equal(isQuickSkip({ accumulatedMs: 150000, durationMs: 180000, reachedNaturalEnd: false }), false);
+
+  const playStats = {
+    clickedOnly: {
+      track: { id: 'clickedOnly', title: 'Bấm Nhầm', artist: 'Test' },
+      completedCount: 0,
+      totalListenMs: 8000,
+      quickSkipCount: 2
+    },
+    trueFav: {
+      track: { id: 'trueFav', title: 'Chúng Ta Của Hiện Tại', artist: 'Sơn Tùng M-TP' },
+      completedCount: 6,
+      totalListenMs: 1800000,
+      lastCompletedAt: Date.now(),
+      quickSkipCount: 0
+    }
+  };
+  const ranked = rankFrequentlyCompleted(playStats, new Set(), 5);
+  assert.deepEqual(ranked.map((t) => t.id), ['trueFav']);
+
+  const upNext = buildSmartUpNextQueue({
+    seedTrack: seed,
+    relatedTracks: [
+      { id: 'r1', title: 'Giá Như Chưa Từng Quen (Beat)', artist: 'Beta Remix' },
+      { id: 'r2', title: 'Phóng Đổ Tim Em', artist: 'WREN EVANS' },
+      { id: 'r3', title: 'Chịu Cách Mình Nói Thua', artist: 'RHYDER' },
+      { id: 'r4', title: 'Call Me', artist: 'WREN EVANS' },
+      { id: 'clickedOnly', title: 'Bấm Nhầm', artist: 'Test' }
+    ],
+    playStats,
+    existingIds: ['seed1'],
+    recentIds: [],
+    limit: 10
+  });
+  // First 2 are clean genre-matched Radio tracks, 3rd is user's truly most-completed song, zero beat spam or skipped tracks!
+  assert.deepEqual(upNext.map((t) => t.id), ['r2', 'r3', 'trueFav', 'r4']);
 });
 
 test('Live YouTube Music search and audio stream resolution succeed', async () => {

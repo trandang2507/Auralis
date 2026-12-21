@@ -1,14 +1,14 @@
 {
-    "latestVersion":  "1.0.5",
-    "minSupportedVersion":  "1.0.5",
+    "latestVersion":  "1.0.6",
+    "minSupportedVersion":  "1.0.6",
     "forceUpdateWhenOnline":  false,
-    "releaseTag":  "desktop-v1.0.5",
-    "downloadUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.5/Auralis-Desktop-v1.0.5-Setup.exe",
-    "setupUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.5/Auralis-Desktop-v1.0.5-Setup.exe",
-    "portableUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.5/Auralis-Desktop-v1.0.5-Portable.exe",
-    "sha256Setup":  "7d4168b08f67507971c2d730edae39f347fa341b5484850dd4a9c8f9d76a6176",
-    "sha256Portable":  "5a1c7625c974a97fc73afcee4a269c3fd69e6229325a9da2427cfc1df5344261",
-    "sizeBytesSetup":  81401497,
-    "sizeBytesPortable":  81168716,
-    "changelog":  "• Xây dựng lại toàn bộ bộ cuộn lời bài hát bằng vật lý lò xo giảm chấn tới hạn (LyricSpringScroller) theo thời gian thực 60–120fps, đồng bộ khung hình chuẩn nhịp hát, gợn sóng lan truyền từng câu (wave ripple) và tự tạm dừng khi bạn cuộn tay\\n• Triệt tiêu hoàn toàn hiện tượng giật/khựng khung hình: loại bỏ getComputedStyle và clientWidth khỏi vòng lặp 60fps bằng ResizeObserver + bộ đệm màu sắc, giới hạn làm mờ chiều sâu chỉ trong vùng nhìn thấy\\n• Nâng cấp toàn bộ hiệu ứng chuyển cảnh ứng dụng lên chuẩn GPU Spring mượt 2 chiều: mở/đóng Toàn màn hình Điện ảnh, hộp thoại Modal, chuyển tab/trang, trượt bảng bên phải, sóng phổ âm thanh LERP mềm và nghiêng 3D ảnh bìa giảm chấn."
+    "releaseTag":  "desktop-v1.0.6",
+    "downloadUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.6/Auralis-Desktop-v1.0.6-Setup.exe",
+    "setupUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.6/Auralis-Desktop-v1.0.6-Setup.exe",
+    "portableUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.6/Auralis-Desktop-v1.0.6-Portable.exe",
+    "sha256Setup":  "3d96e884e65470f60821d6bcf0523c97edad1af82ba93ece0e34008e4fe73a5a",
+    "sha256Portable":  "f8613e418b753ad62daa57e83da03e491cd3f2b3ee43dfdacef9c2eda3c1236e",
+    "sizeBytesSetup":  81410752,
+    "sizeBytesPortable":  81177970,
+    "changelog":  "• Sửa triệt để hàng chờ khi tìm bài hát: bấm 1 bài từ Tìm kiếm / Khám phá chỉ phát bài đó và tự tạo hàng chờ đề xuất thông minh theo đúng thể loại/giai điệu bài đang nghe (YouTube Music Radio) pha trộn cùng các bài bạn thực sự hay nghe, lọc sạch beat/karaoke/cover rác\\n• Bộ đếm Hay nghe chuẩn thực tế: chỉ tính 1 lượt khi bạn nghe trọn \u003e= 75% thời lượng bài hát (bấm nhầm hoặc bỏ qua sớm \u003c 25s không bao giờ tính là hay nghe và bị hạ ưu tiên đề xuất), bổ sung mục Hay nghe trong Thư viện."
 }
