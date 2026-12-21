@@ -1,0 +1,62 @@
+{
+  "name": "auralis-desktop",
+  "productName": "Auralis",
+  "version": "1.0.0",
+  "description": "Auralis Music Desktop — Spatial Acoustic Studio for Windows",
+  "main": "main.js",
+  "author": "trandang2507",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/*.test.js",
+    "build:win": "electron-builder --win portable nsis --x64",
+    "build:portable": "electron-builder --win portable --x64"
+  },
+  "dependencies": {
+    "hls.js": "^1.5.18"
+  },
+  "devDependencies": {
+    "electron": "^35.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.auralis.desktop",
+    "productName": "Auralis",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "services/**/*",
+      "renderer/**/*",
+      "assets/**/*",
+      "node_modules/hls.js/dist/hls.min.js",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        },
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "assets/auralis.ico",
+      "artifactName": "Auralis-Windows-${version}-${target}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Auralis-Desktop-v${version}-Portable.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Auralis",
+      "artifactName": "Auralis-Desktop-v${version}-Setup.exe"
+    }
+  }
+}

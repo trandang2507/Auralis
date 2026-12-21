@@ -1,0 +1,537 @@
+'use strict';
+
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  dialog,
+  shell,
+  Tray,
+  Menu,
+  nativeImage,
+  globalShortcut
+} = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const crypto = require('crypto');
+
+const pkg = require('./package.json');
+const { YouTubeMusicClient } = require('./services/ytmClient');
+const { StreamProxyServer } = require('./services/streamProxy');
+const { AnimatedBannerService } = require('./services/animatedBanner');
+const { LyricsService } = require('./services/lyricsService');
+const { MusicImporter } = require('./services/musicImporter');
+const { scanFoldersRecursive } = require('./services/localMusic');
+const { AuralisConnectServer } = require('./services/connectServer');
+const { checkDesktopUpdate } = require('./services/desktopUpdater');
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock && !process.argv.some((a) => a.startsWith('--capture-screenshot='))) {
+  app.quit();
+}
+
+const DEFAULT_MUSIC_DIR = path.join(os.homedir(), 'Music');
+
+function defaultSettings() {
+  return {
+    themeMode: 'dark',
+    blurQuality: 'high',
+    ambientBackdrop: true,
+    coverRadius: 18,
+    motionSprings: true,
+    playerStyle: 'cinema',
+    lyricScale: 100,
+    lyricOffsetMs: 0,
+    lyricDistanceBlur: true,
+    lyricGlow: true,
+    animatedCoversEnabled: true,
+    ytVideoEnabled: true,
+    crossfadeMode: 'crossfade',
+    crossfadeSec: 5,
+    audioQuality: 256,
+    eqEnabled: false,
+    eqPreset: 'Phẳng',
+    eqBands: [0, 0, 0, 0, 0, 0],
+    loudnessNorm: true,
+    autoPlay: true,
+    pauseOnMute: false,
+    restoreLastSession: true,
+    skipSilence: false,
+    playbackRate: 1.0,
+    keepInTray: true,
+    dataSaver: false,
+    connectEnabled: false,
+    watchedFolders: fs.existsSync(DEFAULT_MUSIC_DIR) ? [DEFAULT_MUSIC_DIR] : [],
+    onboardingDone: false
+  };
+}
+
+function defaultStore() {
+  const memberHash = crypto
+    .createHash('sha1')
+    .update(`${os.hostname()}-${os.userInfo().username}`)
+    .digest('hex')
+    .slice(0, 10)
+    .toUpperCase();
+  const now = new Date();
+  const joined = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+  return {
+    schemaVersion: 1,
+    profile: {
+      userName: os.userInfo().username || 'Bạn',
+      avatarDataUrl: '',
+      memberNumber: `AUR-${memberHash}`,
+      joinedDate: joined,
+      cardTheme: 'obsidian'
+    },
+    settings: defaultSettings(),
+    favorites: [],
+    playlists: [],
+    history: [],
+    recentSearches: ['Sơn Tùng M-TP', 'Wren Evans', 'Chill V-Pop', 'Lofi Study'],
+    lastSession: {
+      track: null,
+      queue: [],
+      positionMs: 0,
+      volume: 0.85,
+      shuffle: false,
+      repeat: 'off'
+    }
+  };
+}
+
+let storePath = '';
+let storeData = defaultStore();
+
+function loadStore() {
+  storePath = path.join(app.getPath('userData'), 'auralis-desktop-store.json');
+  const defaults = defaultStore();
+  try {
+    if (fs.existsSync(storePath)) {
+      const parsed = JSON.parse(fs.readFileSync(storePath, 'utf8'));
+      storeData = {
+        ...defaults,
+        ...parsed,
+        profile: { ...defaults.profile, ...(parsed.profile || {}) },
+        settings: { ...defaults.settings, ...(parsed.settings || {}) },
+        lastSession: { ...defaults.lastSession, ...(parsed.lastSession || {}) },
+        favorites: Array.isArray(parsed.favorites) ? parsed.favorites : [],
+        playlists: Array.isArray(parsed.playlists) ? parsed.playlists : [],
+        history: Array.isArray(parsed.history) ? parsed.history : [],
+        recentSearches: Array.isArray(parsed.recentSearches)
+          ? parsed.recentSearches
+          : defaults.recentSearches
+      };
+      return storeData;
+    }
+  } catch {
+    // Fallback cleanly to defaults
+  }
+  storeData = defaults;
+  saveStore();
+  return storeData;
+}
+
+function saveStore() {
+  if (!storePath) return;
+  try {
+    fs.mkdirSync(path.dirname(storePath), { recursive: true });
+    const tmp = `${storePath}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(storeData, null, 2), 'utf8');
+    fs.renameSync(tmp, storePath);
+  } catch {
+    // ignore transient write error
+  }
+}
+
+const ytmClient = new YouTubeMusicClient();
+const streamProxy = new StreamProxyServer(ytmClient);
+const animatedBanner = new AnimatedBannerService(ytmClient);
+const lyricsService = new LyricsService();
+const musicImporter = new MusicImporter(ytmClient);
+
+let mainWindow = null;
+let tray = null;
+let isQuitting = false;
+let localTrackCount = 0;
+
+const connectServer = new AuralisConnectServer((cmd) => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('connect:command', cmd);
+  }
+});
+
+function getCliArg(prefix) {
+  const found = process.argv.find((a) => a.startsWith(prefix));
+  return found ? found.slice(prefix.length) : null;
+}
+
+function createTray() {
+  if (tray) return;
+  const iconPath = path.join(__dirname, 'assets', 'auralis.ico');
+  const img = nativeImage.createFromPath(iconPath);
+  tray = new Tray(img);
+  tray.setToolTip(`Auralis Desktop v${pkg.version}`);
+  const menu = Menu.buildFromTemplate([
+    {
+      label: 'Mở Auralis',
+      click: () => {
+        if (mainWindow) {
+          mainWindow.show();
+          mainWindow.focus();
+        }
+      }
+    },
+    { type: 'separator' },
+    {
+      label: 'Phát / Tạm dừng',
+      click: () => mainWindow?.webContents.send('connect:command', { type: 'toggle' })
+    },
+    {
+      label: 'Bài tiếp theo',
+      click: () => mainWindow?.webContents.send('connect:command', { type: 'next' })
+    },
+    {
+      label: 'Bài trước đó',
+      click: () => mainWindow?.webContents.send('connect:command', { type: 'prev' })
+    },
+    { type: 'separator' },
+    {
+      label: 'Thoát Auralis',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      }
+    }
+  ]);
+  tray.setContextMenu(menu);
+  tray.on('click', () => {
+    if (!mainWindow) return;
+    if (mainWindow.isVisible()) {
+      mainWindow.focus();
+    } else {
+      mainWindow.show();
+    }
+  });
+}
+
+function registerMediaShortcuts() {
+  const bindings = [
+    ['MediaPlayPause', { type: 'toggle' }],
+    ['MediaNextTrack', { type: 'next' }],
+    ['MediaPreviousTrack', { type: 'prev' }]
+  ];
+  for (const [accel, cmd] of bindings) {
+    try {
+      globalShortcut.register(accel, () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('connect:command', cmd);
+        }
+      });
+    } catch {
+      // Ignore if another media app owns the global shortcut
+    }
+  }
+}
+
+async function createMainWindow() {
+  const screenshotPath = getCliArg('--capture-screenshot=');
+  const bg = storeData.settings.themeMode === 'light' ? '#F5F6FA' : '#08090C';
+
+  mainWindow = new BrowserWindow({
+    width: 1380,
+    height: 880,
+    minWidth: 1060,
+    minHeight: 700,
+    frame: false,
+    backgroundColor: bg,
+    icon: path.join(__dirname, 'assets', 'auralis.ico'),
+    show: Boolean(screenshotPath),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false
+    }
+  });
+
+  mainWindow.once('ready-to-show', () => {
+    if (!screenshotPath) {
+      mainWindow.show();
+    }
+  });
+
+  mainWindow.on('maximize', () => {
+    mainWindow?.webContents.send('window:maximized', true);
+  });
+  mainWindow.on('unmaximize', () => {
+    mainWindow?.webContents.send('window:maximized', false);
+  });
+
+  mainWindow.on('close', (event) => {
+    if (storeData.settings.keepInTray && !isQuitting && !screenshotPath) {
+      event.preventDefault();
+      mainWindow.hide();
+    }
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+
+  await mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+
+  if (screenshotPath) {
+    setTimeout(async () => {
+      try {
+        const img = await mainWindow.webContents.capturePage();
+        fs.mkdirSync(path.dirname(screenshotPath), { recursive: true });
+        fs.writeFileSync(screenshotPath, img.toPNG());
+      } catch {
+        // ignore
+      } finally {
+        isQuitting = true;
+        app.quit();
+      }
+    }, 3600);
+  }
+}
+
+function registerIpcHandlers() {
+  ipcMain.handle('app:bootstrap', () => ({
+    version: pkg.version,
+    proxyBaseUrl: streamProxy.getBaseUrl(),
+    store: storeData,
+    connectStatus: connectServer.getStatus(),
+    hostname: os.hostname(),
+    initialView: getCliArg('--initial-view=') || 'home',
+    skipOnboarding: Boolean(getCliArg('--capture-screenshot='))
+  }));
+
+  ipcMain.handle('window:minimize', () => mainWindow?.minimize());
+  ipcMain.handle('window:maximize', () => {
+    if (!mainWindow) return false;
+    if (mainWindow.isMaximized()) mainWindow.unmaximize();
+    else mainWindow.maximize();
+    return mainWindow.isMaximized();
+  });
+  ipcMain.handle('window:close', () => {
+    if (!mainWindow) return;
+    if (storeData.settings.keepInTray && !isQuitting) {
+      mainWindow.hide();
+    } else {
+      isQuitting = true;
+      app.quit();
+    }
+  });
+  ipcMain.handle('window:isMaximized', () => Boolean(mainWindow?.isMaximized()));
+  ipcMain.handle('window:fullscreen', (_e, flag) => {
+    if (!mainWindow) return false;
+    const next = typeof flag === 'boolean' ? flag : !mainWindow.isFullScreen();
+    mainWindow.setFullScreen(next);
+    return next;
+  });
+
+  ipcMain.handle('store:save', (_e, patch) => {
+    if (!patch || typeof patch !== 'object') return storeData;
+    if (patch.profile) storeData.profile = { ...storeData.profile, ...patch.profile };
+    if (patch.settings) storeData.settings = { ...storeData.settings, ...patch.settings };
+    if (patch.lastSession) storeData.lastSession = { ...storeData.lastSession, ...patch.lastSession };
+    if (Array.isArray(patch.favorites)) storeData.favorites = patch.favorites;
+    if (Array.isArray(patch.playlists)) storeData.playlists = patch.playlists;
+    if (Array.isArray(patch.history)) storeData.history = patch.history.slice(0, 80);
+    if (Array.isArray(patch.recentSearches)) storeData.recentSearches = patch.recentSearches.slice(0, 12);
+    saveStore();
+    return storeData;
+  });
+
+  ipcMain.handle('store:resetSettings', () => {
+    storeData.settings = { ...defaultSettings(), onboardingDone: true };
+    saveStore();
+    return storeData;
+  });
+
+  ipcMain.handle('ytm:home', async (_e, moodQuery) => ytmClient.getHomeFeed(moodQuery || null));
+  ipcMain.handle('ytm:search', async (_e, query) => ytmClient.searchSongs(query, 28));
+  ipcMain.handle('ytm:related', async (_e, videoId) => ytmClient.getRelatedTracks(videoId, 16));
+
+  ipcMain.handle('banner:resolve', async (_e, track, preferTall) =>
+    animatedBanner.resolveForTrack(track, { preferTall: Boolean(preferTall) })
+  );
+
+  ipcMain.handle('lyrics:fetch', async (_e, title, artist, durationMs) =>
+    lyricsService.fetchLyrics(title, artist, durationMs || 0)
+  );
+
+  ipcMain.handle('importer:run', async (event, rawInput) =>
+    musicImporter.importFromInput(rawInput, (prog) => {
+      event.sender.send('importer:progress', prog);
+    })
+  );
+
+  ipcMain.handle('local:pickFolder', async () => {
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Chọn thư mục chứa nhạc trên máy tính',
+      properties: ['openDirectory']
+    });
+    if (res.canceled || !res.filePaths.length) return null;
+    return res.filePaths[0];
+  });
+
+  ipcMain.handle('local:scan', async (_e, folders) => {
+    const list = Array.isArray(folders) ? folders : storeData.settings.watchedFolders;
+    const tracks = scanFoldersRecursive(list, 600);
+    localTrackCount = tracks.length;
+    return tracks;
+  });
+
+  ipcMain.handle('profile:pickAvatar', async () => {
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Chọn ảnh đại diện cho thẻ thành viên Auralis',
+      filters: [{ name: 'Ảnh', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+      properties: ['openFile']
+    });
+    if (res.canceled || !res.filePaths.length) return null;
+    const fp = res.filePaths[0];
+    const stat = fs.statSync(fp);
+    if (stat.size > 4 * 1024 * 1024) {
+      throw new Error('Ảnh đại diện vượt quá 4 MB, hãy chọn ảnh nhẹ hơn.');
+    }
+    const ext = path.extname(fp).toLowerCase().replace('.', '');
+    const mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+    const b64 = fs.readFileSync(fp).toString('base64');
+    return `data:${mime};base64,${b64}`;
+  });
+
+  ipcMain.handle('backup:export', async () => {
+    const res = await dialog.showSaveDialog(mainWindow, {
+      title: 'Xuất bản sao lưu Auralis',
+      defaultPath: `auralis-backup-${new Date().toISOString().slice(0, 10)}.json`,
+      filters: [{ name: 'Tệp sao lưu Auralis JSON', extensions: ['json'] }]
+    });
+    if (res.canceled || !res.filePath) return { canceled: true };
+    const payload = {
+      app: 'Auralis',
+      exportedAt: new Date().toISOString(),
+      version: pkg.version,
+      data: storeData
+    };
+    fs.writeFileSync(res.filePath, JSON.stringify(payload, null, 2), 'utf8');
+    return { canceled: false, filePath: res.filePath };
+  });
+
+  ipcMain.handle('backup:import', async () => {
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Nhập bản sao lưu Auralis (.json)',
+      filters: [{ name: 'Tệp sao lưu Auralis JSON', extensions: ['json'] }],
+      properties: ['openFile']
+    });
+    if (res.canceled || !res.filePaths.length) return { canceled: true };
+    const raw = JSON.parse(fs.readFileSync(res.filePaths[0], 'utf8'));
+    const imported = raw.data || raw;
+    const defaults = defaultStore();
+    storeData = {
+      ...defaults,
+      ...storeData,
+      profile: { ...storeData.profile, ...(imported.profile || {}) },
+      settings: { ...storeData.settings, ...(imported.settings || {}), onboardingDone: true },
+      favorites: Array.isArray(imported.favorites) ? imported.favorites : storeData.favorites,
+      playlists: Array.isArray(imported.playlists) ? imported.playlists : storeData.playlists,
+      history: Array.isArray(imported.history) ? imported.history : storeData.history
+    };
+    saveStore();
+    return { canceled: false, store: storeData };
+  });
+
+  ipcMain.handle('cache:stats', async () => {
+    let storeSizeBytes = 0;
+    try {
+      storeSizeBytes = fs.existsSync(storePath) ? fs.statSync(storePath).size : 0;
+    } catch {
+      // ignore
+    }
+    return {
+      storeSizeBytes,
+      favoritesCount: storeData.favorites.length,
+      playlistsCount: storeData.playlists.length,
+      localTrackCount,
+      streamCacheEntries: ytmClient.streamCache.size + ytmClient.videoBackdropCache.size,
+      bannerCacheEntries: animatedBanner.cache.size,
+      lyricsCacheEntries: lyricsService.cache.size
+    };
+  });
+
+  ipcMain.handle('cache:clear', async () => {
+    ytmClient.streamCache.clear();
+    ytmClient.videoBackdropCache.clear();
+    animatedBanner.cache.clear();
+    lyricsService.cache.clear();
+    try {
+      await mainWindow?.webContents.session.clearCache();
+    } catch {
+      // ignore
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle('connect:toggle', async (_e, enabled) => {
+    storeData.settings.connectEnabled = Boolean(enabled);
+    saveStore();
+    if (enabled) {
+      await connectServer.start();
+    } else {
+      connectServer.stop();
+    }
+    return connectServer.getStatus();
+  });
+
+  ipcMain.handle('connect:status', () => connectServer.getStatus());
+
+  ipcMain.handle('connect:syncState', (_e, st) => {
+    connectServer.updateState(st || {});
+    return true;
+  });
+
+  ipcMain.handle('updater:check', async () => checkDesktopUpdate(pkg.version));
+
+  ipcMain.handle('shell:openExternal', async (_e, url) => {
+    if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
+      await shell.openExternal(url);
+      return true;
+    }
+    return false;
+  });
+}
+
+app.on('second-instance', () => {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  }
+});
+
+app.whenReady().then(async () => {
+  loadStore();
+  await streamProxy.start();
+  if (storeData.settings.connectEnabled) {
+    await connectServer.start();
+  }
+  registerIpcHandlers();
+  createTray();
+  registerMediaShortcuts();
+  await createMainWindow();
+});
+
+app.on('before-quit', () => {
+  isQuitting = true;
+  globalShortcut.unregisterAll();
+  connectServer.stop();
+  streamProxy.stop();
+});
+
+app.on('window-all-closed', () => {
+  if (isQuitting) app.quit();
+});

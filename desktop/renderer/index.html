@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Auralis</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="../node_modules/hls.js/dist/hls.min.js"></script>
+</head>
+<body>
+  <!-- Dynamic Album-Pigment Ambient Atmosphere -->
+  <div id="ambientBackdrop" class="ambient-backdrop" aria-hidden="true">
+    <div class="ambient-orb orb-1"></div>
+    <div class="ambient-orb orb-2"></div>
+    <div class="ambient-grain"></div>
+  </div>
+
+  <!-- Main Frameless Studio Shell -->
+  <div id="appShell" class="app-shell">
+    <!-- Custom Frameless Titlebar -->
+    <header class="titlebar">
+      <div class="titlebar-brand">
+        <img src="../assets/auralis.png" alt="Auralis" class="brand-logo" />
+        <span class="brand-name">Auralis</span>
+        <span id="titlebarVersion" class="version-chip">v1.0.0</span>
+      </div>
+
+      <button id="quickSearchTrigger" class="command-search-pill" title="Tìm kiếm nhanh (Ctrl+K)">
+        <svg viewBox="0 0 24 24" class="ico-sm"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="m20 20-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <span>Tìm bài hát, nghệ sĩ, hoặc dán link playlist...</span>
+        <kbd>Ctrl K</kbd>
+      </button>
+
+      <div class="titlebar-actions">
+        <button id="themeQuickToggle" class="icon-btn" title="Chuyển chế độ Tối / Sáng">
+          <svg id="themeIcon" viewBox="0 0 24 24" class="ico-sm"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+        <button id="stageToggleBtn" class="icon-btn" title="Ẩn / Hiện bảng Đang phát">
+          <svg viewBox="0 0 24 24" class="ico-sm"><rect x="3" y="4" width="18" height="16" rx="3" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M15 4v16" stroke="currentColor" stroke-width="1.9"/></svg>
+        </button>
+        <div class="win-controls">
+          <button id="winMin" class="win-btn" title="Thu nhỏ"><svg viewBox="0 0 12 12"><path d="M2 6h8" stroke="currentColor" stroke-width="1.3"/></svg></button>
+          <button id="winMax" class="win-btn" title="Phóng to"><svg viewBox="0 0 12 12"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></button>
+          <button id="winClose" class="win-btn close" title="Đóng"><svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7m0-7l-7 7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 3-Zone Workspace -->
+    <div class="workspace">
+      <!-- Left Floating Navigation Rail -->
+      <aside class="nav-rail">
+        <nav class="nav-group">
+          <button class="nav-item active" data-view="home">
+            <svg viewBox="0 0 24 24" class="ico"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+            <span>Khám phá</span>
+          </button>
+          <button class="nav-item" data-view="search">
+            <svg viewBox="0 0 24 24" class="ico"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m20 20-3.8-3.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            <span>Tìm kiếm</span>
+          </button>
+          <button class="nav-item" data-view="library">
+            <svg viewBox="0 0 24 24" class="ico"><path d="M4 19V5a1 1 0 0 1 1-1h3v16H5a1 1 0 0 1-1-1Zm6 1V4h4v16h-4Zm6 0 2.5-15.5L21 5l-2.5 15.5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+            <span>Thư viện</span>
+          </button>
+          <button class="nav-item" data-view="local">
+            <svg viewBox="0 0 24 24" class="ico"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+            <span>Nhạc trên máy</span>
+          </button>
+        </nav>
+
+        <div class="nav-divider"></div>
+
+        <nav class="nav-group">
+          <button id="openImportModalBtn" class="nav-item accent-soft">
+            <svg viewBox="0 0 24 24" class="ico"><path d="M12 4v11m0 0-4-4m4 4 4-4M4 18h16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Nhập danh sách</span>
+          </button>
+          <button class="nav-item" data-view="settings" data-settings-tab="audio-lab">
+            <svg viewBox="0 0 24 24" class="ico"><path d="M4 14v3m4-7v7m4-11v11m4-8v8m4-5v5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+            <span>Phòng âm thanh</span>
+          </button>
+        </nav>
+
+        <div class="nav-spacer"></div>
+
+        <nav class="nav-group nav-bottom">
+          <button class="nav-item" data-view="settings" data-settings-tab="appearance">
+            <svg viewBox="0 0 24 24" class="ico"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+            <span>Cài đặt</span>
+          </button>
+          <button id="profileRailCard" class="profile-rail-pill" data-view="settings" data-settings-tab="profile">
+            <img id="railAvatar" src="../assets/mascot_chibi.png" alt="" class="rail-avatar" />
+            <div class="rail-profile-meta">
+              <strong id="railUserName">Bạn</strong>
+              <span>Thẻ thành viên</span>
+            </div>
+          </button>
+        </nav>
+      </aside>
+
+      <!-- Main Stage Content -->
+      <main id="mainStage" class="main-stage">
+        <!-- HOME VIEW -->
+        <section id="view-home" class="view active">
+          <div class="home-header">
+            <div>
+              <h1 id="homeGreeting" class="display-title">Chào buổi tối</h1>
+              <p class="subtitle">Không gian âm thanh độ phân giải cao dành riêng cho bạn</p>
+            </div>
+            <div id="moodPills" class="mood-pills"></div>
+          </div>
+
+          <!-- Full-Bleed Cinema Hero Carousel (Live Apple Motion / YouTube MV) -->
+          <div id="heroStage" class="hero-stage">
+            <img id="heroPoster" class="hero-media" alt="" />
+            <video id="heroVideo" class="hero-media hero-video" muted loop playsinline></video>
+            <div class="hero-scrim"></div>
+            <div class="hero-content">
+              <div class="hero-badges">
+                <span id="heroSourceBadge" class="glass-badge">Nổi bật hôm nay</span>
+                <span id="heroMotionBadge" class="glass-badge motion hidden">Bìa động</span>
+              </div>
+              <h2 id="heroTitle" class="hero-title">Đang tải không gian âm nhạc...</h2>
+              <p id="heroArtist" class="hero-artist">Auralis Spatial Studio</p>
+              <div class="hero-actions">
+                <button id="heroPlayBtn" class="btn-primary">
+                  <svg viewBox="0 0 24 24" class="ico-sm"><path d="M7 5.5v13l11-6.5z" fill="currentColor"/></svg>
+                  <span>Phát ngay</span>
+                </button>
+                <button id="heroRadioBtn" class="btn-glass">Mở toàn màn hình</button>
+              </div>
+            </div>
+            <div class="hero-nav">
+              <button id="heroPrev" class="hero-arrow" title="Bài nổi bật trước">‹</button>
+              <div id="heroDots" class="hero-dots"></div>
+              <button id="heroNext" class="hero-arrow" title="Bài nổi bật tiếp">›</button>
+            </div>
+          </div>
+
+          <!-- Speed Dial 3x2 -->
+          <div id="speedDialBlock" class="section-block hidden">
+            <div class="section-head">
+              <h3>Bật nhanh</h3>
+              <span class="section-note">Gợi ý tức thì từ nhịp nghe của bạn</span>
+            </div>
+            <div id="speedDialGrid" class="speed-dial-grid"></div>
+          </div>
+
+          <!-- Editorial Shelves -->
+          <div id="homeShelves" class="shelves-container"></div>
+        </section>
+
+        <!-- SEARCH VIEW -->
+        <section id="view-search" class="view">
+          <div class="search-hero-bar">
+            <svg viewBox="0 0 24 24" class="ico"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="m20 20-3.8-3.8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+            <input id="searchInput" type="text" placeholder="Nhập tên bài hát, nghệ sĩ, album..." autocomplete="off" />
+            <button id="searchClearBtn" class="icon-btn hidden">✕</button>
+            <button id="searchSubmitBtn" class="btn-primary compact">Tìm kiếm</button>
+          </div>
+          <div id="recentSearchRow" class="chip-row"></div>
+          <div id="searchStatus" class="status-line"></div>
+          <div id="searchResults" class="track-table"></div>
+        </section>
+
+        <!-- LIBRARY VIEW -->
+        <section id="view-library" class="view">
+          <div class="view-head">
+            <div>
+              <h1 class="display-title">Thư viện của bạn</h1>
+              <p class="subtitle">Bài hát yêu thích, danh sách phát và lịch sử nghe đồng bộ</p>
+            </div>
+            <div class="head-actions">
+              <button id="libImportBtn" class="btn-glass">Nhập Spotify / Apple / YouTube</button>
+              <button id="libNewPlaylistBtn" class="btn-primary compact">+ Danh sách mới</button>
+            </div>
+          </div>
+          <div class="segmented-tabs" id="libraryTabs">
+            <button class="seg-tab active" data-lib-tab="favorites">Yêu thích</button>
+            <button class="seg-tab" data-lib-tab="playlists">Danh sách phát</button>
+            <button class="seg-tab" data-lib-tab="history">Nghe gần đây</button>
+          </div>
+          <div id="libraryBody"></div>
+        </section>
+
+        <!-- LOCAL MUSIC VIEW -->
+        <section id="view-local" class="view">
+          <div class="view-head">
+            <div>
+              <h1 class="display-title">Nhạc trên máy</h1>
+              <p class="subtitle">Phát trực tiếp FLAC, WAV, MP3, M4A qua bộ xử lý EQ 6 băng tần</p>
+            </div>
+            <div class="head-actions">
+              <button id="localAddFolderBtn" class="btn-glass">+ Thêm thư mục</button>
+              <button id="localRescanBtn" class="btn-primary compact">Quét lại ngay</button>
+            </div>
+          </div>
+          <div id="localFolderChips" class="chip-row"></div>
+          <div id="localTracksList" class="track-table"></div>
+        </section>
+
+        <!-- FULL-CANVAS SETTINGS & AUDIO LAB STUDIO VIEW -->
+        <section id="view-settings" class="view settings-studio">
+          <aside class="settings-sidebar">
+            <h2 class="settings-title">Cài đặt</h2>
+            <div class="settings-search-box">
+              <svg viewBox="0 0 24 24" class="ico-xs"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="m20 20-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+              <input id="settingsSearch" type="text" placeholder="Tìm tùy chọn..." />
+            </div>
+
+            <div class="settings-nav-scroll">
+              <div class="settings-group-label">Âm thanh</div>
+              <button class="settings-nav-btn active" data-stab="audio-lab">Phòng âm thanh</button>
+              <button class="settings-nav-btn" data-stab="playback">Phát nhạc</button>
+              <button class="settings-nav-btn" data-stab="local-dirs">Nhạc trên máy</button>
+
+              <div class="settings-group-label">Hiển thị</div>
+              <button class="settings-nav-btn" data-stab="now-playing">Không gian Đang phát</button>
+              <button class="settings-nav-btn" data-stab="appearance">Giao diện &amp; Chủ đề</button>
+              <button class="settings-nav-btn" data-stab="behavior">Hành vi ứng dụng</button>
+
+              <div class="settings-group-label">Hệ thống</div>
+              <button class="settings-nav-btn" data-stab="profile">Hồ sơ thành viên</button>
+              <button class="settings-nav-btn" data-stab="connect">Kết nối điện thoại</button>
+              <button class="settings-nav-btn" data-stab="storage">Lưu trữ &amp; Sao lưu</button>
+              <button class="settings-nav-btn" data-stab="about">Cập nhật &amp; Thông tin</button>
+            </div>
+          </aside>
+
+          <div id="settingsCanvas" class="settings-canvas"></div>
+        </section>
+      </main>
+
+      <!-- Collapsible Right Live Stage Panel -->
+      <aside id="liveStagePanel" class="live-stage-panel">
+        <div class="stage-tabs">
+          <button class="stage-tab active" data-stage-tab="now">Đang phát</button>
+          <button class="stage-tab" data-stage-tab="lyrics">Lời bài hát</button>
+          <button class="stage-tab" data-stage-tab="queue">Hàng chờ</button>
+        </div>
+
+        <div id="stage-now" class="stage-pane active">
+          <div class="stage-art-frame">
+            <img id="stageArtImg" src="../assets/auralis.png" alt="" />
+            <video id="stageArtVideo" class="stage-art-video" muted loop playsinline></video>
+            <span id="stageMotionTag" class="glass-badge motion hidden">Bìa động</span>
+            <button id="stageExpandCinemaBtn" class="stage-expand-btn" title="Toàn màn hình Điện ảnh (F)">
+              <svg viewBox="0 0 24 24" class="ico-sm"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+            </button>
+          </div>
+          <div class="stage-track-meta">
+            <div class="stage-track-text">
+              <h3 id="stageTitle">Chọn một bài hát</h3>
+              <p id="stageArtist">Auralis Spatial Studio</p>
+            </div>
+            <button id="stageHeartBtn" class="icon-btn" title="Yêu thích">♡</button>
+          </div>
+          <canvas id="stageSpectrumCanvas" class="stage-spectrum" width="300" height="58"></canvas>
+          <div class="stage-quick-bar">
+            <button id="stageAddPlBtn" class="btn-glass compact">+ Thêm vào playlist</button>
+            <button id="stageOpenEqBtn" class="btn-glass compact">EQ 6 băng</button>
+          </div>
+        </div>
+
+        <div id="stage-lyrics" class="stage-pane">
+          <div id="stageLyricsList" class="lyrics-scroll"></div>
+        </div>
+
+        <div id="stage-queue" class="stage-pane">
+          <div class="queue-header">
+            <span id="queueCountLabel">Hàng chờ trống</span>
+            <button id="clearQueueBtn" class="text-btn">Xóa hàng chờ</button>
+          </div>
+          <div id="stageQueueList" class="queue-scroll"></div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Floating Capsule Playback Dock -->
+    <footer class="player-dock">
+      <div class="dock-left">
+        <div class="dock-art-wrap" id="dockOpenCinema" title="Mở chế độ Điện ảnh (F)">
+          <img id="dockArt" src="../assets/auralis.png" alt="" />
+          <div id="dockBuffering" class="dock-spinner hidden"></div>
+        </div>
+        <div class="dock-meta">
+          <div id="dockTitle" class="dock-title">Sẵn sàng phát nhạc</div>
+          <div id="dockArtist" class="dock-artist">Auralis Desktop</div>
+        </div>
+        <button id="dockHeartBtn" class="icon-btn heart-btn" title="Yêu thích">♡</button>
+      </div>
+
+      <div class="dock-center">
+        <div class="transport-row">
+          <button id="btnShuffle" class="icon-btn transport-sub" title="Phát ngẫu nhiên">
+            <svg viewBox="0 0 24 24" class="ico-sm"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <button id="btnPrev" class="icon-btn" title="Bài trước">
+            <svg viewBox="0 0 24 24" class="ico"><path d="M6 6v12M18 6l-9 6 9 6z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+          </button>
+          <button id="btnPlay" class="play-capsule" title="Phát / Tạm dừng (Space)">
+            <svg id="playGlyph" viewBox="0 0 24 24" class="ico"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>
+          </button>
+          <button id="btnNext" class="icon-btn" title="Bài tiếp theo">
+            <svg viewBox="0 0 24 24" class="ico"><path d="M18 6v12M6 6l9 6-9 6z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+          </button>
+          <button id="btnRepeat" class="icon-btn transport-sub" title="Lặp lại">
+            <svg viewBox="0 0 24 24" class="ico-sm"><path d="M17 2l4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+
+        <div class="seek-row">
+          <span id="timeCurrent" class="time-mono">0:00</span>
+          <div id="waveSeekWrap" class="wave-seek-wrap">
+            <canvas id="waveSeekCanvas" width="540" height="22"></canvas>
+            <input id="seekRange" type="range" min="0" max="1000" value="0" aria-label="Tiến độ bài hát" />
+          </div>
+          <span id="timeTotal" class="time-mono">0:00</span>
+        </div>
+      </div>
+
+      <div class="dock-right">
+        <button id="dockEqBadge" class="eq-pill" title="Mở Phòng âm thanh EQ">EQ</button>
+        <button id="btnMute" class="icon-btn" title="Tắt / Bật tiếng">
+          <svg viewBox="0 0 24 24" class="ico-sm"><path d="M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a9.5 9.5 0 0 1 0 14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <input id="volumeSlider" class="vol-slider" type="range" min="0" max="100" value="85" aria-label="Âm lượng" />
+        <button id="btnCinema" class="icon-btn" title="Toàn màn hình Điện ảnh (F)">
+          <svg viewBox="0 0 24 24" class="ico-sm"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Fullscreen Cinema Stage Overlay (Square Studio Card OR Edge-to-Edge Cinema) -->
+  <div id="cinemaOverlay" class="cinema-overlay hidden" data-style="cinema">
+    <img id="cinemaBgPoster" class="cinema-bg" alt="" />
+    <video id="cinemaBgVideo" class="cinema-bg cinema-video" muted loop playsinline></video>
+    <div class="cinema-vignette"></div>
+
+    <div class="cinema-top">
+      <div class="cinema-brand">
+        <img src="../assets/auralis.png" alt="" />
+        <span id="cinemaBadgeText">Không gian Điện ảnh</span>
+      </div>
+      <div class="cinema-top-actions">
+        <button id="cinemaStyleSwitch" class="btn-glass compact">Đổi bố cục: Tràn viền</button>
+        <button id="cinemaCloseBtn" class="icon-btn">✕</button>
+      </div>
+    </div>
+
+    <div class="cinema-body">
+      <div class="cinema-left">
+        <div class="cinema-art-card">
+          <img id="cinemaCardPoster" alt="" />
+          <video id="cinemaCardVideo" class="cinema-card-video" muted loop playsinline></video>
+        </div>
+        <h2 id="cinemaTitle">Chưa phát bài hát</h2>
+        <p id="cinemaArtist">Auralis Desktop</p>
+      </div>
+
+      <div class="cinema-right">
+        <div id="cinemaLyrics" class="cinema-lyrics-list"></div>
+      </div>
+    </div>
+
+    <div class="cinema-bottom">
+      <div class="cinema-transport">
+        <button id="cinPrev" class="icon-btn">⏮</button>
+        <button id="cinPlay" class="play-capsule">▶</button>
+        <button id="cinNext" class="icon-btn">⏭</button>
+      </div>
+      <div class="cinema-seek">
+        <span id="cinCur" class="time-mono">0:00</span>
+        <input id="cinSeek" type="range" min="0" max="1000" value="0" />
+        <span id="cinTot" class="time-mono">0:00</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Cross-Platform Playlist Importer Modal -->
+  <div id="importModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>Nhập danh sách từ mọi nền tảng</h3>
+        <button id="importCloseBtn" class="icon-btn">✕</button>
+      </div>
+      <p class="modal-desc">Dán liên kết công khai từ <strong>Spotify</strong>, <strong>Apple Music</strong>, <strong>YouTube Music</strong>, <strong>Deezer</strong> hoặc dán danh sách tên bài hát (mỗi dòng một bài, dạng <em>Nghệ sĩ - Tên bài</em>). Không cần đăng nhập.</p>
+      <textarea id="importTextarea" rows="5" placeholder="https://open.spotify.com/playlist/... hoặc dán danh sách bài hát"></textarea>
+      <div id="importProgress" class="import-progress hidden"></div>
+      <div class="modal-actions">
+        <button id="importCancelBtn" class="btn-glass">Hủy</button>
+        <button id="importStartBtn" class="btn-primary">Bắt đầu nhập</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add to Playlist / Create Playlist Modal -->
+  <div id="playlistModal" class="modal-backdrop hidden">
+    <div class="modal-card compact-modal">
+      <div class="modal-head">
+        <h3 id="playlistModalTitle">Danh sách phát</h3>
+        <button id="playlistModalClose" class="icon-btn">✕</button>
+      </div>
+      <div id="playlistModalBody"></div>
+    </div>
+  </div>
+
+  <!-- First-Run Welcome Onboarding -->
+  <div id="onboardingOverlay" class="modal-backdrop hidden">
+    <div class="modal-card onboarding-card">
+      <img src="../assets/auralis.png" alt="Auralis" class="onboard-logo" />
+      <h2>Chào mừng tới Auralis Desktop</h2>
+      <p class="modal-desc">Không gian nghe nhạc độ phân giải cao với EQ 6 băng tần, hòa âm mượt giữa các bài hát, bìa động và lời nhạc đồng bộ.</p>
+      <label class="field-label" for="onboardNameInput">Tên hiển thị của bạn</label>
+      <input id="onboardNameInput" type="text" class="text-input" placeholder="Nhập tên của bạn..." />
+      <div class="onboard-theme-row">
+        <button id="onboardDark" class="theme-choice active">Tối Obsidian</button>
+        <button id="onboardLight" class="theme-choice">Sáng Porcelain</button>
+      </div>
+      <div class="modal-actions">
+        <button id="onboardImportBtn" class="btn-glass">Nhập nhạc từ Spotify / YouTube</button>
+        <button id="onboardDoneBtn" class="btn-primary">Bắt đầu nghe nhạc</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Auto-Dismiss Toast (2.4s) -->
+  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+
+  <script src="./audioEngine.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

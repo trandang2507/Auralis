@@ -1,0 +1,2186 @@
+/* Auralis Desktop — Renderer Controller */
+(function () {
+  'use strict';
+
+  const MOODS = [
+    { label: 'Tất cả', query: null },
+    { label: 'Thư giãn', query: 'Nhạc chill thư giãn nhẹ nhàng' },
+    { label: 'Tập trung', query: 'Lofi focus instrumental study beats' },
+    { label: 'Năng lượng', query: 'Workout pop electronic energetic hits' },
+    { label: 'Đêm khuya', query: 'Late night R&B ballad acoustic' },
+    { label: 'V-Pop', query: 'V-Pop hit mới nhất 2026' }
+  ];
+
+  const state = {
+    version: '1.0.0',
+    hostname: 'Auralis PC',
+    proxyBaseUrl: '',
+    store: null,
+    connectStatus: { running: false, url: '', hostname: '' },
+    activeView: 'home',
+    activeSettingsTab: 'audio-lab',
+    activeLibTab: 'favorites',
+    activeMoodIdx: 0,
+    homeSections: [],
+    heroTracks: [],
+    heroIdx: 0,
+    heroTimer: null,
+    localTracks: [],
+    searchResults: [],
+    queue: [],
+    queueIdx: -1,
+    shuffle: false,
+    repeat: 'off', // off | all | one
+    lyrics: { hasSynced: false, syncedLines: [], plainLyrics: null },
+    activeLyricIdx: -1,
+    currentBanner: null,
+    hlsInstances: new Map(),
+    sleepTimerId: null,
+    sleepTimerEndMs: 0,
+    updateStatus: null,
+    wavePhase: 0,
+    eqDraggingIdx: -1
+  };
+
+  let engine = null;
+  let saveDebounce = null;
+  let connectSyncTick = 0;
+
+  const $ = (sel) => document.querySelector(sel);
+  const $$ = (sel) => [...document.querySelectorAll(sel)];
+
+  function fmtTime(ms) {
+    const totalSec = Math.max(0, Math.floor((ms || 0) / 1000));
+    const m = Math.floor(totalSec / 60);
+    const s = totalSec % 60;
+    return `${m}:${String(s).padStart(2, '0')}`;
+  }
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function showToast(msg) {
+    const stack = $('#toastStack');
+    const el = document.createElement('div');
+    el.className = 'toast-item';
+    el.textContent = msg;
+    stack.appendChild(el);
+    setTimeout(() => {
+      el.style.opacity = '0';
+      el.style.transform = 'translateY(6px)';
+      el.style.transition = 'all 0.25s ease';
+      setTimeout(() => el.remove(), 260);
+    }, 2400);
+  }
+
+  function scheduleSave(patch) {
+    if (!state.store) return;
+    if (patch.settings) state.store.settings = { ...state.store.settings, ...patch.settings };
+    if (patch.profile) state.store.profile = { ...state.store.profile, ...patch.profile };
+    if (patch.favorites) state.store.favorites = patch.favorites;
+    if (patch.playlists) state.store.playlists = patch.playlists;
+    if (patch.history) state.store.history = patch.history;
+    if (patch.recentSearches) state.store.recentSearches = patch.recentSearches;
+    if (patch.lastSession) state.store.lastSession = { ...state.store.lastSession, ...patch.lastSession };
+
+    clearTimeout(saveDebounce);
+    saveDebounce = setTimeout(() => {
+      window.auralis.store.save({
+        profile: state.store.profile,
+        settings: state.store.settings,
+        favorites: state.store.favorites,
+        playlists: state.store.playlists,
+        history: state.store.history,
+        recentSearches: state.store.recentSearches,
+        lastSession: state.store.lastSession
+      });
+    }, 220);
+  }
+
+  function applyVisualSettings() {
+    const s = state.store.settings;
+    document.documentElement.setAttribute('data-theme', s.themeMode === 'light' ? 'light' : 'dark');
+    document.documentElement.setAttribute('data-blur', s.blurQuality || 'high');
+    document.documentElement.setAttribute('data-motion', s.motionSprings ? 'on' : 'off');
+    document.documentElement.style.setProperty('--cover-radius', `${s.coverRadius || 18}px`);
+    document.documentElement.style.setProperty('--lyric-scale', String((s.lyricScale || 100) / 100));
+    $('#ambientBackdrop').classList.toggle('off', !s.ambientBackdrop);
+    $('#cinemaOverlay').setAttribute('data-style', s.playerStyle === 'card' ? 'card' : 'cinema');
+    $('#cinemaStyleSwitch').textContent =
+      s.playerStyle === 'card' ? 'Đổi bố cục: Thẻ nổi Studio' : 'Đổi bố cục: Tràn viền Điện ảnh';
+    $('#dockEqBadge').classList.toggle('active', Boolean(s.eqEnabled));
+
+    // Update theme icon sun/moon
+    $('#themeIcon').innerHTML =
+      s.themeMode === 'light'
+        ? '<circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>'
+        : '<path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
+
+    // Sync profile rail
+    $('#railUserName').textContent = state.store.profile.userName || 'Bạn';
+    $('#railAvatar').src = state.store.profile.avatarDataUrl || '../assets/mascot_chibi.png';
+    updateGreeting();
+  }
+
+  function updateGreeting() {
+    const h = new Date().getHours();
+    const base = h < 12 ? 'Chào buổi sáng' : h < 18 ? 'Chào buổi chiều' : 'Chào buổi tối';
+    const name = state.store?.profile?.userName;
+    $('#homeGreeting').textContent = name && name !== 'Bạn' ? `${base}, ${name}` : base;
+  }
+
+  function extractDominantRgb(artworkUrl) {
+    if (!artworkUrl || !state.proxyBaseUrl) return;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const c = document.createElement('canvas');
+        c.width = 20;
+        c.height = 20;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0, 20, 20);
+        const data = ctx.getImageData(0, 0, 20, 20).data;
+        let bestR = 120;
+        let bestG = 176;
+        let bestB = 255;
+        let bestScore = -1;
+        for (let i = 0; i < data.length; i += 4) {
+          const r = data[i];
+          const g = data[i + 1];
+          const b = data[i + 2];
+          const max = Math.max(r, g, b);
+          const min = Math.min(r, g, b);
+          const sat = max === 0 ? 0 : (max - min) / max;
+          const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+          if (lum < 0.22 || lum > 0.86) continue;
+          const score = sat * 2.2 + (1 - Math.abs(lum - 0.55));
+          if (score > bestScore) {
+            bestScore = score;
+            bestR = Math.min(255, Math.round(r * 1.12));
+            bestG = Math.min(255, Math.round(g * 1.12));
+            bestB = Math.min(255, Math.round(b * 1.12));
+          }
+        }
+        document.documentElement.style.setProperty('--accent-r', String(bestR));
+        document.documentElement.style.setProperty('--accent-g', String(bestG));
+        document.documentElement.style.setProperty('--accent-b', String(bestB));
+      } catch {
+        // ignore pigment extraction errors
+      }
+    };
+    img.src = `${state.proxyBaseUrl}/stream/art?url=${encodeURIComponent(artworkUrl)}`;
+  }
+
+  /* ---- Motion Video (Apple Motion HLS + YouTube H.264 MV) Helper ---- */
+  function detachVideo(videoEl) {
+    if (!videoEl) return;
+    const prevHls = state.hlsInstances.get(videoEl);
+    if (prevHls) {
+      prevHls.destroy();
+      state.hlsInstances.delete(videoEl);
+    }
+    videoEl.classList.remove('ready');
+    videoEl.pause();
+    videoEl.removeAttribute('src');
+    videoEl.load();
+  }
+
+  function attachMotionToVideo(videoEl, banner) {
+    detachVideo(videoEl);
+    const s = state.store.settings;
+    if (!videoEl || !banner || !banner.videoUrl || s.dataSaver) return;
+    if (banner.badgeLabel === 'MOTION' && !s.animatedCoversEnabled) return;
+    if (banner.badgeLabel === 'MV' && !s.ytVideoEnabled) return;
+
+    const markReady = () => {
+      if (banner.startOffsetMs > 0 && videoEl.currentTime < 1) {
+        try {
+          videoEl.currentTime = banner.startOffsetMs / 1000;
+        } catch {
+          // ignore
+        }
+      }
+      videoEl.classList.add('ready');
+      videoEl.play().catch(() => {});
+    };
+
+    if (banner.isHls && window.Hls && window.Hls.isSupported()) {
+      const hls = new window.Hls({ enableWorker: true, maxBufferLength: 10 });
+      state.hlsInstances.set(videoEl, hls);
+      hls.loadSource(banner.videoUrl);
+      hls.attachMedia(videoEl);
+      hls.on(window.Hls.Events.MANIFEST_PARSED, markReady);
+    } else if (!banner.isHls) {
+      const proxied = `${state.proxyBaseUrl}/stream/video?url=${encodeURIComponent(banner.videoUrl)}&ua=${encodeURIComponent(banner.userAgent || '')}`;
+      videoEl.src = proxied;
+      videoEl.addEventListener('canplay', markReady, { once: true });
+      videoEl.load();
+    }
+  }
+
+  /* ---- Navigation ---- */
+  function switchView(viewName, settingsTab = null) {
+    state.activeView = viewName;
+    $$('.nav-item').forEach((btn) => {
+      const match =
+        btn.dataset.view === viewName &&
+        (!btn.dataset.settingsTab || !settingsTab || btn.dataset.settingsTab === settingsTab);
+      btn.classList.toggle('active', match);
+    });
+    $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${viewName}`));
+    if (viewName === 'search') {
+      setTimeout(() => $('#searchInput').focus(), 40);
+      renderRecentSearches();
+    } else if (viewName === 'library') {
+      renderLibrary();
+    } else if (viewName === 'local') {
+      renderLocalView();
+    } else if (viewName === 'settings') {
+      if (settingsTab) state.activeSettingsTab = settingsTab;
+      renderSettingsTab(state.activeSettingsTab);
+    }
+  }
+
+  /* ---- Queue & Playback ---- */
+  function isFavorite(trackId) {
+    return Boolean(state.store?.favorites.some((t) => t.id === trackId));
+  }
+
+  function toggleFavorite(track) {
+    if (!track) return;
+    const exists = isFavorite(track.id);
+    const next = exists
+      ? state.store.favorites.filter((t) => t.id !== track.id)
+      : [track, ...state.store.favorites];
+    scheduleSave({ favorites: next });
+    updateHeartButtons();
+    if (state.activeView === 'library') renderLibrary();
+    showToast(exists ? 'Đã bỏ khỏi Yêu thích' : 'Đã thêm vào Yêu thích');
+  }
+
+  function updateHeartButtons() {
+    const cur = engine?.currentTrack;
+    const loved = cur ? isFavorite(cur.id) : false;
+    [$('#dockHeartBtn'), $('#stageHeartBtn')].forEach((b) => {
+      b.textContent = loved ? '♥' : '♡';
+      b.classList.toggle('loved', loved);
+    });
+  }
+
+  async function playFromList(tracks, startIndex = 0) {
+    if (!Array.isArray(tracks) || !tracks.length) return;
+    state.queue = [...tracks];
+    state.queueIdx = Math.max(0, Math.min(startIndex, tracks.length - 1));
+    await startQueueIndex(state.queueIdx);
+  }
+
+  async function startQueueIndex(idx) {
+    const track = state.queue[idx];
+    if (!track) return;
+    state.queueIdx = idx;
+    await engine.playTrack(track);
+    onTrackChanged(track);
+
+    // Fetch related tracks automatically when queue is near the end
+    if (
+      state.store.settings.autoPlay &&
+      track.source === 'YOUTUBE' &&
+      state.queue.length - idx <= 2
+    ) {
+      window.auralis.ytm.related(track.id).then((rel) => {
+        if (!Array.isArray(rel) || !rel.length) return;
+        const existing = new Set(state.queue.map((t) => t.id));
+        const fresh = rel.filter((r) => !existing.has(r.id));
+        if (fresh.length) {
+          state.queue.push(...fresh);
+          renderQueue();
+        }
+      }).catch(() => {});
+    }
+  }
+
+  function getNextIndex() {
+    if (!state.queue.length) return -1;
+    if (state.repeat === 'one') return state.queueIdx;
+    if (state.shuffle && state.queue.length > 1) {
+      let r = state.queueIdx;
+      while (r === state.queueIdx) r = Math.floor(Math.random() * state.queue.length);
+      return r;
+    }
+    if (state.queueIdx + 1 < state.queue.length) return state.queueIdx + 1;
+    if (state.repeat === 'all') return 0;
+    return -1;
+  }
+
+  function playNext() {
+    const nextIdx = getNextIndex();
+    if (nextIdx >= 0) startQueueIndex(nextIdx);
+  }
+
+  function playPrev() {
+    const snap = engine.getSnapshot();
+    if (snap.positionMs > 4000) {
+      engine.seekToSec(0);
+      return;
+    }
+    if (state.queueIdx > 0) startQueueIndex(state.queueIdx - 1);
+    else engine.seekToSec(0);
+  }
+
+  async function onTrackChanged(track) {
+    if (!track) return;
+    const art = track.artworkUrl || '../assets/auralis.png';
+    $('#dockArt').src = art;
+    $('#dockTitle').textContent = track.title;
+    $('#dockArtist').textContent = track.artist;
+
+    $('#stageArtImg').src = art;
+    $('#stageTitle').textContent = track.title;
+    $('#stageArtist').textContent = track.artist;
+
+    $('#cinemaBgPoster').src = art;
+    $('#cinemaCardPoster').src = art;
+    $('#cinemaTitle').textContent = track.title;
+    $('#cinemaArtist').textContent = track.artist;
+    $('#cinemaBadgeText').textContent = track.source === 'LOCAL' ? 'Nhạc trên máy • Không gian Điện ảnh' : 'Không gian Điện ảnh';
+
+    extractDominantRgb(track.artworkUrl);
+    updateHeartButtons();
+    renderQueue();
+
+    // Record history
+    const hist = [track, ...state.store.history.filter((t) => t.id !== track.id)].slice(0, 60);
+    scheduleSave({
+      history: hist,
+      lastSession: {
+        track,
+        queue: state.queue.slice(0, 40),
+        positionMs: 0,
+        volume: engine.volume,
+        shuffle: state.shuffle,
+        repeat: state.repeat
+      }
+    });
+
+    // Resolve lyrics + Motion Cover/MV concurrently
+    state.lyrics = { hasSynced: false, syncedLines: [], plainLyrics: null };
+    state.activeLyricIdx = -1;
+    renderLyrics();
+
+    window.auralis.lyrics.fetch(track.title, track.artist, track.durationMs).then((res) => {
+      if (engine.currentTrack?.id !== track.id) return;
+      state.lyrics = res || { hasSynced: false, syncedLines: [], plainLyrics: null };
+      renderLyrics();
+    }).catch(() => {});
+
+    detachVideo($('#stageArtVideo'));
+    detachVideo($('#cinemaBgVideo'));
+    detachVideo($('#cinemaCardVideo'));
+    $('#stageMotionTag').classList.add('hidden');
+    state.currentBanner = null;
+
+    if (!state.store.settings.dataSaver && (state.store.settings.animatedCoversEnabled || state.store.settings.ytVideoEnabled)) {
+      window.auralis.banner.resolve(track, false).then((banner) => {
+        if (engine.currentTrack?.id !== track.id || !banner) return;
+        state.currentBanner = banner;
+        $('#stageMotionTag').textContent = banner.badgeLabel === 'MV' ? 'MV chính thức' : 'Bìa động';
+        $('#stageMotionTag').classList.remove('hidden');
+        attachMotionToVideo($('#stageArtVideo'), banner);
+        if (!$('#cinemaOverlay').classList.contains('hidden')) {
+          attachMotionToVideo($('#cinemaBgVideo'), banner);
+          attachMotionToVideo($('#cinemaCardVideo'), banner);
+        }
+      }).catch(() => {});
+    }
+  }
+
+  function syncPlaybackUI(snap) {
+    const playing = Boolean(snap.isPlaying);
+    const glyph = playing
+      ? '<rect x="6.5" y="5" width="4" height="14" rx="1.4" fill="currentColor"/><rect x="13.5" y="5" width="4" height="14" rx="1.4" fill="currentColor"/>'
+      : '<path d="M8 5.5v13l11-6.5z" fill="currentColor"/>';
+    $('#playGlyph').innerHTML = glyph;
+    $('#cinPlay').textContent = playing ? '⏸' : '▶';
+
+    $('#timeCurrent').textContent = fmtTime(snap.positionMs);
+    $('#timeTotal').textContent = fmtTime(snap.durationMs);
+    $('#cinCur').textContent = fmtTime(snap.positionMs);
+    $('#cinTot').textContent = fmtTime(snap.durationMs);
+
+    const ratio = snap.durationMs > 0 ? Math.min(1, snap.positionMs / snap.durationMs) : 0;
+    $('#seekRange').value = String(Math.round(ratio * 1000));
+    $('#cinSeek').value = String(Math.round(ratio * 1000));
+
+    // Sync active lyric line with user time offset
+    if (state.lyrics.hasSynced && state.lyrics.syncedLines.length) {
+      const adjustedMs = snap.positionMs + (state.store.settings.lyricOffsetMs || 0);
+      let active = -1;
+      for (let i = 0; i < state.lyrics.syncedLines.length; i++) {
+        if (state.lyrics.syncedLines[i].timeMs <= adjustedMs) active = i;
+        else break;
+      }
+      if (active !== state.activeLyricIdx) {
+        state.activeLyricIdx = active;
+        highlightLyricIndex(active);
+      }
+    }
+
+    // Throttle LAN Connect status push (~1/s)
+    const now = Date.now();
+    if (state.connectStatus.running && now - connectSyncTick > 900) {
+      connectSyncTick = now;
+      window.auralis.connect.syncState({
+        title: snap.track?.title || 'Chưa phát bài hát',
+        artist: snap.track?.artist || 'Auralis Desktop',
+        artworkUrl: snap.track?.artworkUrl || '',
+        isPlaying: playing,
+        positionMs: snap.positionMs,
+        durationMs: snap.durationMs,
+        volume: snap.volume
+      });
+    }
+  }
+
+  /* ---- Lyrics & Queue Rendering ---- */
+  function renderLyrics() {
+    const containers = [$('#stageLyricsList'), $('#cinemaLyrics')];
+    const s = state.store.settings;
+
+    containers.forEach((el) => {
+      if (!el) return;
+      if (state.lyrics.hasSynced && state.lyrics.syncedLines.length) {
+        el.innerHTML = state.lyrics.syncedLines
+          .map(
+            (line, idx) =>
+              `<div class="lyric-line ${s.lyricGlow ? 'glow' : ''}" data-lidx="${idx}" data-ms="${line.timeMs}">${escapeHtml(line.text)}</div>`
+          )
+          .join('');
+        el.querySelectorAll('.lyric-line').forEach((node) => {
+          node.addEventListener('click', () => {
+            const ms = Number(node.dataset.ms) || 0;
+            engine.seekToSec(ms / 1000);
+          });
+        });
+      } else if (state.lyrics.plainLyrics) {
+        el.innerHTML = state.lyrics.plainLyrics
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .map((t) => `<div class="lyric-line" style="opacity:0.8;cursor:default">${escapeHtml(t)}</div>`)
+          .join('');
+      } else {
+        el.innerHTML = `<div class="empty-state">Chưa có lời bài hát cho bản nhạc này.</div>`;
+      }
+    });
+    if (state.activeLyricIdx >= 0) highlightLyricIndex(state.activeLyricIdx);
+  }
+
+  function highlightLyricIndex(activeIdx) {
+    const useBlur = Boolean(state.store.settings.lyricDistanceBlur);
+    const useGlow = Boolean(state.store.settings.lyricGlow);
+    [$('#stageLyricsList'), $('#cinemaLyrics')].forEach((container) => {
+      if (!container) return;
+      const nodes = container.querySelectorAll('.lyric-line');
+      nodes.forEach((node, i) => {
+        const dist = Math.abs(i - activeIdx);
+        node.classList.toggle('active', i === activeIdx);
+        node.classList.toggle('glow', i === activeIdx && useGlow);
+        node.classList.toggle('blur-near', useBlur && dist === 1);
+        node.classList.toggle('blur-far', useBlur && dist >= 2);
+      });
+      const activeNode = nodes[activeIdx];
+      if (activeNode) {
+        activeNode.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    });
+  }
+
+  function renderQueue() {
+    const list = $('#stageQueueList');
+    $('#queueCountLabel').textContent = state.queue.length
+      ? `${state.queue.length} bài trong hàng chờ`
+      : 'Hàng chờ trống';
+    if (!state.queue.length) {
+      list.innerHTML = `<div class="empty-state">Chọn một bài hát để bắt đầu danh sách phát.</div>`;
+      return;
+    }
+    list.innerHTML = state.queue
+      .map(
+        (t, idx) => `
+      <div class="queue-item ${idx === state.queueIdx ? 'current' : ''}" data-qidx="${idx}">
+        <img src="${escapeHtml(t.artworkUrl || '../assets/auralis.png')}" alt="" loading="lazy" />
+        <div class="queue-item-meta">
+          <strong>${escapeHtml(t.title)}</strong>
+          <span>${escapeHtml(t.artist)}</span>
+        </div>
+      </div>`
+      )
+      .join('');
+    list.querySelectorAll('.queue-item').forEach((el) => {
+      el.addEventListener('click', () => startQueueIndex(Number(el.dataset.qidx)));
+    });
+  }
+
+  /* ---- Home Feed & Cinema Hero Carousel ---- */
+  function renderMoodPills() {
+    const wrap = $('#moodPills');
+    wrap.innerHTML = MOODS.map(
+      (m, idx) => `<button class="pill-btn ${idx === state.activeMoodIdx ? 'active' : ''}" data-midx="${idx}">${m.label}</button>`
+    ).join('');
+    wrap.querySelectorAll('.pill-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.activeMoodIdx = Number(btn.dataset.midx);
+        renderMoodPills();
+        loadHomeFeed(MOODS[state.activeMoodIdx].query);
+      });
+    });
+  }
+
+  async function loadHomeFeed(moodQuery = null) {
+    const shelvesEl = $('#homeShelves');
+    shelvesEl.innerHTML = `<div class="empty-state">Đang nạp giai điệu mới nhất...</div>`;
+    try {
+      const sections = await window.auralis.ytm.home(moodQuery);
+      state.homeSections = sections || [];
+      const flat = state.homeSections.flatMap((s) => s.tracks || []);
+      const unique = [];
+      const seen = new Set();
+      for (const t of flat) {
+        if (!seen.has(t.id)) {
+          seen.add(t.id);
+          unique.push(t);
+        }
+      }
+      state.heroTracks = unique.slice(0, 6);
+      state.heroIdx = 0;
+      renderHero();
+      startHeroTimer();
+
+      // Speed Dial 3x2
+      const dialTracks = unique.slice(0, 6);
+      if (dialTracks.length) {
+        $('#speedDialBlock').classList.remove('hidden');
+        $('#speedDialGrid').innerHTML = dialTracks
+          .map(
+            (t, i) => `
+          <div class="dial-card" data-didx="${i}">
+            <img src="${escapeHtml(t.artworkUrl)}" alt="" loading="lazy" />
+            <div class="dial-meta">
+              <strong>${escapeHtml(t.title)}</strong>
+              <span>${escapeHtml(t.artist)}</span>
+            </div>
+          </div>`
+          )
+          .join('');
+        $('#speedDialGrid').querySelectorAll('.dial-card').forEach((el) => {
+          el.addEventListener('click', () => playFromList(dialTracks, Number(el.dataset.didx)));
+        });
+      }
+
+      shelvesEl.innerHTML = state.homeSections
+        .map(
+          (sec, sIdx) => `
+        <div class="section-block">
+          <div class="section-head">
+            <h3>${escapeHtml(sec.title)}</h3>
+            <span class="section-note">${escapeHtml(sec.subtitle || '')}</span>
+          </div>
+          <div class="shelf-row">
+            ${(sec.tracks || [])
+              .map(
+                (t, tIdx) => `
+              <div class="track-card" data-sidx="${sIdx}" data-tidx="${tIdx}">
+                <div class="card-art-wrap">
+                  <img src="${escapeHtml(t.artworkUrl)}" alt="" loading="lazy" />
+                  <div class="card-play-fab">▶</div>
+                </div>
+                <div class="card-title">${escapeHtml(t.title)}</div>
+                <div class="card-artist">${escapeHtml(t.artist)}</div>
+              </div>`
+              )
+              .join('')}
+          </div>
+        </div>`
+        )
+        .join('');
+
+      shelvesEl.querySelectorAll('.track-card').forEach((card) => {
+        card.addEventListener('click', () => {
+          const sec = state.homeSections[Number(card.dataset.sidx)];
+          if (sec) playFromList(sec.tracks, Number(card.dataset.tidx));
+        });
+      });
+    } catch {
+      shelvesEl.innerHTML = `<div class="empty-state">Không kết nối được mạng — bạn vẫn có thể nghe <strong>Nhạc trên máy</strong> ngay lập tức.</div>`;
+    }
+  }
+
+  function renderHero() {
+    const track = state.heroTracks[state.heroIdx];
+    if (!track) return;
+    $('#heroPoster').src = track.artworkUrl || '../assets/auralis.png';
+    $('#heroTitle').textContent = track.title;
+    $('#heroArtist').textContent = track.artist;
+    $('#heroMotionBadge').classList.add('hidden');
+    detachVideo($('#heroVideo'));
+
+    if (!engine.currentTrack) extractDominantRgb(track.artworkUrl);
+
+    $('#heroDots').innerHTML = state.heroTracks
+      .map((_, i) => `<div class="hero-dot ${i === state.heroIdx ? 'active' : ''}" data-hdot="${i}"></div>`)
+      .join('');
+    $('#heroDots').querySelectorAll('.hero-dot').forEach((d) => {
+      d.addEventListener('click', () => {
+        state.heroIdx = Number(d.dataset.hdot);
+        renderHero();
+      });
+    });
+
+    if (!state.store.settings.dataSaver) {
+      const targetId = track.id;
+      window.auralis.banner.resolve(track, false).then((banner) => {
+        if (state.heroTracks[state.heroIdx]?.id !== targetId || !banner) return;
+        $('#heroMotionBadge').textContent = banner.badgeLabel === 'MV' ? 'MV chuyển động' : 'Bìa động Apple Motion';
+        $('#heroMotionBadge').classList.remove('hidden');
+        attachMotionToVideo($('#heroVideo'), banner);
+      }).catch(() => {});
+    }
+  }
+
+  function startHeroTimer() {
+    clearInterval(state.heroTimer);
+    state.heroTimer = setInterval(() => {
+      if (state.activeView !== 'home' || state.heroTracks.length < 2) return;
+      state.heroIdx = (state.heroIdx + 1) % state.heroTracks.length;
+      renderHero();
+    }, 9500);
+  }
+
+  /* ---- Track Table Renderer (Search / Library / Local) ---- */
+  function renderTrackRows(container, tracks, emptyMsg) {
+    if (!tracks || !tracks.length) {
+      container.innerHTML = `<div class="empty-state">${emptyMsg}</div>`;
+      return;
+    }
+    const curId = engine?.currentTrack?.id;
+    container.innerHTML = tracks
+      .map(
+        (t, idx) => `
+      <div class="track-row ${t.id === curId ? 'playing' : ''}" data-ridx="${idx}">
+        <img src="${escapeHtml(t.artworkUrl || '../assets/auralis.png')}" alt="" loading="lazy" />
+        <div class="track-row-info">
+          <div class="track-row-title">${escapeHtml(t.title)}</div>
+          <div class="track-row-artist">${escapeHtml(t.artist)}</div>
+        </div>
+        <span class="source-pill">${escapeHtml(t.formatLabel || (t.source === 'LOCAL' ? 'Tệp cục bộ' : 'Trực tuyến'))}</span>
+        <span class="track-row-dur">${t.durationMs ? fmtTime(t.durationMs) : '—'}</span>
+        <div class="track-row-actions">
+          <button class="icon-btn row-fav ${isFavorite(t.id) ? 'loved' : ''}" data-fidx="${idx}" title="Yêu thích">${isFavorite(t.id) ? '♥' : '♡'}</button>
+          <button class="icon-btn row-add" data-aidx="${idx}" title="Thêm vào playlist">+</button>
+        </div>
+      </div>`
+      )
+      .join('');
+
+    container.querySelectorAll('.track-row').forEach((row) => {
+      row.addEventListener('click', (e) => {
+        if (e.target.closest('button')) return;
+        playFromList(tracks, Number(row.dataset.ridx));
+      });
+    });
+    container.querySelectorAll('.row-fav').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const t = tracks[Number(btn.dataset.fidx)];
+        toggleFavorite(t);
+        renderTrackRows(container, tracks, emptyMsg);
+      });
+    });
+    container.querySelectorAll('.row-add').forEach((btn) => {
+      btn.addEventListener('click', () => openAddToPlaylistModal(tracks[Number(btn.dataset.aidx)]));
+    });
+  }
+
+  /* ---- Search ---- */
+  function renderRecentSearches() {
+    const row = $('#recentSearchRow');
+    row.innerHTML = (state.store.recentSearches || [])
+      .map((q) => `<button class="pill-btn" data-sq="${escapeHtml(q)}">${escapeHtml(q)}</button>`)
+      .join('');
+    row.querySelectorAll('.pill-btn').forEach((b) => {
+      b.addEventListener('click', () => {
+        $('#searchInput').value = b.dataset.sq;
+        runSearch(b.dataset.sq);
+      });
+    });
+  }
+
+  async function runSearch(query) {
+    const q = String(query || '').trim();
+    if (!q) return;
+    if (/open\.spotify\.com|music\.apple\.com|deezer\.com|list=/i.test(q)) {
+      openImportModal(q);
+      return;
+    }
+    const nextRecents = [q, ...(state.store.recentSearches || []).filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 10);
+    scheduleSave({ recentSearches: nextRecents });
+    renderRecentSearches();
+
+    $('#searchStatus').textContent = `Đang tìm "${q}" trên kho nhạc trực tuyến và máy tính...`;
+    const localHits = state.localTracks.filter((t) =>
+      `${t.title} ${t.artist} ${t.album}`.toLowerCase().includes(q.toLowerCase())
+    );
+    const remoteHits = await window.auralis.ytm.search(q).catch(() => []);
+    state.searchResults = [...localHits, ...remoteHits];
+    $('#searchStatus').textContent = `Tìm thấy ${state.searchResults.length} bài hát cho "${q}"`;
+    renderTrackRows($('#searchResults'), state.searchResults, 'Không tìm thấy bài hát phù hợp.');
+  }
+
+  /* ---- Library & Playlists ---- */
+  function renderLibrary() {
+    $$('#libraryTabs .seg-tab').forEach((t) =>
+      t.classList.toggle('active', t.dataset.libTab === state.activeLibTab)
+    );
+    const body = $('#libraryBody');
+
+    if (state.activeLibTab === 'favorites') {
+      body.innerHTML = '<div id="libFavList" class="track-table"></div>';
+      renderTrackRows($('#libFavList'), state.store.favorites, 'Chưa có bài hát yêu thích nào — bấm biểu tượng ♥ để lưu bài hát.');
+      return;
+    }
+
+    if (state.activeLibTab === 'history') {
+      body.innerHTML = '<div id="libHistList" class="track-table"></div>';
+      renderTrackRows($('#libHistList'), state.store.history, 'Chưa có lịch sử phát nhạc.');
+      return;
+    }
+
+    const playlists = state.store.playlists || [];
+    if (!playlists.length) {
+      body.innerHTML = `<div class="empty-state">Chưa có danh sách phát nào. Hãy tạo mới hoặc nhập trực tiếp từ Spotify / Apple Music / YouTube.</div>`;
+      return;
+    }
+    body.innerHTML = `<div class="playlist-grid">${playlists
+      .map((pl, idx) => {
+        const imgs = (pl.tracks || []).slice(0, 4).map((t) => t.artworkUrl).filter(Boolean);
+        while (imgs.length < 4) imgs.push('../assets/auralis.png');
+        return `
+        <div class="playlist-card" data-pidx="${idx}">
+          <div class="playlist-mosaic">${imgs.map((u) => `<img src="${escapeHtml(u)}" alt="" />`).join('')}</div>
+          <div>
+            <strong>${escapeHtml(pl.name)}</strong>
+            <div class="bento-sub">${(pl.tracks || []).length} bài hát</div>
+          </div>
+          <div class="head-actions">
+            <button class="btn-primary compact pl-play" data-pidx="${idx}">Phát tất cả</button>
+            <button class="btn-glass compact danger pl-del" data-pidx="${idx}">Xóa</button>
+          </div>
+        </div>`;
+      })
+      .join('')}</div>`;
+
+    body.querySelectorAll('.pl-play').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const pl = state.store.playlists[Number(btn.dataset.pidx)];
+        if (pl?.tracks?.length) playFromList(pl.tracks, 0);
+      });
+    });
+    body.querySelectorAll('.pl-del').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const idx = Number(btn.dataset.pidx);
+        const next = state.store.playlists.filter((_, i) => i !== idx);
+        scheduleSave({ playlists: next });
+        renderLibrary();
+        showToast('Đã xóa danh sách phát');
+      });
+    });
+  }
+
+  function openCreatePlaylistModal() {
+    $('#playlistModalTitle').textContent = 'Tạo danh sách phát mới';
+    $('#playlistModalBody').innerHTML = `
+      <input id="newPlName" class="text-input" placeholder="Ví dụ: Đêm mưa Acoustic..." />
+      <div class="modal-actions">
+        <button id="plCancel" class="btn-glass">Hủy</button>
+        <button id="plConfirm" class="btn-primary">Tạo ngay</button>
+      </div>`;
+    $('#playlistModal').classList.remove('hidden');
+    $('#newPlName').focus();
+    $('#plCancel').onclick = () => $('#playlistModal').classList.add('hidden');
+    $('#plConfirm').onclick = () => {
+      const name = $('#newPlName').value.trim();
+      if (!name) return;
+      const next = [{ id: `pl_${Date.now()}`, name, tracks: [] }, ...state.store.playlists];
+      scheduleSave({ playlists: next });
+      $('#playlistModal').classList.add('hidden');
+      state.activeLibTab = 'playlists';
+      if (state.activeView === 'library') renderLibrary();
+      showToast(`Đã tạo danh sách "${name}"`);
+    };
+  }
+
+  function openAddToPlaylistModal(track) {
+    if (!track) return;
+    $('#playlistModalTitle').textContent = `Thêm "${track.title}" vào playlist`;
+    const pls = state.store.playlists || [];
+    $('#playlistModalBody').innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:8px;max-height:260px;overflow:auto;">
+        ${
+          pls.length
+            ? pls
+                .map(
+                  (pl, idx) =>
+                    `<button class="btn-glass" style="justify-content:space-between;border-radius:13px;" data-addpidx="${idx}"><span>${escapeHtml(pl.name)}</span><span class="bento-sub">${pl.tracks.length} bài</span></button>`
+                )
+                .join('')
+            : '<div class="empty-state">Chưa có playlist nào.</div>'
+        }
+      </div>
+      <div class="modal-actions">
+        <button id="plQuickCreate" class="btn-primary">+ Tạo playlist mới</button>
+      </div>`;
+    $('#playlistModal').classList.remove('hidden');
+    $('#playlistModalBody').querySelectorAll('[data-addpidx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.addpidx);
+        const pl = state.store.playlists[idx];
+        if (!pl.tracks.some((t) => t.id === track.id)) {
+          pl.tracks.push(track);
+          scheduleSave({ playlists: [...state.store.playlists] });
+        }
+        $('#playlistModal').classList.add('hidden');
+        showToast(`Đã thêm vào "${pl.name}"`);
+      });
+    });
+    $('#plQuickCreate').onclick = () => openCreatePlaylistModal();
+  }
+
+  /* ---- Local Music ---- */
+  async function rescanLocalMusic(silent = false) {
+    const tracks = await window.auralis.local.scan(state.store.settings.watchedFolders);
+    state.localTracks = tracks || [];
+    if (state.activeView === 'local') renderLocalView();
+    if (!silent) showToast(`Đã quét thấy ${state.localTracks.length} tệp nhạc trên máy`);
+  }
+
+  function renderLocalView() {
+    const folders = state.store.settings.watchedFolders || [];
+    $('#localFolderChips').innerHTML = folders.length
+      ? folders.map((f) => `<span class="pill-btn">${escapeHtml(f)}</span>`).join('')
+      : `<span class="section-note">Chưa chọn thư mục nhạc nào</span>`;
+    renderTrackRows(
+      $('#localTracksList'),
+      state.localTracks,
+      'Chưa tìm thấy tệp nhạc nào trong thư mục đã chọn. Bấm "+ Thêm thư mục" để quét nhạc FLAC / MP3 / WAV.'
+    );
+  }
+
+  /* ---- Full-Canvas Settings & Audio Lab Studio ---- */
+  function switchRowHtml(id, title, sub, checked) {
+    return `
+      <div class="setting-row">
+        <div class="setting-row-text">
+          <strong>${title}</strong>
+          <span>${sub}</span>
+        </div>
+        <label class="toggle-switch">
+          <input type="checkbox" id="${id}" ${checked ? 'checked' : ''} />
+          <span class="toggle-track"></span>
+        </label>
+      </div>`;
+  }
+
+  function renderSettingsTab(tab) {
+    state.activeSettingsTab = tab;
+    $$('.settings-nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.stab === tab));
+    const canvas = $('#settingsCanvas');
+    const s = state.store.settings;
+
+    if (tab === 'audio-lab') {
+      canvas.innerHTML = `
+        <h2 class="settings-section-title">Phòng âm thanh</h2>
+        <p class="settings-section-desc">Bộ chỉnh âm 6 băng tần thời gian thực kết hợp phổ tần số sống và hòa âm mượt giữa hai đĩa phát.</p>
+
+        <div class="bento-grid">
+          <div class="bento-card span-2">
+            <div class="bento-head">
+              <div>
+                <h4>Bộ chỉnh âm 6 băng tần (Parametric EQ)</h4>
+                <div class="bento-sub">Kéo trực tiếp từng nút tần số 60Hz – 10kHz trên biểu đồ</div>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="setEqEnabled" ${s.eqEnabled ? 'checked' : ''} />
+                <span class="toggle-track"></span>
+              </label>
+            </div>
+            <div class="eq-canvas-wrap">
+              <canvas id="eqInteractiveCanvas" width="760" height="192"></canvas>
+            </div>
+            <div class="eq-presets-row">
+              ${Object.keys(window.AURALIS_EQ_PRESETS)
+                .map(
+                  (name) =>
+                    `<button class="pill-btn ${s.eqPreset === name ? 'active' : ''}" data-eqpreset="${name}">${name}</button>`
+                )
+                .join('')}
+            </div>
+          </div>
+
+          <div class="bento-card span-2">
+            <div class="bento-head">
+              <div>
+                <h4>Chuyển tiếp giữa các bài</h4>
+                <div class="bento-sub">Chọn nối liền tức thì hoặc hòa âm đều công suất Dual-Deck</div>
+              </div>
+              <span class="value-pill" id="cfDurLabel">${s.crossfadeMode === 'crossfade' ? `Hòa âm ${s.crossfadeSec} giây` : 'Nối liền'}</span>
+            </div>
+            <div class="visual-choice-grid" style="margin-bottom:14px;">
+              <button class="visual-choice ${s.crossfadeMode === 'gapless' ? 'active' : ''}" data-cfmode="gapless">
+                <div class="visual-choice-preview">
+                  <svg viewBox="0 0 220 44" style="width:100%;max-width:190px;height:40px;"><path d="M8 22h98 M114 22h98" stroke="currentColor" stroke-width="2" opacity=".3"/><g stroke="currentColor" stroke-width="2.2" stroke-linecap="round">${Array.from({ length: 14 }, (_, i) => `<line x1="${16 + i * 6.5}" y1="${22 - ((i % 4) * 3 + 5)}" x2="${16 + i * 6.5}" y2="${22 + ((i % 4) * 3 + 5)}" opacity=".85"/>`).join('')}${Array.from({ length: 14 }, (_, i) => `<line x1="${116 + i * 6.5}" y1="${22 - (((i + 2) % 4) * 3 + 5)}" x2="${116 + i * 6.5}" y2="${22 + (((i + 2) % 4) * 3 + 5)}" stroke="rgb(var(--accent-r),var(--accent-g),var(--accent-b))"/>`).join('')}</g></svg>
+                </div>
+                <strong>Nối liền (Gapless)</strong>
+                <span>Chuyển bài ngay lập tức không khoảng ngắt</span>
+              </button>
+              <button class="visual-choice ${s.crossfadeMode === 'crossfade' ? 'active' : ''}" data-cfmode="crossfade">
+                <div class="visual-choice-preview">
+                  <svg viewBox="0 0 220 44" style="width:100%;max-width:190px;height:40px;"><path d="M10 10 C 80 10, 110 36, 210 36" fill="none" stroke="currentColor" stroke-width="2.4" opacity=".65"/><path d="M10 36 C 110 36, 140 10, 210 10" fill="none" stroke="rgb(var(--accent-r),var(--accent-g),var(--accent-b))" stroke-width="2.6"/></svg>
+                </div>
+                <strong>Hòa âm mượt (Crossfade)</strong>
+                <span>Hai bài gối đầu êm ái theo đường cong Equal-Power</span>
+              </button>
+            </div>
+            <div class="slider-head">
+              <span>Thời lượng hòa âm</span>
+              <span class="value-pill" id="cfSecPill">${s.crossfadeSec} giây</span>
+            </div>
+            <input id="setCrossfadeSec" class="studio-slider" type="range" min="1" max="12" step="1" value="${s.crossfadeSec}" />
+          </div>
+
+          <div class="bento-card">
+            <div class="bento-head">
+              <div>
+                <h4>Chất lượng truyền phát</h4>
+                <div class="bento-sub">Ưu tiên luồng âm thanh độ chi tiết cao</div>
+              </div>
+            </div>
+            <div class="segmented-tabs" style="margin-bottom:0;">
+              ${[
+                [128, 'Tiêu chuẩn'],
+                [192, 'Cao'],
+                [256, 'Studio']
+              ]
+                .map(
+                  ([q, lbl]) =>
+                    `<button class="seg-tab ${s.audioQuality === q ? 'active' : ''}" data-aq="${q}">${lbl}</button>`
+                )
+                .join('')}
+            </div>
+          </div>
+
+          <div class="bento-card">
+            <div class="bento-head">
+              <div>
+                <h4>Cân bằng âm lượng</h4>
+                <div class="bento-sub">Giữ âm lượng ổn định giữa các album khác nhau</div>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="setLoudness" ${s.loudnessNorm ? 'checked' : ''} />
+                <span class="toggle-track"></span>
+              </label>
+            </div>
+          </div>
+        </div>`;
+
+      $('#setEqEnabled').onchange = (e) => {
+        s.eqEnabled = e.target.checked;
+        engine.applySettings(s);
+        applyVisualSettings();
+        scheduleSave({ settings: s });
+      };
+      canvas.querySelectorAll('[data-eqpreset]').forEach((btn) => {
+        btn.onclick = () => {
+          const name = btn.dataset.eqpreset;
+          s.eqPreset = name;
+          s.eqBands = [...window.AURALIS_EQ_PRESETS[name]];
+          s.eqEnabled = name !== 'Phẳng';
+          engine.applySettings(s);
+          applyVisualSettings();
+          scheduleSave({ settings: s });
+          renderSettingsTab('audio-lab');
+        };
+      });
+      canvas.querySelectorAll('[data-cfmode]').forEach((btn) => {
+        btn.onclick = () => {
+          s.crossfadeMode = btn.dataset.cfmode;
+          engine.applySettings(s);
+          scheduleSave({ settings: s });
+          renderSettingsTab('audio-lab');
+        };
+      });
+      $('#setCrossfadeSec').oninput = (e) => {
+        s.crossfadeSec = Number(e.target.value);
+        $('#cfSecPill').textContent = `${s.crossfadeSec} giây`;
+        $('#cfDurLabel').textContent = s.crossfadeMode === 'crossfade' ? `Hòa âm ${s.crossfadeSec} giây` : 'Nối liền';
+        engine.applySettings(s);
+        scheduleSave({ settings: s });
+      };
+      canvas.querySelectorAll('[data-aq]').forEach((btn) => {
+        btn.onclick = () => {
+          s.audioQuality = Number(btn.dataset.aq);
+          engine.applySettings(s);
+          scheduleSave({ settings: s });
+          renderSettingsTab('audio-lab');
+        };
+      });
+      $('#setLoudness').onchange = (e) => {
+        s.loudnessNorm = e.target.checked;
+        engine.applySettings(s);
+        scheduleSave({ settings: s });
+      };
+      bindEqCanvas();
+      return;
+    }
+
+    if (tab === 'playback') {
+      const sleepRemain = state.sleepTimerEndMs > Date.now()
+        ? `Còn ${Math.ceil((state.sleepTimerEndMs - Date.now()) / 60000)} phút`
+        : 'Đang tắt';
+      canvas.innerHTML = `
+        <h2 class="settings-section-title">Phát nhạc</h2>
+        <p class="settings-section-desc">Kiểm soát nhịp chuyển bài, bỏ qua khoảng lặng và hẹn giờ ngủ.</p>
+        <div class="settings-list-card">
+          ${switchRowHtml('setAutoPlay', 'Tự động phát tiếp', 'Tự động thêm nhạc tương tự khi hàng chờ gần hết', s.autoPlay)}
+          ${switchRowHtml('setSkipSilence', 'Bỏ qua khoảng lặng', 'Rút ngắn các đoạn im lặng kéo dài đầu hoặc cuối bài hát', s.skipSilence)}
+          ${switchRowHtml('setPauseMute', 'Tạm dừng khi tắt tiếng', 'Tự tạm dừng bài hát khi kéo âm lượng về 0%', s.pauseOnMute)}
+          ${switchRowHtml('setRestore', 'Khôi phục phiên nghe gần nhất', 'Nhớ bài hát và hàng chờ lần mở ứng dụng trước', s.restoreLastSession)}
+        </div>
+        <div class="bento-grid">
+          <div class="bento-card">
+            <div class="slider-head">
+              <span>Tốc độ phát</span>
+              <span class="value-pill" id="ratePill">${s.playbackRate.toFixed(2)}×</span>
+            </div>
+            <input id="setRate" class="studio-slider" type="range" min="0.75" max="1.5" step="0.05" value="${s.playbackRate}" />
+          </div>
+          <div class="bento-card">
+            <div class="bento-head">
+              <div><h4>Hẹn giờ tắt nhạc</h4><div class="bento-sub" id="sleepSub">${sleepRemain}</div></div>
+            </div>
+            <div class="eq-presets-row">
+              ${[0, 15, 30, 45, 60]
+                .map((m) => `<button class="pill-btn" data-sleep="${m}">${m === 0 ? 'Tắt' : `${m} phút`}</button>`)
+                .join('')}
+            </div>
+          </div>
+        </div>`;
+
+      $('#setAutoPlay').onchange = (e) => { s.autoPlay = e.target.checked; scheduleSave({ settings: s }); };
+      $('#setSkipSilence').onchange = (e) => { s.skipSilence = e.target.checked; engine.applySettings(s); scheduleSave({ settings: s }); };
+      $('#setPauseMute').onchange = (e) => { s.pauseOnMute = e.target.checked; engine.applySettings(s); scheduleSave({ settings: s }); };
+      $('#setRestore').onchange = (e) => { s.restoreLastSession = e.target.checked; scheduleSave({ settings: s }); };
+      $('#setRate').oninput = (e) => {
+        s.playbackRate = Number(e.target.value);
+        $('#ratePill').textContent = `${s.playbackRate.toFixed(2)}×`;
+        engine.applySettings(s);
+        scheduleSave({ settings: s });
+      };
+      canvas.querySelectorAll('[data-sleep]').forEach((btn) => {
+        btn.onclick = () => {
+          clearTimeout(state.sleepTimerId);
+          const mins = Number(btn.dataset.sleep);
+          if (mins === 0) {
+            state.sleepTimerEndMs = 0;
+            $('#sleepSub').textContent = 'Đang tắt';
+            showToast('Đã hủy hẹn giờ ngủ');
+          } else {
+            state.sleepTimerEndMs = Date.now() + mins * 60000;
+            $('#sleepSub').textContent = `Tự tắt sau ${mins} phút`;
+            state.sleepTimerId = setTimeout(() => {
+              engine.pause();
+              state.sleepTimerEndMs = 0;
+              showToast('Hẹn giờ ngủ đã tạm dừng nhạc');
+            }, mins * 60000);
+            showToast(`Đã đặt hẹn giờ tắt nhạc sau ${mins} phút`);
+          }
+        };
+      });
+      return;
+    }
+
+    if (tab === 'local-dirs') {
+      const folders = s.watchedFolders || [];
+      canvas.innerHTML = `
+        <h2 class="settings-section-title">Nhạc trên máy</h2>
+        <p class="settings-section-desc">Quản lý các thư mục chứa tệp FLAC, WAV, MP3, M4A trên máy tính.</p>
+        <div class="head-actions" style="margin-bottom:16px;">
+          <button id="setAddFolder" class="btn-primary compact">+ Thêm thư mục</button>
+          <button id="setRescan" class="btn-glass compact">Quét lại ngay</button>
+        </div>
+        <div class="settings-list-card">
+          ${
+            folders.length
+              ? folders
+                  .map(
+                    (f, idx) => `
+                <div class="setting-row">
+                  <div class="setting-row-text"><strong>${escapeHtml(f)}</strong><span>Đang theo dõi tự động</span></div>
+                  <button class="btn-glass compact danger" data-rmfolder="${idx}">Gỡ</button>
+                </div>`
+                  )
+                  .join('')
+              : `<div class="setting-row"><div class="setting-row-text"><strong>Chưa có thư mục nào</strong><span>Bấm "+ Thêm thư mục" để thêm kho nhạc offline</span></div></div>`
+          }
+        </div>`;
+
+      $('#setAddFolder').onclick = async () => {
+        const picked = await window.auralis.local.pickFolder();
+        if (picked && !s.watchedFolders.includes(picked)) {
+          s.watchedFolders = [...s.watchedFolders, picked];
+          scheduleSave({ settings: s });
+          await rescanLocalMusic();
+          renderSettingsTab('local-dirs');
+        }
+      };
+      $('#setRescan').onclick = () => rescanLocalMusic();
+      canvas.querySelectorAll('[data-rmfolder]').forEach((btn) => {
+        btn.onclick = async () => {
+          const i = Number(btn.dataset.rmfolder);
+          s.watchedFolders = s.watchedFolders.filter((_, idx) => idx !== i);
+          scheduleSave({ settings: s });
+          await rescanLocalMusic(true);
+          renderSettingsTab('local-dirs');
+        };
+      });
+      return;
+    }
+
+    if (tab === 'now-playing') {
+      canvas.innerHTML = `
+        <h2 class="settings-section-title">Không gian Đang phát</h2>
+        <p class="settings-section-desc">Tùy chỉnh chế độ Điện ảnh toàn màn hình, bìa động chuyển động và hiển thị lời nhạc đồng bộ.</p>
+
+        <div class="bento-card" style="margin-bottom:16px;">
+          <div class="bento-head"><h4>Bố cục màn hình Đang phát</h4></div>
+          <div class="visual-choice-grid">
+            <button class="visual-choice ${s.playerStyle === 'card' ? 'active' : ''}" data-pstyle="card">
+              <div class="visual-choice-preview">
+                <div style="display:flex;gap:12px;align-items:center;">
+                  <div style="width:36px;height:36px;border-radius:8px;background:var(--accent);"></div>
+                  <div style="display:flex;flex-direction:column;gap:5px;"><div style="width:68px;height:6px;border-radius:4px;background:currentColor;opacity:.7;"></div><div style="width:48px;height:5px;border-radius:4px;background:currentColor;opacity:.35;"></div></div>
+                </div>
+              </div>
+              <strong>Thẻ nổi Studio</strong>
+              <span>Bìa vuông lớn nổi bật bên cạnh lời bài hát</span>
+            </button>
+            <button class="visual-choice ${s.playerStyle === 'cinema' ? 'active' : ''}" data-pstyle="cinema">
+              <div class="visual-choice-preview" style="background:linear-gradient(120deg, rgba(var(--accent-r),var(--accent-g),var(--accent-b),.45), rgba(10,12,18,.8));">
+                <div style="width:84%;height:70%;border-radius:8px;border:1px solid rgba(255,255,255,.25);display:flex;align-items:center;justify-content:center;font-size:11px;color:#fff;">MV &amp; Bìa động tràn viền</div>
+              </div>
+              <strong>Tràn viền Điện ảnh</strong>
+              <span>Video MV / Apple Motion phủ toàn màn hình</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="settings-list-card">
+          ${switchRowHtml('setLyricBlur', 'Làm mờ chiều sâu lời bài hát', 'Làm mờ nhẹ các câu xa câu đang hát để tăng tập trung', s.lyricDistanceBlur)}
+          ${switchRowHtml('setLyricGlow', 'Hào quang câu đang hát', 'Phát sáng dịu theo tông màu chủ đạo của bìa đĩa', s.lyricGlow)}
+          ${switchRowHtml('setAnimCovers', 'Bìa động Apple Music Motion', 'Ưu tiên phát ảnh bìa chuyển động mượt khi có sẵn', s.animatedCoversEnabled)}
+          ${switchRowHtml('setYtVideo', 'Phát nền MV YouTube chính thức', 'Tự động hiển thị video MV khớp bài hát trong chế độ Điện ảnh', s.ytVideoEnabled)}
+        </div>
+
+        <div class="bento-grid">
+          <div class="bento-card">
+            <div class="slider-head">
+              <span>Cỡ chữ lời bài hát</span>
+              <span class="value-pill" id="lyricScalePill">${s.lyricScale}%</span>
+            </div>
+            <input id="setLyricScale" class="studio-slider" type="range" min="80" max="145" step="5" value="${s.lyricScale}" />
+          </div>
+          <div class="bento-card">
+            <div class="slider-head">
+              <span>Bù độ trễ lời bài hát</span>
+              <span class="value-pill" id="lyricOffsetPill">${(s.lyricOffsetMs / 1000).toFixed(2)}s</span>
+            </div>
+            <input id="setLyricOffset" class="studio-slider" type="range" min="-3000" max="3000" step="100" value="${s.lyricOffsetMs}" />
+          </div>
+        </div>`;
+
+      canvas.querySelectorAll('[data-pstyle]').forEach((btn) => {
+        btn.onclick = () => {
+          s.playerStyle = btn.dataset.pstyle;
+          applyVisualSettings();
+          scheduleSave({ settings: s });
+          renderSettingsTab('now-playing');
+        };
+      });
+      $('#setLyricBlur').onchange = (e) => { s.lyricDistanceBlur = e.target.checked; scheduleSave({ settings: s }); highlightLyricIndex(state.activeLyricIdx); };
+      $('#setLyricGlow').onchange = (e) => { s.lyricGlow = e.target.checked; scheduleSave({ settings: s }); highlightLyricIndex(state.activeLyricIdx); };
+      $('#setAnimCovers').onchange = (e) => { s.animatedCoversEnabled = e.target.checked; scheduleSave({ settings: s }); };
+      $('#setYtVideo').onchange = (e) => { s.ytVideoEnabled = e.target.checked; scheduleSave({ settings: s }); };
+      $('#setLyricScale').oninput = (e) => {
+        s.lyricScale = Number(e.target.value);
+        $('#lyricScalePill').textContent = `${s.lyricScale}%`;
+        applyVisualSettings();
+        scheduleSave({ settings: s });
+      };
+      $('#setLyricOffset').oninput = (e) => {
+        s.lyricOffsetMs = Number(e.target.value);
+        $('#lyricOffsetPill').textContent = `${(s.lyricOffsetMs / 1000).toFixed(2)}s`;
+        scheduleSave({ settings: s });
+      };
+      return;
+    }
+
+    if (tab === 'appearance') {
+      canvas.innerHTML = `
+        <h2 class="settings-section-title">Giao diện &amp; Chủ đề</h2>
+        <p class="settings-section-desc">Chuyển mượt giữa Tối Obsidian và Sáng Porcelain, tùy chỉnh độ sâu kính mờ và bo góc bìa.</p>
+
+        <div class="bento-grid">
+          <div class="bento-card">
+            <div class="bento-head"><h4>Chế độ màu</h4></div>
+            <div class="segmented-tabs" style="margin:0;">
+              <button class="seg-tab ${s.themeMode === 'dark' ? 'active' : ''}" data-themeopt="dark">Tối Obsidian</button>
+              <button class="seg-tab ${s.themeMode === 'light' ? 'active' : ''}" data-themeopt="light">Sáng Porcelain</button>
+            </div>
+          </div>
+          <div class="bento-card">
+            <div class="bento-head"><h4>Chất lượng kính mờ</h4></div>
+            <div class="segmented-tabs" style="margin:0;">
+              <button class="seg-tab ${s.blurQuality === 'low' ? 'active' : ''}" data-bluropt="low">Nhẹ</button>
+              <button class="seg-tab ${s.blurQuality === 'balanced' ? 'active' : ''}" data-bluropt="balanced">Cân bằng</button>
+              <button class="seg-tab ${s.blurQuality === 'high' ? 'active' : ''}" data-bluropt="high">Cao</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-list-card">
+          ${switchRowHtml('setAmbient', 'Nền màu động theo bìa đĩa', 'Tự chiết xuất sắc màu từ album đang phát phủ lên không gian Studio', s.ambientBackdrop)}
+          ${switchRowHtml('setSprings', 'Hiệu ứng chuyển động mượt', 'Bật hiệu ứng lò xo khi chuyển màn hình và tương tác thẻ', s.motionSprings)}
+        </div>
+
+        <div class="bento-card">
+          <div class="slider-head">
+            <span>Độ bo góc bìa bài hát</span>
+            <span class="value-pill" id="radiusPill">${s.coverRadius} px</span>
+          </div>
+          <input id="setRadius" class="studio-slider" type="range" min="6" max="28" step="2" value="${s.coverRadius}" />
+        </div>`;
+
+      canvas.querySelectorAll('[data-themeopt]').forEach((btn) => {
+        btn.onclick = () => {
+          s.themeMode = btn.dataset.themeopt;
+          applyVisualSettings();
+          scheduleSave({ settings: s });
+          renderSettingsTab('appearance');
+        };
+      });
+      canvas.querySelectorAll('[data-bluropt]').forEach((btn) => {
+        btn.onclick = () => {
+          s.blurQuality = btn.dataset.bluropt;
+          applyVisualSettings();
+          scheduleSave({ settings: s });
+          renderSettingsTab('appearance');
+        };
+      });
+      $('#setAmbient').onchange = (e) => { s.ambientBackdrop = e.target.checked; applyVisualSettings(); scheduleSave({ settings: s }); };
+      $('#setSprings').onchange = (e) => { s.motionSprings = e.target.checked; applyVisualSettings(); scheduleSave({ settings: s }); };
+      $('#setRadius').oninput = (e) => {
+        s.coverRadius = Number(e.target.value);
+        $('#radiusPill').textContent = `${s.coverRadius} px`;
+        applyVisualSettings();
+        scheduleSave({ settings: s });
+      };
+      return;
+    }
+
+    if (tab === 'behavior') {
+      canvas.innerHTML = `
+        <h2 class="settings-section-title">Hành vi ứng dụng</h2>
+        <p class="settings-section-desc">Điều chỉnh cách Auralis chạy nền trên Windows và mức tiêu thụ dữ liệu.</p>
+        <div class="settings-list-card">
+          ${switchRowHtml('setTray', 'Tiếp tục phát ở khay hệ thống khi đóng', 'Thu gọn ứng dụng về Windows System Tray thay vì tắt hẳn nhạc', s.keepInTray)}
+          ${switchRowHtml('setDataSaver', 'Chế độ tiết kiệm dữ liệu', 'Tạm tắt tải video nền MV / Bìa động để ưu tiên băng thông mạng', s.dataSaver)}
+        </div>
+        <div class="bento-card">
+          <div class="bento-head">
+            <div>
+              <h4>Khôi phục cài đặt mặc định</h4>
+              <div class="bento-sub">Đưa toàn bộ tùy chọn về mặc định (giữ nguyên thư viện &amp; bài yêu thích)</div>
+            </div>
+            <button id="btnResetSettings" class="btn-glass danger">Đặt lại</button>
+          </div>
+        </div>`;
+
+      $('#setTray').onchange = (e) => { s.keepInTray = e.target.checked; scheduleSave({ settings: s }); };
+      $('#setDataSaver').onchange = (e) => { s.dataSaver = e.target.checked; scheduleSave({ settings: s }); };
+      $('#btnResetSettings').onclick = async () => {
+        state.store = await window.auralis.store.resetSettings();
+        engine.applySettings(state.store.settings);
+        applyVisualSettings();
+        showToast('Đã khôi phục cài đặt mặc định');
+        renderSettingsTab('behavior');
+      };
+      return;
+    }
+
+    if (tab === 'profile') {
+      const p = state.store.profile;
+      canvas.innerHTML = `
+        <h2 class="settings-section-title">Hồ sơ thành viên</h2>
+        <p class="settings-section-desc">Thẻ Auralis Member Pass tương tác 3D hiển thị danh tính của bạn trong ứng dụng.</p>
+        <div class="member-pass-stage">
+          <div id="memberPassCard" class="member-pass-card ${p.cardTheme === 'silver' ? 'silver' : ''}">
+            <div class="member-pass-top">
+              <span>AURALIS PASS</span>
+              <span>${escapeHtml(p.memberNumber)}</span>
+            </div>
+            <div class="member-pass-body">
+              <button id="pickAvatarBtn" class="member-avatar-btn" title="Bấm để đổi ảnh đại diện">
+                <img id="passAvatarImg" src="${escapeHtml(p.avatarDataUrl || '../assets/mascot_chibi.png')}" alt="" />
+              </button>
+              <div>
+                <div class="member-pass-name" id="passNameDisplay">${escapeHtml(p.userName)}</div>
+                <div class="member-pass-meta">Tham gia từ ${escapeHtml(p.joinedDate)}</div>
+                <div class="member-pass-meta">${state.store.favorites.length} bài yêu thích • ${state.store.playlists.length} playlist</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bento-grid">
+          <div class="bento-card">
+            <label class="field-label" for="profileNameInput">Tên hiển thị</label>
+            <input id="profileNameInput" class="text-input" value="${escapeHtml(p.userName)}" />
+          </div>
+          <div class="bento-card">
+            <label class="field-label">Chất liệu thẻ</label>
+            <div class="segmented-tabs" style="margin:0;">
+              <button class="seg-tab ${p.cardTheme !== 'silver' ? 'active' : ''}" data-ctheme="obsidian">Obsidian</button>
+              <button class="seg-tab ${p.cardTheme === 'silver' ? 'active' : ''}" data-ctheme="silver">Bạc phay xước</button>
+            </div>
+          </div>
+        </div>`;
+
+      const card = $('#memberPassCard');
+      card.onmousemove = (e) => {
+        const r = card.getBoundingClientRect();
+        const x = (e.clientX - r.left) / r.width - 0.5;
+        const y = (e.clientY - r.top) / r.height - 0.5;
+        card.style.transform = `rotateY(${x * 16}deg) rotateX(${-y * 14}deg)`;
+      };
+      card.onmouseleave = () => { card.style.transform = 'rotateY(0deg) rotateX(0deg)'; };
+
+      $('#pickAvatarBtn').onclick = async () => {
+        try {
+          const dataUrl = await window.auralis.profile.pickAvatar();
+          if (dataUrl) {
+            p.avatarDataUrl = dataUrl;
+            $('#passAvatarImg').src = dataUrl;
+            applyVisualSettings();
+            scheduleSave({ profile: p });
+            showToast('Đã cập nhật ảnh đại diện');
+          }
+        } catch (err) {
+          showToast(err.message || 'Không thể chọn ảnh này');
+        }
+      };
+      $('#profileNameInput').oninput = (e) => {
+        p.userName = e.target.value.trim() || 'Bạn';
+        $('#passNameDisplay').textContent = p.userName;
+        applyVisualSettings();
+        scheduleSave({ profile: p });
+      };
+      canvas.querySelectorAll('[data-ctheme]').forEach((b) => {
+        b.onclick = () => {
+          p.cardTheme = b.dataset.ctheme;
+          scheduleSave({ profile: p });
+          renderSettingsTab('profile');
+        };
+      });
+      return;
+    }
+
+    if (tab === 'connect') {
+      const cs = state.connectStatus;
+      canvas.innerHTML = `
+        <h2 class="settings-section-title">Kết nối điện thoại</h2>
+        <p class="settings-section-desc">Biến điện thoại cùng mạng Wi-Fi thành bộ điều khiển từ xa cho Auralis Desktop — không cần cáp hay tài khoản.</p>
+        <div class="settings-list-card">
+          ${switchRowHtml('setConnectOn', 'Bật máy chủ Auralis Connect (Wi-Fi LAN)', 'Cho phép điều khiển phát/dừng, chuyển bài và âm lượng từ trình duyệt điện thoại', Boolean(cs.running))}
+          <div class="setting-row">
+            <div class="setting-row-text">
+              <strong>Tên máy tính này</strong>
+              <span>${escapeHtml(state.hostname)}</span>
+            </div>
+            <span class="value-pill">${cs.running ? 'Đang hoạt động' : 'Đang tắt'}</span>
+          </div>
+        </div>
+        ${
+          cs.running
+            ? `<div class="bento-card">
+                <div class="bento-head">
+                  <div>
+                    <h4>Mở địa chỉ này trên điện thoại (cùng Wi-Fi)</h4>
+                    <div class="bento-sub" style="font-size:15px;color:var(--accent);font-weight:600;margin-top:6px;">${escapeHtml(cs.url)}</div>
+                  </div>
+                  <button id="copyConnectUrl" class="btn-primary compact">Sao chép link</button>
+                </div>
+              </div>`
+            : ''
+        }`;
+
+      $('#setConnectOn').onchange = async (e) => {
+        state.connectStatus = await window.auralis.connect.toggle(e.target.checked);
+        s.connectEnabled = Boolean(state.connectStatus.running);
+        showToast(state.connectStatus.running ? 'Đã bật Auralis Connect' : 'Đã tắt Auralis Connect');
+        renderSettingsTab('connect');
+      };
+      if ($('#copyConnectUrl')) {
+        $('#copyConnectUrl').onclick = () => {
+          navigator.clipboard?.writeText(cs.url);
+          showToast('Đã sao chép địa chỉ Auralis Connect');
+        };
+      }
+      return;
+    }
+
+    if (tab === 'storage') {
+      canvas.innerHTML = `
+        <h2 class="settings-section-title">Lưu trữ &amp; Sao lưu</h2>
+        <p class="settings-section-desc">Quản lý bộ nhớ đệm và sao lưu toàn bộ thư viện, playlist, cài đặt EQ ra tệp .json.</p>
+        <div id="storageStatsGrid" class="bento-grid"></div>
+        <div class="bento-card">
+          <div class="bento-head">
+            <div>
+              <h4>Sao lưu &amp; Khôi phục dữ liệu</h4>
+              <div class="bento-sub">Xuất hoặc nhập tệp .json chứa Yêu thích, Danh sách phát, Hồ sơ và EQ</div>
+            </div>
+            <div class="head-actions">
+              <button id="btnExportBackup" class="btn-primary compact">Xuất bản sao lưu</button>
+              <button id="btnImportBackup" class="btn-glass compact">Nhập bản sao lưu</button>
+              <button id="btnClearCache" class="btn-glass compact danger">Xóa bộ nhớ đệm</button>
+            </div>
+          </div>
+        </div>`;
+
+      window.auralis.cache.stats().then((st) => {
+        const kb = Math.max(1, Math.round((st.storeSizeBytes || 0) / 1024));
+        $('#storageStatsGrid').innerHTML = `
+          <div class="bento-card"><h4>Thư viện đã lưu</h4><div class="bento-sub">${st.favoritesCount} yêu thích • ${st.playlistsCount} playlist (${kb} KB)</div></div>
+          <div class="bento-card"><h4>Bộ nhớ đệm phiên</h4><div class="bento-sub">${st.streamCacheEntries} luồng • ${st.bannerCacheEntries} bìa động • ${st.lyricsCacheEntries} lời nhạc</div></div>`;
+      });
+
+      $('#btnExportBackup').onclick = async () => {
+        const res = await window.auralis.backup.exportJson();
+        if (!res.canceled) showToast('Đã xuất bản sao lưu Auralis (.json)');
+      };
+      $('#btnImportBackup').onclick = async () => {
+        try {
+          const res = await window.auralis.backup.importJson();
+          if (!res.canceled && res.store) {
+            state.store = res.store;
+            engine.applySettings(state.store.settings);
+            applyVisualSettings();
+            showToast('Đã khôi phục toàn bộ dữ liệu từ bản sao lưu');
+            renderSettingsTab('storage');
+          }
+        } catch {
+          showToast('Tệp sao lưu không hợp lệ');
+        }
+      };
+      $('#btnClearCache').onclick = async () => {
+        await window.auralis.cache.clear();
+        showToast('Đã dọn sạch bộ nhớ đệm');
+        renderSettingsTab('storage');
+      };
+      return;
+    }
+
+    if (tab === 'about') {
+      // Minimal About view: version, updater, GitHub repo, and issue tracker only
+      const upd = state.updateStatus;
+      const updText = !upd
+        ? 'Bấm kiểm tra để xem bản phát hành mới nhất từ GitHub.'
+        : upd.status === 'available'
+          ? `Có phiên bản mới v${upd.latestVersion}! ${upd.changelog || ''}`
+          : upd.status === 'offline'
+            ? 'Không có kết nối mạng — ứng dụng vẫn hoạt động bình thường.'
+            : `Bạn đang dùng phiên bản mới nhất (v${state.version}).`;
+
+      canvas.innerHTML = `
+        <h2 class="settings-section-title">Cập nhật &amp; Thông tin</h2>
+        <p class="settings-section-desc">Thông tin phiên bản Auralis Desktop và kênh cập nhật trực tiếp từ kho lưu trữ chính thức.</p>
+
+        <div class="bento-card span-2" style="margin-bottom:16px;">
+          <div class="bento-head">
+            <div style="display:flex;align-items:center;gap:14px;">
+              <img src="../assets/auralis.png" alt="Auralis" style="width:52px;height:52px;border-radius:14px;" />
+              <div>
+                <h4 style="font-size:18px;">Auralis Desktop</h4>
+                <div class="bento-sub">Phiên bản v${escapeHtml(state.version)} • Spatial Acoustic Studio cho Windows</div>
+              </div>
+            </div>
+            <div class="head-actions">
+              <button id="btnCheckUpdate" class="btn-primary compact">Kiểm tra cập nhật</button>
+              ${
+                upd?.status === 'available'
+                  ? `<button id="btnDownloadUpdate" class="btn-glass compact">Tải v${escapeHtml(upd.latestVersion)}</button>`
+                  : ''
+              }
+            </div>
+          </div>
+          <div class="bento-sub">${escapeHtml(updText)}</div>
+        </div>
+
+        <div class="settings-list-card">
+          <div class="setting-row">
+            <div class="setting-row-text">
+              <strong>Mã nguồn &amp; Phát hành trên GitHub</strong>
+              <span>github.com/trandang2507/Auralis</span>
+            </div>
+            <button id="btnOpenRepo" class="btn-glass compact">Mở GitHub</button>
+          </div>
+          <div class="setting-row">
+            <div class="setting-row-text">
+              <strong>Báo lỗi &amp; Góp ý tính năng</strong>
+              <span>Gửi phản hồi trực tiếp lên trang Issues của Auralis</span>
+            </div>
+            <button id="btnOpenIssues" class="btn-glass compact">Báo lỗi</button>
+          </div>
+        </div>`;
+
+      $('#btnCheckUpdate').onclick = async () => {
+        showToast('Đang kiểm tra bản cập nhật...');
+        state.updateStatus = await window.auralis.updater.check();
+        renderSettingsTab('about');
+      };
+      if ($('#btnDownloadUpdate')) {
+        $('#btnDownloadUpdate').onclick = () => window.auralis.shell.openExternal(upd.downloadUrl);
+      }
+      $('#btnOpenRepo').onclick = () => window.auralis.shell.openExternal('https://github.com/trandang2507/Auralis');
+      $('#btnOpenIssues').onclick = () => window.auralis.shell.openExternal('https://github.com/trandang2507/Auralis/issues');
+    }
+  }
+
+  /* ---- Interactive 6-Band Parametric EQ Canvas + Live FFT ---- */
+  function syncCanvasSize(canvas) {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const cw = Math.max(10, Math.round(canvas.clientWidth));
+    const ch = Math.max(10, Math.round(canvas.clientHeight));
+    if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
+      canvas.width = Math.round(cw * dpr);
+      canvas.height = Math.round(ch * dpr);
+    }
+    return { w: cw, h: ch, dpr };
+  }
+
+  function bindEqCanvas() {
+    const c = $('#eqInteractiveCanvas');
+    if (!c) return;
+
+    const getNodes = () => {
+      const w = Math.max(10, c.clientWidth);
+      const h = Math.max(10, c.clientHeight);
+      const padX = 44;
+      const padY = 26;
+      const bands = state.store.settings.eqBands || [0, 0, 0, 0, 0, 0];
+      return bands.map((db, idx) => ({
+        x: padX + (idx / 5) * (w - padX * 2),
+        y: padY + ((12 - db) / 24) * (h - padY * 2),
+        db
+      }));
+    };
+
+    const pointerToBand = (e) => {
+      const rect = c.getBoundingClientRect();
+      return { sx: e.clientX - rect.left, sy: e.clientY - rect.top };
+    };
+
+    c.onpointerdown = (e) => {
+      const { sx, sy } = pointerToBand(e);
+      const nodes = getNodes();
+      let best = -1;
+      let minDist = 30;
+      nodes.forEach((n, idx) => {
+        const d = Math.hypot(n.x - sx, n.y - sy);
+        if (d < minDist) {
+          minDist = d;
+          best = idx;
+        }
+      });
+      if (best >= 0) {
+        state.eqDraggingIdx = best;
+        c.setPointerCapture(e.pointerId);
+      }
+    };
+
+    c.onpointermove = (e) => {
+      if (state.eqDraggingIdx < 0) return;
+      const { sy } = pointerToBand(e);
+      const padY = 26;
+      const ch = Math.max(80, c.clientHeight);
+      const norm = Math.max(0, Math.min(1, (sy - padY) / (ch - padY * 2)));
+      const db = Math.round((12 - norm * 24) * 2) / 2;
+      const s = state.store.settings;
+      s.eqBands[state.eqDraggingIdx] = db;
+      s.eqEnabled = true;
+      s.eqPreset = 'Tùy chỉnh';
+      const toggle = $('#setEqEnabled');
+      if (toggle) toggle.checked = true;
+      engine.applySettings(s);
+      applyVisualSettings();
+    };
+
+    const finishDrag = () => {
+      if (state.eqDraggingIdx >= 0) {
+        state.eqDraggingIdx = -1;
+        scheduleSave({ settings: state.store.settings });
+      }
+    };
+    c.onpointerup = finishDrag;
+    c.onpointercancel = finishDrag;
+  }
+
+  function drawEqCanvas() {
+    const c = $('#eqInteractiveCanvas');
+    if (!c || state.activeView !== 'settings' || state.activeSettingsTab !== 'audio-lab') return;
+    const { w, h, dpr } = syncCanvasSize(c);
+    const ctx = c.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const padX = 44;
+    const padY = 26;
+    const isLight = state.store.settings.themeMode === 'light';
+    const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+    const bands = state.store.settings.eqBands || [0, 0, 0, 0, 0, 0];
+    const eqOn = Boolean(state.store.settings.eqEnabled);
+
+    ctx.clearRect(0, 0, w, h);
+
+    // Subtle dB grid lines
+    ctx.strokeStyle = isLight ? 'rgba(15,22,42,0.09)' : 'rgba(255,255,255,0.08)';
+    ctx.lineWidth = 1;
+    [padY, h / 2, h - padY].forEach((y) => {
+      ctx.beginPath();
+      ctx.moveTo(padX - 18, y);
+      ctx.lineTo(w - padX + 18, y);
+      ctx.stroke();
+    });
+
+    // Live FFT spectrum glow behind curve
+    const bins = engine ? engine.getSpectrumBins(36) : [];
+    const barW = (w - padX * 2) / Math.max(1, bins.length);
+    ctx.fillStyle = isLight ? 'rgba(55, 110, 210, 0.14)' : 'rgba(255, 255, 255, 0.10)';
+    bins.forEach((v, i) => {
+      const bh = v * (h - padY * 2) * 0.85;
+      ctx.fillRect(padX + i * barW, h - padY - bh, Math.max(2, barW - 4), bh);
+    });
+
+    const pts = bands.map((db, idx) => ({
+      x: padX + (idx / 5) * (w - padX * 2),
+      y: padY + ((12 - (eqOn ? db : 0)) / 24) * (h - padY * 2),
+      db: eqOn ? db : 0
+    }));
+
+    // Fill area under spline
+    const grad = ctx.createLinearGradient(0, padY, 0, h - padY);
+    grad.addColorStop(0, eqOn ? 'rgba(120, 176, 255, 0.30)' : 'rgba(140, 150, 170, 0.12)');
+    grad.addColorStop(1, 'rgba(120, 176, 255, 0.01)');
+
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, h - padY);
+    ctx.lineTo(pts[0].x, pts[0].y);
+    for (let i = 0; i < pts.length - 1; i++) {
+      const xc = (pts[i].x + pts[i + 1].x) / 2;
+      const yc = (pts[i].y + pts[i + 1].y) / 2;
+      ctx.quadraticCurveTo(pts[i].x, pts[i].y, xc, yc);
+    }
+    ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
+    ctx.lineTo(pts[pts.length - 1].x, h - padY);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    // Smooth spline stroke
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 0; i < pts.length - 1; i++) {
+      const xc = (pts[i].x + pts[i + 1].x) / 2;
+      const yc = (pts[i].y + pts[i + 1].y) / 2;
+      ctx.quadraticCurveTo(pts[i].x, pts[i].y, xc, yc);
+    }
+    ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
+    ctx.strokeStyle = eqOn ? accent : isLight ? '#848da1' : '#6e7689';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Control handles & frequency labels
+    const labels = ['60Hz', '170Hz', '400Hz', '1kHz', '3.5kHz', '10kHz'];
+    ctx.font = '600 11px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    pts.forEach((p, idx) => {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, state.eqDraggingIdx === idx ? 9 : 7, 0, Math.PI * 2);
+      ctx.fillStyle = eqOn ? '#ffffff' : '#8a92a5';
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = eqOn ? accent : '#4b5263';
+      ctx.stroke();
+
+      ctx.fillStyle = isLight ? '#586074' : '#9ca3b5';
+      ctx.fillText(labels[idx], p.x, h - 7);
+      if (eqOn && Math.abs(p.db) >= 0.5) {
+        ctx.fillStyle = isLight ? '#111520' : '#f3f5fa';
+        ctx.fillText(`${p.db > 0 ? '+' : ''}${p.db}dB`, p.x, p.y - 12);
+      }
+    });
+  }
+
+  /* ---- Live Animation Loop: Squiggly Seekbar + Stage Spectrum + EQ Canvas ---- */
+  function startVisualLoop() {
+    const waveCanvas = $('#waveSeekCanvas');
+    const waveCtx = waveCanvas.getContext('2d');
+    const stageCanvas = $('#stageSpectrumCanvas');
+    const stageCtx = stageCanvas.getContext('2d');
+
+    const frame = () => {
+      const snap = engine ? engine.getSnapshot() : { isPlaying: false, positionMs: 0, durationMs: 0 };
+      const ratio = snap.durationMs > 0 ? Math.min(1, snap.positionMs / snap.durationMs) : 0;
+      const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+      const isLight = state.store?.settings?.themeMode === 'light';
+
+      // 1. Squiggly-wave seekbar (HiDPI crisp)
+      const { w: ww, h: wh, dpr: wdpr } = syncCanvasSize(waveCanvas);
+      waveCtx.setTransform(wdpr, 0, 0, wdpr, 0, 0);
+      const cy = wh / 2;
+      const splitX = Math.max(6, Math.min(ww - 6, ratio * ww));
+      if (snap.isPlaying) state.wavePhase += 0.14;
+
+      waveCtx.clearRect(0, 0, ww, wh);
+      waveCtx.beginPath();
+      waveCtx.moveTo(splitX, cy);
+      waveCtx.lineTo(ww - 6, cy);
+      waveCtx.strokeStyle = isLight ? 'rgba(15,22,42,0.16)' : 'rgba(255,255,255,0.18)';
+      waveCtx.lineWidth = 3;
+      waveCtx.lineCap = 'round';
+      waveCtx.stroke();
+
+      const amp = snap.isPlaying && state.store?.settings?.motionSprings ? 3.2 : 0;
+      waveCtx.beginPath();
+      for (let x = 6; x <= splitX; x += 2) {
+        const y = cy + Math.sin(x * 0.085 - state.wavePhase) * amp;
+        if (x === 6) waveCtx.moveTo(x, y);
+        else waveCtx.lineTo(x, y);
+      }
+      waveCtx.strokeStyle = accent;
+      waveCtx.lineWidth = 3.2;
+      waveCtx.stroke();
+
+      waveCtx.beginPath();
+      waveCtx.arc(splitX, cy, 5, 0, Math.PI * 2);
+      waveCtx.fillStyle = isLight ? '#111520' : '#ffffff';
+      waveCtx.fill();
+
+      // 2. Right Stage Live FFT Spectrum (HiDPI crisp)
+      const { w: sw, h: sh, dpr: sdpr } = syncCanvasSize(stageCanvas);
+      stageCtx.setTransform(sdpr, 0, 0, sdpr, 0, 0);
+      stageCtx.clearRect(0, 0, sw, sh);
+      const bins = engine ? engine.getSpectrumBins(28) : new Array(28).fill(0);
+      const bw = (sw - 16) / bins.length;
+      bins.forEach((val, i) => {
+        const hBar = Math.max(4, val * (sh - 14));
+        const x = 8 + i * bw;
+        const y = (sh - hBar) / 2;
+        stageCtx.fillStyle = snap.isPlaying
+          ? accent
+          : isLight
+            ? 'rgba(15,22,42,0.16)'
+            : 'rgba(255,255,255,0.16)';
+        stageCtx.beginPath();
+        stageCtx.roundRect(x, y, Math.max(3, bw - 4), hBar, 3);
+        stageCtx.fill();
+      });
+
+      // 3. EQ Interactive Canvas (when Audio Lab is open)
+      drawEqCanvas();
+
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }
+
+  /* ---- Cinema Mode & Importer ---- */
+  function openCinemaMode() {
+    $('#cinemaOverlay').classList.remove('hidden');
+    if (state.currentBanner) {
+      attachMotionToVideo($('#cinemaBgVideo'), state.currentBanner);
+      attachMotionToVideo($('#cinemaCardVideo'), state.currentBanner);
+    }
+  }
+
+  function closeCinemaMode() {
+    $('#cinemaOverlay').classList.add('hidden');
+    detachVideo($('#cinemaBgVideo'));
+    detachVideo($('#cinemaCardVideo'));
+  }
+
+  function openImportModal(prefill = '') {
+    $('#importTextarea').value = prefill;
+    $('#importProgress').classList.add('hidden');
+    $('#importModal').classList.remove('hidden');
+    setTimeout(() => $('#importTextarea').focus(), 40);
+  }
+
+  /* ---- Global Event Wiring ---- */
+  function wireUiEvents() {
+    // Window controls
+    $('#winMin').onclick = () => window.auralis.window.minimize();
+    $('#winMax').onclick = () => window.auralis.window.maximize();
+    $('#winClose').onclick = () => window.auralis.window.close();
+
+    $('#themeQuickToggle').onclick = () => {
+      const s = state.store.settings;
+      s.themeMode = s.themeMode === 'dark' ? 'light' : 'dark';
+      applyVisualSettings();
+      scheduleSave({ settings: s });
+      if (state.activeView === 'settings') renderSettingsTab(state.activeSettingsTab);
+    };
+    $('#stageToggleBtn').onclick = () => $('#liveStagePanel').classList.toggle('collapsed');
+    $('#quickSearchTrigger').onclick = () => switchView('search');
+
+    // Left Rail navigation
+    $$('[data-view]').forEach((btn) => {
+      btn.addEventListener('click', () => switchView(btn.dataset.view, btn.dataset.settingsTab || null));
+    });
+
+    // Settings sidebar
+    $$('.settings-nav-btn').forEach((btn) => {
+      btn.addEventListener('click', () => renderSettingsTab(btn.dataset.stab));
+    });
+    $('#settingsSearch').oninput = (e) => {
+      const q = e.target.value.trim().toLowerCase();
+      $$('.settings-nav-btn').forEach((btn) => {
+        const txt = btn.textContent.toLowerCase();
+        btn.style.display = !q || txt.includes(q) ? '' : 'none';
+      });
+    };
+
+    // Hero buttons
+    $('#heroPlayBtn').onclick = () => {
+      if (state.heroTracks.length) playFromList(state.heroTracks, state.heroIdx);
+    };
+    $('#heroRadioBtn').onclick = () => {
+      if (!engine.currentTrack && state.heroTracks.length) playFromList(state.heroTracks, state.heroIdx);
+      openCinemaMode();
+    };
+    $('#heroPrev').onclick = () => {
+      if (!state.heroTracks.length) return;
+      state.heroIdx = (state.heroIdx - 1 + state.heroTracks.length) % state.heroTracks.length;
+      renderHero();
+    };
+    $('#heroNext').onclick = () => {
+      if (!state.heroTracks.length) return;
+      state.heroIdx = (state.heroIdx + 1) % state.heroTracks.length;
+      renderHero();
+    };
+
+    // Search
+    $('#searchInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') runSearch($('#searchInput').value);
+    });
+    $('#searchInput').addEventListener('input', () => {
+      $('#searchClearBtn').classList.toggle('hidden', !$('#searchInput').value);
+    });
+    $('#searchClearBtn').onclick = () => {
+      $('#searchInput').value = '';
+      $('#searchClearBtn').classList.add('hidden');
+      $('#searchInput').focus();
+    };
+    $('#searchSubmitBtn').onclick = () => runSearch($('#searchInput').value);
+
+    // Library tabs & buttons
+    $$('#libraryTabs .seg-tab').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        state.activeLibTab = tab.dataset.libTab;
+        renderLibrary();
+      });
+    });
+    $('#libImportBtn').onclick = () => openImportModal();
+    $('#openImportModalBtn').onclick = () => openImportModal();
+    $('#libNewPlaylistBtn').onclick = () => openCreatePlaylistModal();
+    $('#playlistModalClose').onclick = () => $('#playlistModal').classList.add('hidden');
+
+    // Local music buttons
+    $('#localAddFolderBtn').onclick = async () => {
+      const picked = await window.auralis.local.pickFolder();
+      if (picked) {
+        const s = state.store.settings;
+        if (!s.watchedFolders.includes(picked)) {
+          s.watchedFolders = [...s.watchedFolders, picked];
+          scheduleSave({ settings: s });
+        }
+        await rescanLocalMusic();
+      }
+    };
+    $('#localRescanBtn').onclick = () => rescanLocalMusic();
+
+    // Right Stage Tabs
+    $$('.stage-tab').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        $$('.stage-tab').forEach((t) => t.classList.toggle('active', t === tab));
+        $$('.stage-pane').forEach((p) => p.classList.toggle('active', p.id === `stage-${tab.dataset.stageTab}`));
+      });
+    });
+    $('#clearQueueBtn').onclick = () => {
+      state.queue = engine.currentTrack ? [engine.currentTrack] : [];
+      state.queueIdx = engine.currentTrack ? 0 : -1;
+      renderQueue();
+    };
+    $('#stageHeartBtn').onclick = () => toggleFavorite(engine.currentTrack);
+    $('#stageAddPlBtn').onclick = () => openAddToPlaylistModal(engine.currentTrack);
+    $('#stageOpenEqBtn').onclick = () => switchView('settings', 'audio-lab');
+    $('#stageExpandCinemaBtn').onclick = openCinemaMode;
+
+    // Dock Transport
+    $('#btnPlay').onclick = () => engine.togglePlay();
+    $('#btnPrev').onclick = playPrev;
+    $('#btnNext').onclick = playNext;
+    $('#btnShuffle').onclick = () => {
+      state.shuffle = !state.shuffle;
+      $('#btnShuffle').classList.toggle('active', state.shuffle);
+      showToast(state.shuffle ? 'Đã bật phát ngẫu nhiên' : 'Đã tắt phát ngẫu nhiên');
+    };
+    $('#btnRepeat').onclick = () => {
+      const order = ['off', 'all', 'one'];
+      state.repeat = order[(order.indexOf(state.repeat) + 1) % order.length];
+      $('#btnRepeat').classList.toggle('active', state.repeat !== 'off');
+      showToast(
+        state.repeat === 'one'
+          ? 'Lặp lại một bài'
+          : state.repeat === 'all'
+            ? 'Lặp lại toàn bộ hàng chờ'
+            : 'Đã tắt lặp lại'
+      );
+    };
+    $('#dockHeartBtn').onclick = () => toggleFavorite(engine.currentTrack);
+    $('#dockEqBadge').onclick = () => switchView('settings', 'audio-lab');
+    $('#dockOpenCinema').onclick = openCinemaMode;
+    $('#btnCinema').onclick = openCinemaMode;
+
+    $('#seekRange').oninput = (e) => {
+      const snap = engine.getSnapshot();
+      if (snap.durationMs > 0) engine.seekToSec((Number(e.target.value) / 1000) * (snap.durationMs / 1000));
+    };
+    $('#cinSeek').oninput = (e) => {
+      const snap = engine.getSnapshot();
+      if (snap.durationMs > 0) engine.seekToSec((Number(e.target.value) / 1000) * (snap.durationMs / 1000));
+    };
+
+    $('#volumeSlider').oninput = (e) => engine.setVolume(Number(e.target.value) / 100);
+    $('#btnMute').onclick = () => {
+      engine.toggleMute();
+      $('#volumeSlider').value = String(Math.round((engine.muted ? 0 : engine.volume) * 100));
+    };
+
+    // Cinema controls
+    $('#cinemaCloseBtn').onclick = closeCinemaMode;
+    $('#cinPlay').onclick = () => engine.togglePlay();
+    $('#cinPrev').onclick = playPrev;
+    $('#cinNext').onclick = playNext;
+    $('#cinemaStyleSwitch').onclick = () => {
+      const s = state.store.settings;
+      s.playerStyle = s.playerStyle === 'cinema' ? 'card' : 'cinema';
+      applyVisualSettings();
+      scheduleSave({ settings: s });
+    };
+
+    // Importer Modal
+    $('#importCloseBtn').onclick = () => $('#importModal').classList.add('hidden');
+    $('#importCancelBtn').onclick = () => $('#importModal').classList.add('hidden');
+    $('#importStartBtn').onclick = async () => {
+      const raw = $('#importTextarea').value.trim();
+      if (!raw) return;
+      const prog = $('#importProgress');
+      prog.classList.remove('hidden');
+      prog.textContent = 'Đang phân tích danh sách...';
+      const unsub = window.auralis.importer.onProgress((p) => {
+        prog.textContent = p.phase || 'Đang xử lý...';
+      });
+      try {
+        const res = await window.auralis.importer.run(raw);
+        const pl = { id: `imp_${Date.now()}`, name: res.playlistName, tracks: res.tracks };
+        scheduleSave({ playlists: [pl, ...state.store.playlists] });
+        $('#importModal').classList.add('hidden');
+        state.activeLibTab = 'playlists';
+        switchView('library');
+        showToast(`Đã nhập "${pl.name}" (${pl.tracks.length} bài hát)`);
+      } catch (err) {
+        prog.textContent = err.message || 'Nhập thất bại, hãy kiểm tra lại liên kết.';
+      } finally {
+        unsub();
+      }
+    };
+
+    // First-run Onboarding
+    let onboardTheme = 'dark';
+    $('#onboardDark').onclick = () => {
+      onboardTheme = 'dark';
+      $('#onboardDark').classList.add('active');
+      $('#onboardLight').classList.remove('active');
+      document.documentElement.setAttribute('data-theme', 'dark');
+    };
+    $('#onboardLight').onclick = () => {
+      onboardTheme = 'light';
+      $('#onboardLight').classList.add('active');
+      $('#onboardDark').classList.remove('active');
+      document.documentElement.setAttribute('data-theme', 'light');
+    };
+    const finishOnboarding = (openImport) => {
+      const name = $('#onboardNameInput').value.trim();
+      if (name) state.store.profile.userName = name;
+      state.store.settings.themeMode = onboardTheme;
+      state.store.settings.onboardingDone = true;
+      applyVisualSettings();
+      scheduleSave({ profile: state.store.profile, settings: state.store.settings });
+      $('#onboardingOverlay').classList.add('hidden');
+      if (openImport) openImportModal();
+    };
+    $('#onboardDoneBtn').onclick = () => finishOnboarding(false);
+    $('#onboardImportBtn').onclick = () => finishOnboarding(true);
+
+    // LAN Remote & Windows Global Media Keys
+    window.auralis.connect.onCommand((cmd) => {
+      if (!cmd) return;
+      if (cmd.type === 'toggle') engine.togglePlay();
+      else if (cmd.type === 'next') playNext();
+      else if (cmd.type === 'prev') playPrev();
+      else if (cmd.type === 'volume' && typeof cmd.value === 'number') {
+        engine.setVolume(cmd.value);
+        $('#volumeSlider').value = String(Math.round(cmd.value * 100));
+      }
+    });
+
+    // Global Keyboard Shortcuts
+    document.addEventListener('keydown', (e) => {
+      const tag = document.activeElement?.tagName;
+      const typing = tag === 'INPUT' || tag === 'TEXTAREA';
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        switchView('search');
+        return;
+      }
+      if (e.key === 'Escape') {
+        closeCinemaMode();
+        $('#importModal').classList.add('hidden');
+        $('#playlistModal').classList.add('hidden');
+        return;
+      }
+      if (typing) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        engine.togglePlay();
+      } else if (e.key.toLowerCase() === 'f') {
+        if ($('#cinemaOverlay').classList.contains('hidden')) openCinemaMode();
+        else closeCinemaMode();
+      } else if (e.key.toLowerCase() === 'm') {
+        $('#btnMute').click();
+      } else if (e.key === 'ArrowRight') {
+        const s = engine.getSnapshot();
+        engine.seekToSec(s.positionMs / 1000 + 5);
+      } else if (e.key === 'ArrowLeft') {
+        const s = engine.getSnapshot();
+        engine.seekToSec(Math.max(0, s.positionMs / 1000 - 5));
+      }
+    });
+  }
+
+  /* ---- Bootstrap ---- */
+  async function init() {
+    const boot = await window.auralis.bootstrap();
+    state.version = boot.version;
+    state.hostname = boot.hostname;
+    state.proxyBaseUrl = boot.proxyBaseUrl;
+    state.store = boot.store;
+    state.connectStatus = boot.connectStatus;
+
+    $('#titlebarVersion').textContent = `v${state.version}`;
+
+    engine = new window.AuralisAudioEngine({
+      onStateChange: syncPlaybackUI,
+      onTimeTick: syncPlaybackUI,
+      onLoadingChange: (loading) => $('#dockBuffering').classList.toggle('hidden', !loading),
+      onTrackEnded: playNext,
+      onMediaNext: playNext,
+      onMediaPrev: playPrev,
+      getNextTrack: () => {
+        const ni = getNextIndex();
+        return ni >= 0 ? state.queue[ni] : null;
+      },
+      onCrossfadeCommitted: (newTrack) => {
+        const idx = state.queue.findIndex((t) => t.id === newTrack.id);
+        if (idx >= 0) state.queueIdx = idx;
+        onTrackChanged(newTrack);
+      },
+      onError: (msg) => {
+        showToast(msg);
+        setTimeout(() => playNext(), 900);
+      }
+    });
+    engine.setProxyBaseUrl(state.proxyBaseUrl);
+    engine.applySettings(state.store.settings);
+    engine.setVolume(state.store.lastSession?.volume ?? 0.85);
+    $('#volumeSlider').value = String(Math.round(engine.volume * 100));
+
+    applyVisualSettings();
+    wireUiEvents();
+    renderMoodPills();
+    startVisualLoop();
+
+    // Restore last session track metadata quietly without blasting audio on launch
+    const ls = state.store.lastSession;
+    if (state.store.settings.restoreLastSession && ls?.track) {
+      state.queue = ls.queue?.length ? ls.queue : [ls.track];
+      state.queueIdx = Math.max(0, state.queue.findIndex((t) => t.id === ls.track.id));
+      $('#dockArt').src = ls.track.artworkUrl || '../assets/auralis.png';
+      $('#dockTitle').textContent = ls.track.title;
+      $('#dockArtist').textContent = ls.track.artist;
+      $('#stageArtImg').src = ls.track.artworkUrl || '../assets/auralis.png';
+      $('#stageTitle').textContent = ls.track.title;
+      $('#stageArtist').textContent = ls.track.artist;
+      renderQueue();
+    }
+
+    if (!state.store.settings.onboardingDone && !boot.skipOnboarding) {
+      $('#onboardNameInput').value = state.store.profile.userName || '';
+      $('#onboardingOverlay').classList.remove('hidden');
+    }
+
+    if (boot.initialView && boot.initialView !== 'home') {
+      if (boot.initialView.startsWith('settings:')) {
+        switchView('settings', boot.initialView.split(':')[1]);
+      } else {
+        switchView(boot.initialView);
+      }
+    }
+
+    // Load home feed, local music, and check update silently in parallel
+    loadHomeFeed(null);
+    rescanLocalMusic(true);
+    window.auralis.updater.check().then((u) => {
+      state.updateStatus = u;
+      if (u?.status === 'available') {
+        showToast(`Đã có bản cập nhật Auralis Desktop v${u.latestVersion} trong Cài đặt`);
+      }
+    }).catch(() => {});
+  }
+
+  init();
+})();

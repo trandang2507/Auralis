@@ -20,6 +20,11 @@ release/
 *.apk
 *.aab
 
+# Desktop dependencies & packaged binaries
+desktop/node_modules/
+desktop/dist/
+desktop/*.exe
+
 # IDE & OS metadata
 .idea/
 *.iml

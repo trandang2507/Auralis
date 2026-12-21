@@ -1,0 +1,65 @@
+'use strict';
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('auralis', {
+  bootstrap: () => ipcRenderer.invoke('app:bootstrap'),
+  window: {
+    minimize: () => ipcRenderer.invoke('window:minimize'),
+    maximize: () => ipcRenderer.invoke('window:maximize'),
+    close: () => ipcRenderer.invoke('window:close'),
+    isMaximized: () => ipcRenderer.invoke('window:isMaximized'),
+    fullscreen: (flag) => ipcRenderer.invoke('window:fullscreen', flag),
+    onMaximized: (cb) => ipcRenderer.on('window:maximized', (_e, val) => cb(val))
+  },
+  store: {
+    save: (patch) => ipcRenderer.invoke('store:save', patch),
+    resetSettings: () => ipcRenderer.invoke('store:resetSettings')
+  },
+  ytm: {
+    home: (moodQuery) => ipcRenderer.invoke('ytm:home', moodQuery),
+    search: (query) => ipcRenderer.invoke('ytm:search', query),
+    related: (videoId) => ipcRenderer.invoke('ytm:related', videoId)
+  },
+  banner: {
+    resolve: (track, preferTall = false) => ipcRenderer.invoke('banner:resolve', track, preferTall)
+  },
+  lyrics: {
+    fetch: (title, artist, durationMs) => ipcRenderer.invoke('lyrics:fetch', title, artist, durationMs)
+  },
+  importer: {
+    run: (rawInput) => ipcRenderer.invoke('importer:run', rawInput),
+    onProgress: (cb) => {
+      const listener = (_e, prog) => cb(prog);
+      ipcRenderer.on('importer:progress', listener);
+      return () => ipcRenderer.removeListener('importer:progress', listener);
+    }
+  },
+  local: {
+    pickFolder: () => ipcRenderer.invoke('local:pickFolder'),
+    scan: (folders) => ipcRenderer.invoke('local:scan', folders)
+  },
+  profile: {
+    pickAvatar: () => ipcRenderer.invoke('profile:pickAvatar')
+  },
+  backup: {
+    exportJson: () => ipcRenderer.invoke('backup:export'),
+    importJson: () => ipcRenderer.invoke('backup:import')
+  },
+  cache: {
+    stats: () => ipcRenderer.invoke('cache:stats'),
+    clear: () => ipcRenderer.invoke('cache:clear')
+  },
+  connect: {
+    toggle: (enabled) => ipcRenderer.invoke('connect:toggle', enabled),
+    status: () => ipcRenderer.invoke('connect:status'),
+    syncState: (st) => ipcRenderer.invoke('connect:syncState', st),
+    onCommand: (cb) => ipcRenderer.on('connect:command', (_e, cmd) => cb(cmd))
+  },
+  updater: {
+    check: () => ipcRenderer.invoke('updater:check')
+  },
+  shell: {
+    openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url)
+  }
+});

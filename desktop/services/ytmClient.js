@@ -1,0 +1,634 @@
+'use strict';
+
+const YTM_ORIGIN = 'https://music.youtube.com';
+const YT_ORIGIN = 'https://www.youtube.com';
+const YTM_API = `${YTM_ORIGIN}/youtubei/v1/`;
+const USER_AGENT_WEB =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0';
+const CACHE_TTL_MS = 45 * 60 * 1000;
+
+const STREAM_CLIENTS = [
+  {
+    idKey: 'VISIONOS:1.02',
+    name: 'VISIONOS',
+    version: '1.02',
+    clientId: '101',
+    apiOrigin: YTM_ORIGIN,
+    userAgent:
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15',
+    extra: {
+      osName: 'visionOS',
+      osVersion: '26.5.23O471',
+      deviceMake: 'Apple',
+      deviceModel: 'RealityDevice17,1'
+    }
+  },
+  {
+    idKey: 'IPADOS:21.03.3',
+    name: 'IOS',
+    version: '21.03.3',
+    clientId: '5',
+    apiOrigin: YT_ORIGIN,
+    userAgent:
+      'com.google.ios.youtube/21.03.3 (iPad7,6; U; CPU iPadOS 17_7_10 like Mac OS X; en-US)',
+    extra: {
+      osName: 'iPadOS',
+      osVersion: '17.7.10.21H450',
+      deviceMake: 'Apple',
+      deviceModel: 'iPad7,6'
+    }
+  },
+  {
+    idKey: 'IOS:21.03.1',
+    name: 'IOS',
+    version: '21.03.1',
+    clientId: '5',
+    apiOrigin: YT_ORIGIN,
+    userAgent:
+      'com.google.ios.youtube/21.03.1 (iPhone16,2; U; CPU iOS 18_2 like Mac OS X;)',
+    extra: {
+      osName: 'iOS',
+      osVersion: '18.2.22C152',
+      deviceMake: 'Apple',
+      deviceModel: 'iPhone16,2'
+    }
+  },
+  {
+    idKey: 'ANDROID_VR:1.43.32',
+    name: 'ANDROID_VR',
+    version: '1.43.32',
+    clientId: '28',
+    apiOrigin: YTM_ORIGIN,
+    userAgent:
+      'com.google.android.apps.youtube.vr.oculus/1.43.32 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/107.0.5284.2)',
+    extra: {
+      osName: 'Android',
+      osVersion: '12',
+      deviceMake: 'Oculus',
+      deviceModel: 'Quest 3',
+      androidSdkVersion: 32
+    }
+  }
+];
+
+function upscaleArtworkUrl(url, targetPx = 1200) {
+  if (!url || typeof url !== 'string') return '';
+  if (/^https?:\/\/[a-z0-9-]+\.(?:googleusercontent\.com|ggpht\.com)\//i.test(url)) {
+    if (/=(?:w\d+-h\d+|s\d+)[^?&#\s]*/.test(url)) {
+      return url.replace(/=(?:w\d+-h\d+|s\d+)[^?&#\s]*/, `=w${targetPx}-h${targetPx}-l90-rj`);
+    }
+    if (!url.includes('?')) {
+      return `${url.split('=')[0]}=w${targetPx}-h${targetPx}-l90-rj`;
+    }
+  }
+  return url;
+}
+
+function parseDurationToMs(text) {
+  if (!text) return 0;
+  const parts = String(text)
+    .trim()
+    .split(':')
+    .map((p) => Number.parseInt(p.trim(), 10))
+    .filter((n) => !Number.isNaN(n));
+  if (parts.length === 2) return (parts[0] * 60 + parts[1]) * 1000;
+  if (parts.length === 3) return (parts[0] * 3600 + parts[1] * 60 + parts[2]) * 1000;
+  return 0;
+}
+
+function extractVideoIdFromUrl(rawUrl) {
+  if (!rawUrl) return null;
+  const trimmed = String(rawUrl).trim();
+  const patterns = [
+    /(?:v=|\/v\/|\/embed\/|youtu\.be\/|\/shorts\/)([A-Za-z0-9_-]{11})/,
+    /^([A-Za-z0-9_-]{11})$/
+  ];
+  for (const re of patterns) {
+    const m = trimmed.match(re);
+    if (m) return m[1];
+  }
+  return null;
+}
+
+function extractRunsText(obj) {
+  if (!obj) return '';
+  if (typeof obj.simpleText === 'string') return obj.simpleText;
+  if (Array.isArray(obj.runs)) {
+    return obj.runs.map((r) => r?.text || '').join('');
+  }
+  return '';
+}
+
+function findObjectsByKey(node, targetKey, out) {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const item of node) findObjectsByKey(item, targetKey, out);
+    return;
+  }
+  if (Object.prototype.hasOwnProperty.call(node, targetKey) && node[targetKey] && typeof node[targetKey] === 'object') {
+    out.push(node[targetKey]);
+  }
+  for (const val of Object.values(node)) {
+    findObjectsByKey(val, targetKey, out);
+  }
+}
+
+class YouTubeMusicClient {
+  constructor() {
+    this.visitorData = null;
+    this.streamCache = new Map();
+    this.videoBackdropCache = new Map();
+    this.inFlight = new Map();
+  }
+
+  webRemixContext() {
+    const client = {
+      clientName: 'WEB_REMIX',
+      clientVersion: '1.20260707.12.00',
+      hl: 'vi',
+      gl: 'VN'
+    };
+    if (this.visitorData) client.visitorData = this.visitorData;
+    return { client };
+  }
+
+  ytmHeaders() {
+    const h = {
+      'Content-Type': 'application/json',
+      'User-Agent': USER_AGENT_WEB,
+      Origin: YTM_ORIGIN,
+      Referer: `${YTM_ORIGIN}/`,
+      'X-YouTube-Client-Name': '67',
+      'X-YouTube-Client-Version': '1.20260707.12.00',
+      'Accept-Language': 'vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7'
+    };
+    if (this.visitorData) h['X-Goog-Visitor-Id'] = this.visitorData;
+    return h;
+  }
+
+  async postJson(url, body, headers, timeoutMs = 9000) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal: ctrl.signal
+      });
+      if (!resp.ok) return null;
+      return await resp.json();
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async ensureVisitorData() {
+    if (this.visitorData) return this.visitorData;
+    const res = await this.postJson(
+      `${YTM_API}visitor_id?prettyPrint=false`,
+      { context: this.webRemixContext() },
+      this.ytmHeaders(),
+      6000
+    );
+    const vd = res?.responseContext?.visitorData;
+    if (vd) {
+      this.visitorData = vd;
+      return vd;
+    }
+    return this.visitorData;
+  }
+
+  parseTrackFromListItem(r) {
+    let videoId = r?.playlistItemData?.videoId || r?.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchEndpoint?.videoId;
+    const cols = Array.isArray(r?.flexColumns) ? r.flexColumns : [];
+    const texts = [];
+    for (const col of cols) {
+      const textObj = col?.musicResponsiveListItemFlexColumnRenderer?.text;
+      const t = extractRunsText(textObj).trim();
+      if (t) texts.push(t);
+      if (!videoId && Array.isArray(textObj?.runs)) {
+        for (const run of textObj.runs) {
+          const v = run?.navigationEndpoint?.watchEndpoint?.videoId;
+          if (v && v.length === 11) {
+            videoId = v;
+            break;
+          }
+        }
+      }
+    }
+    if (!videoId || videoId.length !== 11 || texts.length === 0) return null;
+
+    const title = texts[0];
+    const metaRaw = texts.slice(1).join(' • ');
+    const metaParts = metaRaw.split('•').map((s) => s.trim()).filter(Boolean);
+    let durationMs = 0;
+    const cleanArtists = [];
+    for (const part of metaParts) {
+      if (/^\d{1,2}:\d{2}(?::\d{2})?$/.test(part)) {
+        durationMs = parseDurationToMs(part);
+      } else if (!/^(bài hát|song|video|lượt xem|views|lượt phát|plays|album|single|ep|\d[\d.,\s]*[kmbtr]+)/i.test(part)) {
+        cleanArtists.push(part);
+      }
+    }
+    const artist = (cleanArtists[0] || 'Auralis').replace(/\s*-\s*Topic$/i, '');
+    const album = cleanArtists[1] || '';
+
+    const thumbs =
+      r?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails ||
+      r?.thumbnailRenderer?.musicThumbnailRenderer?.thumbnail?.thumbnails ||
+      [];
+    const bestThumb = thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+
+    return {
+      id: videoId,
+      title,
+      artist,
+      album,
+      durationMs,
+      artworkUrl: upscaleArtworkUrl(bestThumb, 1200),
+      source: 'YOUTUBE'
+    };
+  }
+
+  parseTrackFromTwoRowItem(r) {
+    const videoId =
+      r?.navigationEndpoint?.watchEndpoint?.videoId ||
+      r?.thumbnailOverlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchEndpoint?.videoId;
+    if (!videoId || videoId.length !== 11) return null;
+    const title = extractRunsText(r?.title).trim();
+    if (!title) return null;
+    const subtitle = extractRunsText(r?.subtitle).trim();
+    const artist = subtitle
+      .split('•')
+      .map((s) => s.trim())
+      .filter((s) => s && !/^(bài hát|song|video|lượt xem|views)/i.test(s))[0] || 'Auralis';
+    const thumbs = r?.thumbnailRenderer?.musicThumbnailRenderer?.thumbnail?.thumbnails || [];
+    const bestThumb = thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+    return {
+      id: videoId,
+      title,
+      artist: artist.replace(/\s*-\s*Topic$/i, ''),
+      album: '',
+      durationMs: 0,
+      artworkUrl: upscaleArtworkUrl(bestThumb, 1200),
+      source: 'YOUTUBE'
+    };
+  }
+
+  collectTracks(root) {
+    const out = [];
+    const seen = new Set();
+    const listItems = [];
+    const twoRowItems = [];
+    findObjectsByKey(root, 'musicResponsiveListItemRenderer', listItems);
+    findObjectsByKey(root, 'musicTwoRowItemRenderer', twoRowItems);
+    for (const r of listItems) {
+      const t = this.parseTrackFromListItem(r);
+      if (t && !seen.has(t.id)) {
+        seen.add(t.id);
+        out.push(t);
+      }
+    }
+    for (const r of twoRowItems) {
+      const t = this.parseTrackFromTwoRowItem(r);
+      if (t && !seen.has(t.id)) {
+        seen.add(t.id);
+        out.push(t);
+      }
+    }
+    return out;
+  }
+
+  async searchSongs(query, limit = 25) {
+    const clean = String(query || '').trim();
+    if (!clean) return [];
+    await this.ensureVisitorData();
+    const root = await this.postJson(
+      `${YTM_API}search?prettyPrint=false`,
+      {
+        context: this.webRemixContext(),
+        query: clean,
+        params: 'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D'
+      },
+      this.ytmHeaders()
+    );
+    const filtered = root ? this.collectTracks(root) : [];
+    if (filtered.length > 0) return filtered.slice(0, limit);
+    const broad = await this.postJson(
+      `${YTM_API}search?prettyPrint=false`,
+      { context: this.webRemixContext(), query: clean },
+      this.ytmHeaders()
+    );
+    return broad ? this.collectTracks(broad).slice(0, limit) : [];
+  }
+
+  async searchMusicVideos(query, limit = 8) {
+    const clean = String(query || '').trim();
+    if (!clean) return [];
+    await this.ensureVisitorData();
+    const root = await this.postJson(
+      `${YTM_API}search?prettyPrint=false`,
+      {
+        context: this.webRemixContext(),
+        query: clean,
+        params: 'EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D'
+      },
+      this.ytmHeaders()
+    );
+    return root ? this.collectTracks(root).slice(0, limit) : [];
+  }
+
+  async getHomeFeed(moodQuery = null) {
+    await this.ensureVisitorData();
+    if (moodQuery) {
+      const tracks = await this.searchSongs(moodQuery, 20);
+      return tracks.length
+        ? [{ id: 'mood', title: 'Tuyển chọn theo tâm trạng', subtitle: moodQuery, tracks }]
+        : [];
+    }
+
+    const sections = [];
+    const browseRoot = await this.postJson(
+      `${YTM_API}browse?prettyPrint=false`,
+      { context: this.webRemixContext(), browseId: 'FEmusic_home' },
+      this.ytmHeaders()
+    );
+
+    if (browseRoot) {
+      const shelves = [];
+      findObjectsByKey(browseRoot, 'musicCarouselShelfRenderer', shelves);
+      findObjectsByKey(browseRoot, 'musicShelfRenderer', shelves);
+      shelves.forEach((shelf, idx) => {
+        const title =
+          extractRunsText(shelf?.header?.musicCarouselShelfBasicHeaderRenderer?.title).trim() ||
+          extractRunsText(shelf?.title).trim();
+        if (!title) return;
+        const tracks = this.collectTracks(shelf).slice(0, 14);
+        if (tracks.length >= 3) {
+          sections.push({
+            id: `shelf_${idx}`,
+            title,
+            subtitle: 'Đề xuất cho không gian nghe nhạc của bạn',
+            tracks
+          });
+        }
+      });
+    }
+
+    if (sections.length < 3) {
+      const queries = [
+        ['vpop_trending', 'Xu hướng V-Pop', 'Nhạc Việt đang được nghe nhiều nhất', 'V-Pop hit mới nhất 2026'],
+        ['global_hits', 'Thịnh hành toàn cầu', 'Bảng xếp hạng quốc tế mới nhất', 'Top global pop hits official audio'],
+        ['chill_lofi', 'Thư giãn & Tập trung', 'Giai điệu dịu nhẹ cho làm việc', 'Chill indie acoustic lo-fi beats']
+      ];
+      const fetched = await Promise.all(
+        queries.map(async ([id, title, subtitle, q]) => {
+          const tracks = await this.searchSongs(q, 12);
+          return tracks.length ? { id, title, subtitle, tracks } : null;
+        })
+      );
+      const existing = new Set(sections.map((s) => s.title.toLowerCase()));
+      for (const sec of fetched) {
+        if (sec && !existing.has(sec.title.toLowerCase())) {
+          sections.push(sec);
+        }
+      }
+    }
+    return sections.slice(0, 6);
+  }
+
+  async getRelatedTracks(videoId, limit = 15) {
+    if (!videoId || videoId.length !== 11) return [];
+    await this.ensureVisitorData();
+    const root = await this.postJson(
+      `${YTM_API}next?prettyPrint=false`,
+      {
+        context: this.webRemixContext(),
+        videoId,
+        playlistId: `RDAMVM${videoId}`,
+        isAudioOnly: true
+      },
+      this.ytmHeaders()
+    );
+    if (!root) return [];
+    const panels = [];
+    findObjectsByKey(root, 'playlistPanelVideoRenderer', panels);
+    const results = [];
+    const seen = new Set([videoId]);
+    for (const p of panels) {
+      const id = p?.videoId;
+      if (!id || id.length !== 11 || seen.has(id)) continue;
+      seen.add(id);
+      const title = extractRunsText(p?.title).trim();
+      const artist = extractRunsText(p?.longBylineText || p?.shortBylineText)
+        .split('•')[0]
+        .trim()
+        .replace(/\s*-\s*Topic$/i, '');
+      const durationMs = parseDurationToMs(extractRunsText(p?.lengthText));
+      const thumbs = p?.thumbnail?.thumbnails || [];
+      const bestThumb = thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+      if (title) {
+        results.push({
+          id,
+          title,
+          artist: artist || 'Auralis',
+          album: '',
+          durationMs,
+          artworkUrl: upscaleArtworkUrl(bestThumb, 1200),
+          source: 'YOUTUBE'
+        });
+      }
+    }
+    return results.slice(0, limit);
+  }
+
+  async fetchPlaylistTracks(rawPlaylistId, limit = 80) {
+    const clean = String(rawPlaylistId || '').trim();
+    if (!clean) return { title: null, tracks: [] };
+    await this.ensureVisitorData();
+    const browseId = clean.startsWith('VL') || clean.startsWith('MPREb') ? clean : `VL${clean}`;
+    const root = await this.postJson(
+      `${YTM_API}browse?prettyPrint=false`,
+      { context: this.webRemixContext(), browseId },
+      this.ytmHeaders()
+    );
+    if (!root) return { title: null, tracks: [] };
+    const headers = [];
+    findObjectsByKey(root, 'musicResponsiveHeaderRenderer', headers);
+    findObjectsByKey(root, 'musicDetailHeaderRenderer', headers);
+    const title = headers.map((h) => extractRunsText(h?.title).trim()).find(Boolean) || null;
+    const tracks = this.collectTracks(root).slice(0, limit);
+    return { title, tracks };
+  }
+
+  getCachedAudioStream(videoId, targetKbps = 256) {
+    const key = `${videoId}_${targetKbps}`;
+    const hit = this.streamCache.get(key);
+    if (hit && Date.now() - hit.resolvedAtMs < CACHE_TTL_MS) return hit;
+    if (hit) this.streamCache.delete(key);
+    return null;
+  }
+
+  getCachedVideoBackdrop(videoId) {
+    const hit = this.videoBackdropCache.get(videoId);
+    if (hit && Date.now() - hit.resolvedAtMs < CACHE_TTL_MS) return hit;
+    if (hit) this.videoBackdropCache.delete(videoId);
+    return null;
+  }
+
+  extractVideoBackdropFromResponse(videoId, root, client) {
+    const details = root?.videoDetails || {};
+    const author = String(details.author || '');
+    const desc = String(details.shortDescription || '');
+    const mvType = String(details.musicVideoType || '');
+    const durationSec = Number.parseInt(details.lengthSeconds || '0', 10) || 0;
+
+    const isStaticArtTrack =
+      mvType.toUpperCase() === 'MUSIC_VIDEO_TYPE_ATV' ||
+      / - Topic$/i.test(author) ||
+      /^Provided to YouTube by /i.test(desc) ||
+      /^Auto-generated by YouTube/i.test(desc);
+
+    const adaptive = root?.streamingData?.adaptiveFormats || [];
+    const videos = adaptive
+      .filter((f) => typeof f.url === 'string' && f.url && /^video\/mp4/i.test(f.mimeType || ''))
+      .map((f) => ({
+        url: f.url,
+        width: Number(f.width || 0),
+        height: Number(f.height || 0),
+        bitrate: Number(f.bitrate || 0),
+        isH264: /avc1/i.test(f.mimeType || '')
+      }))
+      .filter((f) => f.height >= 240 && f.height <= 1080);
+
+    if (!videos.length) return null;
+    const h264 = videos.filter((v) => v.isH264);
+    const pool = h264.length ? h264 : videos;
+    pool.sort((a, b) => {
+      const aIdeal = a.height >= 480 && a.height <= 720 ? 1 : 0;
+      const bIdeal = b.height >= 480 && b.height <= 720 ? 1 : 0;
+      if (aIdeal !== bIdeal) return bIdeal - aIdeal;
+      const aDiff = Math.abs(a.height - 720);
+      const bDiff = Math.abs(b.height - 720);
+      if (aDiff !== bDiff) return aDiff - bDiff;
+      return a.bitrate - b.bitrate;
+    });
+
+    const chosen = pool[0];
+    const backdrop = {
+      videoId,
+      url: chosen.url,
+      userAgent: client.userAgent,
+      width: chosen.width,
+      height: chosen.height,
+      durationSec,
+      isLikelyMotionVideo: !isStaticArtTrack,
+      resolvedAtMs: Date.now()
+    };
+    this.videoBackdropCache.set(videoId, backdrop);
+    return backdrop;
+  }
+
+  async resolveAudioStream(videoId, targetKbps = 256) {
+    if (!videoId || videoId.length !== 11) return null;
+    const cached = this.getCachedAudioStream(videoId, targetKbps);
+    if (cached) return cached;
+
+    const key = `${videoId}_${targetKbps}`;
+    if (this.inFlight.has(key)) return this.inFlight.get(key);
+
+    const promise = (async () => {
+      const vd = await this.ensureVisitorData();
+      for (const client of STREAM_CLIENTS) {
+        const body = {
+          context: {
+            client: {
+              clientName: client.name,
+              clientVersion: client.version,
+              hl: 'vi',
+              gl: 'VN',
+              ...(vd ? { visitorData: vd } : {}),
+              ...client.extra
+            }
+          },
+          videoId,
+          contentCheckOk: true,
+          racyCheckOk: true
+        };
+        const headers = {
+          'Content-Type': 'application/json',
+          'User-Agent': client.userAgent,
+          'X-Goog-Api-Format-Version': '1',
+          'X-YouTube-Client-Name': client.clientId,
+          'X-YouTube-Client-Version': client.version,
+          ...(vd ? { 'X-Goog-Visitor-Id': vd } : {})
+        };
+        const root = await this.postJson(
+          `${client.apiOrigin}/youtubei/v1/player?prettyPrint=false`,
+          body,
+          headers,
+          8000
+        );
+        if (!root) continue;
+        const status = root?.playabilityStatus?.status;
+        if (status && status !== 'OK') continue;
+
+        // Harvest H.264 MV backdrop for free from the same response!
+        this.extractVideoBackdropFromResponse(videoId, root, client);
+
+        const adaptive = root?.streamingData?.adaptiveFormats || [];
+        const audioFormats = adaptive.filter(
+          (f) => typeof f.url === 'string' && f.url && /^audio\//i.test(f.mimeType || '')
+        );
+        if (!audioFormats.length) continue;
+
+        const targetBps = targetKbps * 1000;
+        const mp4Audio = audioFormats.filter((f) => /^audio\/mp4/i.test(f.mimeType || ''));
+        const pool = mp4Audio.length ? mp4Audio : audioFormats;
+        pool.sort((a, b) => {
+          if (targetKbps >= 200) return Number(b.bitrate || 0) - Number(a.bitrate || 0);
+          return Math.abs(Number(a.bitrate || 0) - targetBps) - Math.abs(Number(b.bitrate || 0) - targetBps);
+        });
+        const chosen = pool[0];
+        const resolved = {
+          videoId,
+          url: chosen.url,
+          mimeType: String(chosen.mimeType || 'audio/mp4').split(';')[0].trim(),
+          bitrate: Number(chosen.bitrate || 128000),
+          contentLength: Number(chosen.contentLength || 0) || null,
+          userAgent: client.userAgent,
+          clientName: client.idKey,
+          resolvedAtMs: Date.now()
+        };
+        this.streamCache.set(key, resolved);
+        return resolved;
+      }
+      return null;
+    })();
+
+    this.inFlight.set(key, promise);
+    try {
+      return await promise;
+    } finally {
+      this.inFlight.delete(key);
+    }
+  }
+
+  async resolveVideoBackdrop(videoId) {
+    if (!videoId || videoId.length !== 11) return null;
+    const cached = this.getCachedVideoBackdrop(videoId);
+    if (cached) return cached;
+    await this.resolveAudioStream(videoId, 128);
+    return this.getCachedVideoBackdrop(videoId);
+  }
+}
+
+module.exports = {
+  YouTubeMusicClient,
+  upscaleArtworkUrl,
+  parseDurationToMs,
+  extractVideoIdFromUrl
+};

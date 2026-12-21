@@ -1,0 +1,179 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const {
+  YouTubeMusicClient,
+  upscaleArtworkUrl,
+  parseDurationToMs,
+  extractVideoIdFromUrl
+} = require('../services/ytmClient');
+const {
+  extractPreferredAppleMotionUrl,
+  isStrongTrackMatch,
+  normalizeForMatch
+} = require('../services/animatedBanner');
+const { parseLrc } = require('../services/lyricsService');
+const { compareSemver } = require('../services/desktopUpdater');
+const { StreamProxyServer } = require('../services/streamProxy');
+const { AuralisConnectServer } = require('../services/connectServer');
+const { scanFoldersRecursive } = require('../services/localMusic');
+
+test('ytmClient helpers upscale artwork, parse duration, and extract video IDs', () => {
+  const up = upscaleArtworkUrl('https://lh3.googleusercontent.com/abc=w120-h120-l90-rj', 1200);
+  assert.equal(up, 'https://lh3.googleusercontent.com/abc=w1200-h1200-l90-rj');
+  assert.equal(parseDurationToMs('3:45'), 225000);
+  assert.equal(parseDurationToMs('1:02:03'), 3723000);
+  assert.equal(parseDurationToMs('bad'), 0);
+  assert.equal(extractVideoIdFromUrl('https://music.youtube.com/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(extractVideoIdFromUrl('https://youtu.be/dQw4w9WgXcQ?t=12'), 'dQw4w9WgXcQ');
+});
+
+test('animatedBanner prefers 3:4 tall motion cover when requested and matches Vietnamese titles cleanly', () => {
+  const sampleHtml = `
+    {"editorialVideo":{"motionSquareVideo1x1":{"video":"https://mvod.itunes.apple.com/itunes-assets/square.m3u8"},
+    "motionDetailTall":{"video":"https://mvod.itunes.apple.com/itunes-assets/tall3x4.m3u8"}}}
+  `;
+  assert.equal(
+    extractPreferredAppleMotionUrl(sampleHtml, true),
+    'https://mvod.itunes.apple.com/itunes-assets/tall3x4.m3u8'
+  );
+  assert.equal(
+    extractPreferredAppleMotionUrl(sampleHtml, false),
+    'https://mvod.itunes.apple.com/itunes-assets/square.m3u8'
+  );
+
+  assert.equal(normalizeForMatch('Chúng Ta Của Hiện Tại'), 'chung ta cua hien tai');
+  assert.equal(
+    isStrongTrackMatch('Chúng Ta Của Hiện Tại', 'Sơn Tùng M-TP', 'CHÚNG TA CỦA HIỆN TẠI (OFFICIAL MV)', 'Sơn Tùng M-TP Official'),
+    true
+  );
+  assert.equal(
+    isStrongTrackMatch('Chúng Ta Của Hiện Tại', 'Sơn Tùng M-TP', 'Chúng Ta Của Hiện Tại Karaoke Beat', 'Karaoke'),
+    false
+  );
+  assert.equal(
+    isStrongTrackMatch('Lạc Trôi', 'Sơn Tùng M-TP', 'Lạc Trôi Sped Up Reverb', 'Nightcore'),
+    false
+  );
+});
+
+test('lyricsService parses and sorts synced LRC lines', () => {
+  const parsed = parseLrc('[00:25.50] Câu hai\n[00:10.25] Câu một\n[ar:Auralis]\n');
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].timeMs, 10250);
+  assert.equal(parsed[0].text, 'Câu một');
+  assert.equal(parsed[1].timeMs, 25500);
+  assert.equal(parsed[1].text, 'Câu hai');
+});
+
+test('desktopUpdater compares semver strings accurately', () => {
+  assert.ok(compareSemver('1.0.1', '1.0.0') > 0);
+  assert.ok(compareSemver('v2.0.0', '1.9.9') > 0);
+  assert.equal(compareSemver('1.0.0', 'v1.0.0'), 0);
+  assert.ok(compareSemver('1.0.0', '1.1.0') < 0);
+});
+
+test('Equal-Power Crossfade obeys constant acoustic power cos^2 + sin^2 = 1', () => {
+  for (let i = 0; i <= 20; i++) {
+    const t = i / 20;
+    const outG = Math.cos(t * (Math.PI / 2));
+    const inG = Math.sin(t * (Math.PI / 2));
+    assert.ok(Math.abs(outG * outG + inG * inG - 1.0) < 1e-12);
+  }
+});
+
+test('StreamProxyServer serves CORS headers and 206 Partial Content for local audio', async () => {
+  const ytm = new YouTubeMusicClient();
+  const proxy = new StreamProxyServer(ytm);
+  const tmpFile = path.join(os.tmpdir(), `auralis_test_${Date.now()}.mp3`);
+  fs.writeFileSync(tmpFile, Buffer.from('0123456789ABCDEF0123456789ABCDEF'));
+
+  try {
+    await proxy.start();
+    const base = proxy.getBaseUrl();
+
+    const opt = await fetch(`${base}/stream/local`, { method: 'OPTIONS' });
+    assert.equal(opt.status, 204);
+    assert.equal(opt.headers.get('access-control-allow-origin'), '*');
+
+    const ranged = await fetch(`${base}/stream/local?path=${encodeURIComponent(tmpFile)}`, {
+      headers: { Range: 'bytes=4-11' }
+    });
+    assert.equal(ranged.status, 206);
+    assert.equal(await ranged.text(), '456789AB');
+    assert.equal(ranged.headers.get('access-control-allow-origin'), '*');
+  } finally {
+    proxy.stop();
+    if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+  }
+});
+
+test('AuralisConnectServer exposes state API, HTML UI, and forwards remote commands', async () => {
+  const received = [];
+  const srv = new AuralisConnectServer((cmd) => received.push(cmd));
+  srv.port = 0;
+  try {
+    const st = await srv.start();
+    assert.equal(st.running, true);
+    srv.updateState({ title: 'Test Song', artist: 'Auralis', isPlaying: true });
+
+    const stateResp = await fetch(`http://127.0.0.1:${srv.port}/api/state`);
+    assert.equal(stateResp.status, 200);
+    const json = await stateResp.json();
+    assert.equal(json.title, 'Test Song');
+    assert.equal(json.isPlaying, true);
+
+    const cmdResp = await fetch(`http://127.0.0.1:${srv.port}/api/command`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'next' })
+    });
+    assert.equal(cmdResp.status, 200);
+    assert.deepEqual(received, [{ type: 'next' }]);
+
+    const htmlResp = await fetch(`http://127.0.0.1:${srv.port}/`);
+    assert.equal(htmlResp.status, 200);
+    assert.match(await htmlResp.text(), /Auralis Connect/i);
+  } finally {
+    srv.stop();
+  }
+});
+
+test('localMusic scans supported audio extensions and parses Artist - Title', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'auralis_local_'));
+  try {
+    fs.writeFileSync(path.join(dir, 'Wren Evans - Từng Quen.flac'), 'dummy');
+    fs.writeFileSync(path.join(dir, 'readme.txt'), 'ignore');
+    const found = scanFoldersRecursive([dir]);
+    assert.equal(found.length, 1);
+    assert.equal(found[0].artist, 'Wren Evans');
+    assert.equal(found[0].title, 'Từng Quen');
+    assert.equal(found[0].formatLabel, 'FLAC');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('UI strictly excludes Community (Cộng đồng) and License (Giấy phép) entries per spec', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'index.html'), 'utf8');
+  const js = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
+  assert.equal(/Cộng đồng/i.test(html), false);
+  assert.equal(/Giấy phép/i.test(html), false);
+  assert.equal(/Cộng đồng/i.test(js), false);
+  assert.equal(/Giấy phép/i.test(js), false);
+});
+
+test('Live YouTube Music search and audio stream resolution succeed', async () => {
+  const ytm = new YouTubeMusicClient();
+  const tracks = await ytm.searchSongs('Sơn Tùng M-TP Chúng Ta Của Hiện Tại', 5);
+  assert.ok(tracks.length > 0, 'Expected at least 1 YTM search hit');
+  assert.equal(tracks[0].id.length, 11);
+  const stream = await ytm.resolveAudioStream(tracks[0].id, 256);
+  assert.ok(stream && stream.url && stream.url.startsWith('https://'), 'Expected playable HTTPS audio stream');
+  assert.match(stream.mimeType, /^audio\//i);
+});
