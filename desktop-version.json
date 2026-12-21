@@ -1,14 +1,14 @@
 {
-    "latestVersion":  "1.0.9",
-    "minSupportedVersion":  "1.0.9",
-    "forceUpdateWhenOnline":  false,
-    "releaseTag":  "desktop-v1.0.9",
-    "downloadUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.9/Auralis-Desktop-v1.0.9-Setup.exe",
-    "setupUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.9/Auralis-Desktop-v1.0.9-Setup.exe",
-    "portableUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.9/Auralis-Desktop-v1.0.9-Portable.exe",
-    "sha256Setup":  "5d3c94ffdf6ca093416ad716a647e85c6c4a2526e7d2205b19c34c1ecd9a51f6",
-    "sha256Portable":  "59e0fddb649a2ec444d9770d609efa916a7df2357d13a5cd12d59b6e48f53461",
-    "sizeBytesSetup":  81420534,
-    "sizeBytesPortable":  81187757,
-    "changelog":  "• Đồng bộ toàn bộ 6 nút điều khiển góc phải dưới trong Toàn màn hình Điện ảnh (Âm lượng, Yêu thích, Nền MV, Lời bài hát, Sóng âm, Hàng chờ) thành kiểu viên thuốc kính trượt chữ mượt khi rê chuột vào và gỡ bỏ hoàn toàn tooltip đen mặc định của Windows."
+  "latestVersion": "1.0.10",
+  "minSupportedVersion": "1.0.10",
+  "forceUpdateWhenOnline": false,
+  "releaseTag": "desktop-v1.0.10",
+  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.10/Auralis-Desktop-v1.0.10-Setup.exe",
+  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.10/Auralis-Desktop-v1.0.10-Setup.exe",
+  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.10/Auralis-Desktop-v1.0.10-Portable.exe",
+  "sha256Setup": "34ec9d189620af69662976e2a4720ed2859cfd79dde80e8f5a306f2b825323d1",
+  "sha256Portable": "271730277356e0a3d7632bb30c3d95b7460ceeb485099c4b12d1f6be534a1651",
+  "sizeBytesSetup": 81408033,
+  "sizeBytesPortable": 81175266,
+  "changelog": "• Đồng bộ toàn bộ 6 nút điều khiển góc phải dưới trong Toàn màn hình Điện ảnh (Âm lượng, Yêu thích, Nền MV, Lời bài hát, Sóng âm, Hàng chờ) thành kiểu viên thuốc kính trượt chữ mượt khi rê chuột vào và gỡ bỏ hoàn toàn tooltip đen mặc định của Windows."
 }
