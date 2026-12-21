@@ -1,23 +1,23 @@
 {
-    "latestVersionCode":  241,
-    "latestVersionName":  "2.4.1",
-    "minRequiredVersionCode":  241,
+    "latestVersionCode":  250,
+    "latestVersionName":  "2.5.0",
+    "minRequiredVersionCode":  250,
     "forceUpdateWhenOnline":  true,
-    "changelog":  "• Sửa phần ảnh tràn đáy trên Hero Banner trang Khám phá (cắt gọn viền \u0026 tan mượt vào nền)\n• Gỡ bỏ mục Đảo Origin dài trong Cài đặt cho gọn gàng (giữ nguyên 100% tính năng Đảo Origin chạy ngầm)\n• Sửa triệt để lỗi thông báo nổi bị treo, giờ tự động ẩn mượt sau 2.3 giây (hoặc chạm để tắt ngay)",
-    "apkUrl":  "https://github.com/trandang2507/Auralis/releases/download/v2.4.1/Auralis-v2.4.1.apk",
-    "sha256":  "f79fa83d19e3a30222de0a89288c313ee73a1f6beb78828529d9bdeeb64432d9",
-    "sizeBytes":  18513009,
+    "changelog":  "• Phòng âm thanh mới: Bộ chỉnh âm 6 băng tần (Parametric EQ) kéo thả trực tiếp + 6 preset chuẩn Studio \u0026 Cân bằng âm lượng (Loudness)\\n• Bỏ qua khoảng lặng (Skip Silence) gốc Media3 giúp rút ngắn đoạn im lặng đầu/cuối bài\\n• Tinh chỉnh Lời bài hát chuyên sâu: Cỡ chữ (80%–145%), Bù độ trễ (-3s → +3s), Làm mờ chiều sâu \u0026 Hào quang câu đang hát\\n• Sao lưu \u0026 Đồng bộ tệp .json tương thích trực tiếp 1:1 với Auralis Desktop\\n• Auralis Connect: Điều khiển phát nhạc \u0026 âm lượng Auralis Desktop qua mạng Wi-Fi LAN ngay trong app\\n• Thẻ thành viên Auralis 3D nghiêng theo cảm biến con quay hồi chuyển với ánh bạc phản sáng theo tay cầm",
+    "apkUrl":  "https://github.com/trandang2507/Auralis/releases/download/v2.5.0/Auralis-v2.5.0.apk",
+    "sha256":  "3338dcd0b77cb7b81402fab9e9eb5d0cf4cf7259ecae85bdd8bcb3aadcbd4456",
+    "sizeBytes":  18594925,
     "apk":  {
                 "originos":  {
-                                 "url":  "https://github.com/trandang2507/Auralis/releases/download/v2.4.1/Auralis-v2.4.1.apk",
-                                 "sha256":  "f79fa83d19e3a30222de0a89288c313ee73a1f6beb78828529d9bdeeb64432d9",
-                                 "sizeBytes":  18513009
+                                 "sizeBytes":  18594925,
+                                 "url":  "https://github.com/trandang2507/Auralis/releases/download/v2.5.0/Auralis-v2.5.0.apk",
+                                 "sha256":  "3338dcd0b77cb7b81402fab9e9eb5d0cf4cf7259ecae85bdd8bcb3aadcbd4456"
                              },
                 "standard":  {
-                                 "url":  "https://github.com/trandang2507/Auralis/releases/download/v2.4.1/Auralis-v2.4.1.apk",
-                                 "sha256":  "f79fa83d19e3a30222de0a89288c313ee73a1f6beb78828529d9bdeeb64432d9",
-                                 "sizeBytes":  18513009
+                                 "sizeBytes":  18594925,
+                                 "url":  "https://github.com/trandang2507/Auralis/releases/download/v2.5.0/Auralis-v2.5.0.apk",
+                                 "sha256":  "3338dcd0b77cb7b81402fab9e9eb5d0cf4cf7259ecae85bdd8bcb3aadcbd4456"
                              }
             },
-    "fallbackUrl":  "https://github.com/trandang2507/Auralis/releases/tag/v2.4.1"
+    "fallbackUrl":  "https://github.com/trandang2507/Auralis/releases/tag/v2.5.0"
 }

@@ -37,6 +37,16 @@ data class UserPreferences(
     val squigglySeekBar: Boolean = true,
     val audioQuality: AudioQualityPref = AudioQualityPref.HIGH,
     val eqPreset: EqPreset = EqPreset.AURORA_WIDE,
+    val eqEnabled: Boolean = false,
+    val eqPresetName: String = "Phẳng",
+    val eqBandsDb: List<Float> = listOf(0f, 0f, 0f, 0f, 0f, 0f),
+    val loudnessNormEnabled: Boolean = true,
+    val skipSilenceEnabled: Boolean = false,
+    val lyricScale: Float = 1.0f,
+    val lyricOffsetMs: Int = 0,
+    val lyricDistanceBlur: Boolean = true,
+    val lyricGlow: Boolean = true,
+    val lastConnectUrl: String = "",
     val bassBoostStrength: Int = 250,
     val playbackSpeed: Float = 1.0f,
     val crossfadeEnabled: Boolean = false,
@@ -60,6 +70,16 @@ class PreferencesRepository(private val context: Context) {
         val SQUIGGLY_SEEKBAR = booleanPreferencesKey("squiggly_seekbar")
         val AUDIO_QUALITY = stringPreferencesKey("audio_quality")
         val EQ_PRESET = stringPreferencesKey("eq_preset")
+        val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
+        val EQ_PRESET_NAME = stringPreferencesKey("eq_preset_name")
+        val EQ_BANDS_DB = stringPreferencesKey("eq_bands_db")
+        val LOUDNESS_NORM = booleanPreferencesKey("loudness_norm")
+        val SKIP_SILENCE = booleanPreferencesKey("skip_silence")
+        val LYRIC_SCALE = floatPreferencesKey("lyric_scale")
+        val LYRIC_OFFSET_MS = intPreferencesKey("lyric_offset_ms")
+        val LYRIC_DISTANCE_BLUR = booleanPreferencesKey("lyric_distance_blur")
+        val LYRIC_GLOW = booleanPreferencesKey("lyric_glow")
+        val LAST_CONNECT_URL = stringPreferencesKey("last_connect_url")
         val BASS_BOOST = intPreferencesKey("bass_boost")
         val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
         val CROSSFADE_ENABLED = booleanPreferencesKey("crossfade_enabled")
@@ -104,6 +124,16 @@ class PreferencesRepository(private val context: Context) {
                 ?: AudioQualityPref.HIGH,
             eqPreset = prefs[Keys.EQ_PRESET]?.let { runCatching { EqPreset.valueOf(it) }.getOrNull() }
                 ?: EqPreset.AURORA_WIDE,
+            eqEnabled = prefs[Keys.EQ_ENABLED] ?: false,
+            eqPresetName = prefs[Keys.EQ_PRESET_NAME]?.takeIf { it.isNotBlank() } ?: "Phẳng",
+            eqBandsDb = parseBandsCsv(prefs[Keys.EQ_BANDS_DB]),
+            loudnessNormEnabled = prefs[Keys.LOUDNESS_NORM] ?: true,
+            skipSilenceEnabled = prefs[Keys.SKIP_SILENCE] ?: false,
+            lyricScale = (prefs[Keys.LYRIC_SCALE] ?: 1.0f).coerceIn(0.80f, 1.45f),
+            lyricOffsetMs = (prefs[Keys.LYRIC_OFFSET_MS] ?: 0).coerceIn(-3000, 3000),
+            lyricDistanceBlur = prefs[Keys.LYRIC_DISTANCE_BLUR] ?: true,
+            lyricGlow = prefs[Keys.LYRIC_GLOW] ?: true,
+            lastConnectUrl = prefs[Keys.LAST_CONNECT_URL].orEmpty(),
             bassBoostStrength = (prefs[Keys.BASS_BOOST] ?: 250).coerceIn(0, 1000),
             playbackSpeed = (prefs[Keys.PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 2.0f),
             crossfadeEnabled = prefs[Keys.CROSSFADE_ENABLED] ?: false,
@@ -204,5 +234,93 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun clearRecentSearches() {
         context.auralisDataStore.edit { it.remove(Keys.RECENT_SEARCHES) }
+    }
+
+    suspend fun setEqEnabled(enabled: Boolean) {
+        context.auralisDataStore.edit { it[Keys.EQ_ENABLED] = enabled }
+    }
+
+    suspend fun setEqBands(bandsDb: List<Float>, presetName: String, enabled: Boolean) {
+        val clamped = normalizeBands(bandsDb)
+        context.auralisDataStore.edit {
+            it[Keys.EQ_BANDS_DB] = clamped.joinToString(",")
+            it[Keys.EQ_PRESET_NAME] = presetName
+            it[Keys.EQ_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setLoudnessNormEnabled(enabled: Boolean) {
+        context.auralisDataStore.edit { it[Keys.LOUDNESS_NORM] = enabled }
+    }
+
+    suspend fun setSkipSilenceEnabled(enabled: Boolean) {
+        context.auralisDataStore.edit { it[Keys.SKIP_SILENCE] = enabled }
+    }
+
+    suspend fun setLyricScale(scale: Float) {
+        context.auralisDataStore.edit { it[Keys.LYRIC_SCALE] = scale.coerceIn(0.80f, 1.45f) }
+    }
+
+    suspend fun setLyricOffsetMs(offsetMs: Int) {
+        context.auralisDataStore.edit { it[Keys.LYRIC_OFFSET_MS] = offsetMs.coerceIn(-3000, 3000) }
+    }
+
+    suspend fun setLyricDistanceBlur(enabled: Boolean) {
+        context.auralisDataStore.edit { it[Keys.LYRIC_DISTANCE_BLUR] = enabled }
+    }
+
+    suspend fun setLyricGlow(enabled: Boolean) {
+        context.auralisDataStore.edit { it[Keys.LYRIC_GLOW] = enabled }
+    }
+
+    suspend fun setLastConnectUrl(url: String) {
+        context.auralisDataStore.edit { it[Keys.LAST_CONNECT_URL] = url.trim() }
+    }
+
+    suspend fun applyImportedPreferences(
+        userName: String?,
+        themeMode: ThemeMode?,
+        eqEnabled: Boolean?,
+        eqPresetName: String?,
+        eqBandsDb: List<Float>?,
+        loudnessNorm: Boolean?,
+        skipSilence: Boolean?,
+        crossfadeEnabled: Boolean?,
+        crossfadeSec: Int?,
+        playbackSpeed: Float?,
+        lyricScale: Float?,
+        lyricOffsetMs: Int?,
+        lyricDistanceBlur: Boolean?,
+        lyricGlow: Boolean?
+    ) {
+        context.auralisDataStore.edit { prefs ->
+            userName?.takeIf { it.isNotBlank() }?.let { prefs[Keys.USER_NAME] = it.trim() }
+            themeMode?.let { prefs[Keys.THEME_MODE] = it.name }
+            eqEnabled?.let { prefs[Keys.EQ_ENABLED] = it }
+            eqPresetName?.takeIf { it.isNotBlank() }?.let { prefs[Keys.EQ_PRESET_NAME] = it }
+            eqBandsDb?.takeIf { it.size == 6 }?.let {
+                prefs[Keys.EQ_BANDS_DB] = normalizeBands(it).joinToString(",")
+            }
+            loudnessNorm?.let { prefs[Keys.LOUDNESS_NORM] = it }
+            skipSilence?.let { prefs[Keys.SKIP_SILENCE] = it }
+            crossfadeEnabled?.let { prefs[Keys.CROSSFADE_ENABLED] = it }
+            crossfadeSec?.let { prefs[Keys.CROSSFADE_DURATION_SEC] = it.coerceIn(1, 12) }
+            playbackSpeed?.let { prefs[Keys.PLAYBACK_SPEED] = it.coerceIn(0.5f, 2.0f) }
+            lyricScale?.let { prefs[Keys.LYRIC_SCALE] = it.coerceIn(0.80f, 1.45f) }
+            lyricOffsetMs?.let { prefs[Keys.LYRIC_OFFSET_MS] = it.coerceIn(-3000, 3000) }
+            lyricDistanceBlur?.let { prefs[Keys.LYRIC_DISTANCE_BLUR] = it }
+            lyricGlow?.let { prefs[Keys.LYRIC_GLOW] = it }
+        }
+    }
+
+    companion object {
+        fun normalizeBands(raw: List<Float>): List<Float> =
+            List(6) { idx -> (raw.getOrNull(idx) ?: 0f).coerceIn(-12f, 12f) }
+
+        fun parseBandsCsv(csv: String?): List<Float> {
+            if (csv.isNullOrBlank()) return listOf(0f, 0f, 0f, 0f, 0f, 0f)
+            val parsed = csv.split(",").mapNotNull { it.trim().toFloatOrNull() }
+            return if (parsed.size == 6) normalizeBands(parsed) else listOf(0f, 0f, 0f, 0f, 0f, 0f)
+        }
     }
 }

@@ -24,8 +24,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Palette
@@ -67,6 +69,7 @@ import com.auralis.music.data.model.BlurStyle
 import com.auralis.music.data.model.EqPreset
 import com.auralis.music.data.model.LyricStyle
 import com.auralis.music.data.model.ThemeMode
+import com.auralis.music.ui.components.InteractiveParametricEqCard
 import com.auralis.music.ui.effects.HapticCue
 import com.auralis.music.ui.effects.LocalAuralisHaptics
 import com.auralis.music.ui.theme.LocalAuralisColors
@@ -88,6 +91,17 @@ fun SettingsScreen(
     onSetSquigglySeekBar: (Boolean) -> Unit,
     onSetAudioQuality: (AudioQualityPref) -> Unit,
     onSetEqPreset: (EqPreset) -> Unit,
+    onSetEqEnabled: (Boolean) -> Unit = {},
+    onSetEqBands: (List<Float>, String, Boolean) -> Unit = { _, _, _ -> },
+    onSetLoudnessNorm: (Boolean) -> Unit = {},
+    onSetSkipSilence: (Boolean) -> Unit = {},
+    onSetLyricScale: (Float) -> Unit = {},
+    onSetLyricOffsetMs: (Int) -> Unit = {},
+    onSetLyricDistanceBlur: (Boolean) -> Unit = {},
+    onSetLyricGlow: (Boolean) -> Unit = {},
+    onOpenConnectRemote: () -> Unit = {},
+    onExportJsonBackup: () -> Unit = {},
+    onImportJsonBackup: () -> Unit = {},
     onSetBassBoost: (Int) -> Unit,
     onSetPlaybackSpeed: (Float) -> Unit,
     onSetCrossfadeEnabled: (Boolean) -> Unit = {},
@@ -343,6 +357,108 @@ fun SettingsScreen(
                         if (it) haptics.trigger(HapticCue.TOGGLE)
                     }
                 )
+
+                HorizontalDivider(color = ext.chromeHairline, modifier = Modifier.padding(vertical = 14.dp))
+
+                // Deep Lyric Fine-Tuning (ported from Auralis Desktop)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Cỡ chữ lời bài hát", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        "${(prefs.lyricScale * 100f).toInt()}%",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Slider(
+                    value = prefs.lyricScale,
+                    onValueChange = {
+                        val snapped = (kotlin.math.round(it * 20f) / 20f).coerceIn(0.80f, 1.45f)
+                        onSetLyricScale(snapped)
+                    },
+                    valueRange = 0.80f..1.45f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = ext.chipSelectedBg,
+                        activeTrackColor = ext.chipSelectedBg,
+                        inactiveTrackColor = ext.chipFill
+                    )
+                )
+
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Bù độ trễ lời bài hát", style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val sec = prefs.lyricOffsetMs / 1000f
+                        val sign = if (sec > 0.01f) "+" else ""
+                        Text(
+                            "$sign${"%.1f".format(sec)}s",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (prefs.lyricOffsetMs != 0) {
+                            Text(
+                                text = "Đặt lại",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(ext.chipFill)
+                                    .clickable {
+                                        haptics.trigger(HapticCue.TICK)
+                                        onSetLyricOffsetMs(0)
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+                Slider(
+                    value = prefs.lyricOffsetMs.toFloat(),
+                    onValueChange = {
+                        val snapped = (kotlin.math.round(it / 100f).toInt() * 100).coerceIn(-3000, 3000)
+                        onSetLyricOffsetMs(snapped)
+                    },
+                    valueRange = -3000f..3000f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = ext.chipSelectedBg,
+                        activeTrackColor = ext.chipSelectedBg,
+                        inactiveTrackColor = ext.chipFill
+                    )
+                )
+
+                HorizontalDivider(color = ext.chromeHairline, modifier = Modifier.padding(vertical = 10.dp))
+
+                SettingsSwitchRow(
+                    title = "Làm mờ chiều sâu lời bài hát",
+                    subtitle = "Làm mờ mềm các câu ở xa câu đang hát để tăng độ tập trung",
+                    checked = prefs.lyricDistanceBlur,
+                    onCheckedChange = {
+                        haptics.trigger(HapticCue.TOGGLE)
+                        onSetLyricDistanceBlur(it)
+                    }
+                )
+
+                HorizontalDivider(color = ext.chromeHairline, modifier = Modifier.padding(vertical = 10.dp))
+
+                SettingsSwitchRow(
+                    title = "Hào quang câu đang hát",
+                    subtitle = "Phát sáng dịu theo màu chủ đạo album ở câu lời hiện tại",
+                    checked = prefs.lyricGlow,
+                    onCheckedChange = {
+                        haptics.trigger(HapticCue.TOGGLE)
+                        onSetLyricGlow(it)
+                    }
+                )
             }
         }
 
@@ -368,25 +484,40 @@ fun SettingsScreen(
                 }
 
                 Spacer(Modifier.height(18.dp))
-                Text("Chế độ Equalizer tích hợp", style = MaterialTheme.typography.labelLarge, color = ext.subtleText)
-                Spacer(Modifier.height(8.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    EqPreset.entries.forEach { eq ->
-                        SelectablePill(
-                            text = eq.labelVi,
-                            selected = prefs.eqPreset == eq,
-                            onClick = {
-                                haptics.trigger(HapticCue.TAP)
-                                onSetEqPreset(eq)
-                            }
-                        )
-                    }
-                }
+                InteractiveParametricEqCard(
+                    eqEnabled = prefs.eqEnabled,
+                    eqPresetName = prefs.eqPresetName,
+                    eqBandsDb = prefs.eqBandsDb,
+                    onToggleEnabled = onSetEqEnabled,
+                    onUpdateBands = onSetEqBands
+                )
 
-                Spacer(Modifier.height(16.dp))
+                HorizontalDivider(color = ext.chromeHairline, modifier = Modifier.padding(vertical = 14.dp))
+
+                SettingsSwitchRow(
+                    title = "Cân bằng âm lượng (Loudness)",
+                    subtitle = "Giữ độ lớn âm thanh đồng đều giữa các album và bản thu khác nhau",
+                    checked = prefs.loudnessNormEnabled,
+                    onCheckedChange = {
+                        haptics.trigger(HapticCue.TOGGLE)
+                        onSetLoudnessNorm(it)
+                    }
+                )
+
+                HorizontalDivider(color = ext.chromeHairline, modifier = Modifier.padding(vertical = 12.dp))
+
+                SettingsSwitchRow(
+                    title = "Bỏ qua khoảng lặng (Skip Silence)",
+                    subtitle = "Tự động rút ngắn các đoạn im lặng kéo dài ở đầu hoặc cuối bài hát",
+                    checked = prefs.skipSilenceEnabled,
+                    onCheckedChange = {
+                        haptics.trigger(HapticCue.TOGGLE)
+                        onSetSkipSilence(it)
+                    }
+                )
+
+                HorizontalDivider(color = ext.chromeHairline, modifier = Modifier.padding(vertical = 14.dp))
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -501,6 +632,94 @@ fun SettingsScreen(
                         )
                     }
                     Icon(Icons.Rounded.ChevronRight, null, tint = ext.subtleText)
+                }
+            }
+        }
+
+        // Section 3: Auralis Connect (PC LAN Remote) & Cross-Platform JSON Backup/Sync
+        item(key = "connect_and_sync") {
+            SettingsGroupCard(icon = Icons.Rounded.Computer, title = "Kết nối PC & Đồng bộ JSON") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ext.chipFill)
+                        .clickable {
+                            haptics.trigger(HapticCue.TAP)
+                            onOpenConnectRemote()
+                        }
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(Icons.Rounded.Computer, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "Điều khiển Auralis Desktop (LAN)",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            prefs.lastConnectUrl.ifBlank { "Điều khiển phát/dừng & âm lượng máy tính cùng Wi-Fi" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ext.subtleText
+                        )
+                    }
+                    Icon(Icons.Rounded.ChevronRight, null, tint = ext.subtleText, modifier = Modifier.size(18.dp))
+                }
+
+                HorizontalDivider(color = ext.chromeHairline, modifier = Modifier.padding(vertical = 14.dp))
+
+                Text(
+                    text = "Sao lưu & Đồng bộ qua tệp .json (tương thích trực tiếp với Auralis Desktop)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ext.subtleText
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(ext.chipSelectedBg)
+                            .clickable {
+                                haptics.trigger(HapticCue.TAP)
+                                onExportJsonBackup()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.Backup, null, tint = ext.chipSelectedFg, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text(
+                            "Xuất .json",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = ext.chipSelectedFg
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(ext.chipFill)
+                            .clickable {
+                                haptics.trigger(HapticCue.TAP)
+                                onImportJsonBackup()
+                            }
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Nhập .json",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
         }

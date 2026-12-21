@@ -5,7 +5,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.Shadow
+import com.auralis.music.ui.components.InteractiveParametricEqCard
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -431,6 +435,10 @@ fun FullNowPlayingScreen(
     visuals: ArtworkVisuals,
     blurStyle: BlurStyle,
     lyricStyle: LyricStyle = LyricStyle.LUMINOUS,
+    lyricScale: Float = 1.0f,
+    lyricOffsetMs: Int = 0,
+    lyricDistanceBlur: Boolean = true,
+    lyricGlow: Boolean = true,
     squigglySeekBar: Boolean = true,
     animatedBanner: AnimatedBannerMedia? = null,
     animatedBannerEnabled: Boolean = true,
@@ -440,6 +448,10 @@ fun FullNowPlayingScreen(
     isDownloaded: Boolean,
     downloadProgress: Float?,
     currentEqPreset: EqPreset,
+    eqEnabled: Boolean = false,
+    eqPresetName: String = "Phẳng",
+    eqBandsDb: List<Float> = listOf(0f, 0f, 0f, 0f, 0f, 0f),
+    loudnessNormEnabled: Boolean = true,
     bassBoostStrength: Int,
     onCollapse: () -> Unit,
     onLiveDismissProgress: (Float) -> Unit = {},
@@ -457,6 +469,9 @@ fun FullNowPlayingScreen(
     onJumpQueue: (Int) -> Unit,
     onRemoveQueue: (Int) -> Unit,
     onSelectEqPreset: (EqPreset) -> Unit,
+    onToggleEqEnabled: (Boolean) -> Unit = {},
+    onUpdateEqBands: (List<Float>, String, Boolean) -> Unit = { _, _, _ -> },
+    onToggleLoudnessNorm: (Boolean) -> Unit = {},
     onChangeBassBoost: (Int) -> Unit,
     onSetSleepTimer: (Int?) -> Unit
 ) {
@@ -512,13 +527,14 @@ fun FullNowPlayingScreen(
         if (state.queue.isEmpty()) null else state.queue.getOrNull(state.currentIndex + 1)
     }
 
-    val currentLyricPreview = remember(lyrics, displayPosMs, isLoadingLyrics) {
+    val currentLyricPreview = remember(lyrics, displayPosMs, lyricOffsetMs, isLoadingLyrics) {
+        val adjMs = (displayPosMs + lyricOffsetMs).coerceAtLeast(0L)
         when {
             isLoadingLyrics -> "Đang tải lời bài hát..."
             lyrics.hasSynced -> {
                 var idx = -1
                 for (i in lyrics.syncedLines.indices) {
-                    if (lyrics.syncedLines[i].timeMs <= displayPosMs + 220L) idx = i else break
+                    if (lyrics.syncedLines[i].timeMs <= adjMs + 220L) idx = i else break
                 }
                 lyrics.syncedLines.getOrNull(idx)?.text?.takeIf { it.isNotBlank() }
                     ?: lyrics.syncedLines.firstOrNull()?.text
@@ -1026,6 +1042,11 @@ fun FullNowPlayingScreen(
                             SyncedLyricsStage(
                                 lyrics = lyrics,
                                 lyricStyle = lyricStyle,
+                                lyricScale = lyricScale,
+                                lyricOffsetMs = lyricOffsetMs,
+                                lyricDistanceBlur = lyricDistanceBlur,
+                                lyricGlow = lyricGlow,
+                                glowColor = visuals.primaryGlow,
                                 isLoading = isLoadingLyrics,
                                 positionMs = displayPosMs,
                                 listState = lyricsListState,
@@ -1718,30 +1739,34 @@ fun FullNowPlayingScreen(
                     .padding(horizontal = 22.dp)
                     .padding(bottom = 28.dp)
             ) {
-                Text("Equalizer & Âm trầm", style = MaterialTheme.typography.titleLarge)
+                Text("Phòng âm thanh & EQ 6 băng", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
                 Spacer(Modifier.height(14.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                InteractiveParametricEqCard(
+                    eqEnabled = eqEnabled,
+                    eqPresetName = eqPresetName,
+                    eqBandsDb = eqBandsDb,
+                    onToggleEnabled = onToggleEqEnabled,
+                    onUpdateBands = onUpdateEqBands
+                )
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ext.chipFill)
+                        .clickable { onToggleLoudnessNorm(!loudnessNormEnabled) }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    EqPreset.entries.forEach { preset ->
-                        val selected = preset == currentEqPreset
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(if (selected) ext.chipSelectedBg else ext.chipFill)
-                                .clickable { onSelectEqPreset(preset) }
-                                .padding(horizontal = 15.dp, vertical = 9.dp)
-                        ) {
-                            Text(
-                                text = preset.labelVi,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (selected) ext.chipSelectedFg else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
+                    Text("Cân bằng âm lượng (Loudness)", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        if (loudnessNormEnabled) "Bật" else "Tắt",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = if (loudnessNormEnabled) MaterialTheme.colorScheme.primary else ext.subtleText
+                    )
                 }
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(14.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -2157,6 +2182,11 @@ private fun PressScaleGlyphButton(
 private fun SyncedLyricsStage(
     lyrics: LyricsResult,
     lyricStyle: LyricStyle,
+    lyricScale: Float = 1.0f,
+    lyricOffsetMs: Int = 0,
+    lyricDistanceBlur: Boolean = true,
+    lyricGlow: Boolean = true,
+    glowColor: Color = Color.White,
     isLoading: Boolean,
     positionMs: Long,
     listState: LazyListState = rememberLazyListState(),
@@ -2166,6 +2196,8 @@ private fun SyncedLyricsStage(
     modifier: Modifier = Modifier
 ) {
     val ext = LocalAuralisColors.current
+    val safeScale = lyricScale.coerceIn(0.80f, 1.45f)
+    val adjustedPosMs = (positionMs + lyricOffsetMs).coerceAtLeast(0L)
     if (isLoading) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -2180,15 +2212,15 @@ private fun SyncedLyricsStage(
     if (lyrics.hasSynced) {
         var viewportHeightPx by remember { mutableIntStateOf(600) }
 
-        val activeIndex = remember(positionMs, lyrics.syncedLines) {
+        val activeIndex = remember(adjustedPosMs, lyrics.syncedLines) {
             var idx = -1
             for (i in lyrics.syncedLines.indices) {
-                if (lyrics.syncedLines[i].timeMs <= positionMs + 220L) idx = i else break
+                if (lyrics.syncedLines[i].timeMs <= adjustedPosMs + 220L) idx = i else break
             }
             idx
         }
-        val activeGap = remember(positionMs, lyrics.syncedLines) {
-            detectInterludeGap(lyrics.syncedLines, positionMs)
+        val activeGap = remember(adjustedPosMs, lyrics.syncedLines) {
+            detectInterludeGap(lyrics.syncedLines, adjustedPosMs)
         }
 
         LaunchedEffect(activeIndex, viewportHeightPx) {
@@ -2241,6 +2273,7 @@ private fun SyncedLyricsStage(
                 val alpha by animateFloatAsState(
                     targetValue = when {
                         isCurrent -> 1.0f
+                        !lyricDistanceBlur -> 0.56f
                         distance == 1 -> 0.44f
                         distance == 2 -> 0.28f
                         else -> 0.16f
@@ -2248,6 +2281,18 @@ private fun SyncedLyricsStage(
                     animationSpec = spring(dampingRatio = 0.88f, stiffness = 260f),
                     label = "lyricAlpha"
                 )
+                val blurRadiusDp = when {
+                    !lyricDistanceBlur || isCurrent || Build.VERSION.SDK_INT < Build.VERSION_CODES.S -> 0.dp
+                    distance == 1 -> 1.1.dp
+                    else -> 2.3.dp
+                }
+                val activeShadow = if (isCurrent && lyricGlow) {
+                    Shadow(
+                        color = glowColor.copy(alpha = if (ext.isDark) 0.72f else 0.38f),
+                        offset = Offset.Zero,
+                        blurRadius = 26f
+                    )
+                } else null
                 // Pure GPU scale animation (constant 29sp layout -> ZERO text re-wrap stutter on active line change!)
                 val scale by animateFloatAsState(
                     targetValue = when {
@@ -2279,15 +2324,17 @@ private fun SyncedLyricsStage(
                     Text(
                         text = line.text,
                         style = MaterialTheme.typography.headlineMedium.copy(
-                            fontSize = 29.sp,
-                            lineHeight = 35.sp,
+                            fontSize = (29f * safeScale).sp,
+                            lineHeight = (35f * safeScale).sp,
                             fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = (-0.04).em
+                            letterSpacing = (-0.04).em,
+                            shadow = activeShadow
                         ),
                         color = ext.playerOnSurface.copy(alpha = alpha),
                         textAlign = if (isCentered) TextAlign.Center else TextAlign.Start,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .then(if (blurRadiusDp > 0.dp) Modifier.blur(blurRadiusDp) else Modifier)
                             .graphicsLayer {
                                 scaleX = scale
                                 scaleY = scale
@@ -2305,7 +2352,7 @@ private fun SyncedLyricsStage(
                         activeGap?.let { gap ->
                             LyricsInterludeDots(
                                 gap = gap,
-                                positionMs = positionMs,
+                                positionMs = adjustedPosMs,
                                 centered = isCentered
                             )
                         }
@@ -2335,8 +2382,8 @@ private fun SyncedLyricsStage(
             Text(
                 text = lyrics.plainLyrics,
                 style = MaterialTheme.typography.titleLarge.copy(
-                    fontSize = 21.sp,
-                    lineHeight = 31.sp,
+                    fontSize = (21f * safeScale).sp,
+                    lineHeight = (31f * safeScale).sp,
                     fontWeight = FontWeight.Bold
                 ),
                 color = ext.playerOnSurface.copy(alpha = 0.90f)

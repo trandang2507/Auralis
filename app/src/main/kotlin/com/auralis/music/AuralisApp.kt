@@ -13,11 +13,13 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import com.auralis.music.data.local.AuralisBackupManager
 import com.auralis.music.data.local.AuralisDatabase
 import com.auralis.music.data.local.LocalAudioScanner
 import com.auralis.music.data.local.OfflineDownloadManager
 import com.auralis.music.data.local.PreferencesRepository
 import com.auralis.music.data.remote.AnimatedBannerResolver
+import com.auralis.music.data.remote.AuralisConnectClient
 import com.auralis.music.data.remote.LrcLibClient
 import com.auralis.music.data.remote.MusicImporter
 import com.auralis.music.data.remote.YouTubeMusicClient
@@ -48,6 +50,8 @@ class AuralisContainer(app: Application) {
     val database: AuralisDatabase = AuralisDatabase.getInstance(app)
     val localScanner: LocalAudioScanner = LocalAudioScanner(app)
     val preferences: PreferencesRepository = PreferencesRepository(app)
+    val backupManager: AuralisBackupManager = AuralisBackupManager(database.dao(), preferences)
+    val connectClient: AuralisConnectClient = AuralisConnectClient(okHttpClient)
     val playerCache: SimpleCache by lazy {
         val cacheDir = File(app.cacheDir, "auralis_media_cache").apply { mkdirs() }
         SimpleCache(

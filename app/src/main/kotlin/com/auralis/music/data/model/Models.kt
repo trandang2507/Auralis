@@ -116,6 +116,18 @@ enum class EqPreset(val labelVi: String, val bandOffsetsMb: List<Short>) {
     ELECTRONIC("EDM / Dance", listOf(450, 250, -100, 250, 450))
 }
 
+val PARAMETRIC_EQ_FREQS_HZ: List<Float> = listOf(60f, 170f, 400f, 1000f, 3500f, 10000f)
+val PARAMETRIC_EQ_LABELS: List<String> = listOf("60Hz", "170Hz", "400Hz", "1kHz", "3.5kHz", "10kHz")
+
+val PARAMETRIC_EQ_PRESETS: LinkedHashMap<String, List<Float>> = linkedMapOf(
+    "Phẳng" to listOf(0f, 0f, 0f, 0f, 0f, 0f),
+    "Trầm sâu" to listOf(6.0f, 4.2f, 1.5f, 0f, 1.2f, 2.0f),
+    "Giọng hát" to listOf(-1.5f, 0f, 2.5f, 4.2f, 3.2f, 1.0f),
+    "Rạp chiếu" to listOf(4.5f, 2.5f, -1.0f, 1.5f, 3.8f, 5.0f),
+    "Acoustic" to listOf(2.0f, 1.5f, 2.2f, 1.8f, 3.0f, 2.5f),
+    "Đêm khuya" to listOf(-2.0f, 1.5f, 2.5f, 1.0f, -1.5f, -3.0f)
+)
+
 fun formatMillis(ms: Long): String {
     if (ms <= 0L) return "0:00"
     val totalSeconds = ms / 1000L

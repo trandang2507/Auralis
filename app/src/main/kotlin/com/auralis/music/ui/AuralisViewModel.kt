@@ -21,11 +21,14 @@ import com.auralis.music.data.model.PlaylistSummary
 import com.auralis.music.data.model.ThemeMode
 import com.auralis.music.data.model.Track
 import com.auralis.music.data.remote.AnimatedBannerMedia
+import com.auralis.music.data.remote.AuralisConnectClient
 import com.auralis.music.data.remote.ImportDestination
 import com.auralis.music.data.remote.ImportPlatform
 import com.auralis.music.data.remote.ImportProgressState
 import com.auralis.music.data.remote.YouTubeMusicClient
 import com.auralis.music.playback.PlaybackUiState
+import com.auralis.music.ui.components.ConnectRemoteUiState
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -127,9 +130,13 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
     private val _importState = MutableStateFlow(ImportProgressState())
     val importState: StateFlow<ImportProgressState> = _importState.asStateFlow()
 
+    private val _connectState = MutableStateFlow(ConnectRemoteUiState())
+    val connectState: StateFlow<ConnectRemoteUiState> = _connectState.asStateFlow()
+
     private var importJob: Job? = null
     private var searchJob: Job? = null
     private var searchPrefetchJob: Job? = null
+    private var connectPollJob: Job? = null
 
     init {
         container.playbackManager.connect()
@@ -572,6 +579,138 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
 
     fun setCrossfadeDurationSec(seconds: Int) {
         viewModelScope.launch { container.preferences.setCrossfadeDurationSec(seconds) }
+    }
+
+    fun setEqEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            container.preferences.setEqEnabled(enabled)
+            container.playbackManager.applyCustomEqBands(enabled, preferences.value.eqBandsDb)
+        }
+    }
+
+    fun setEqBands(bandsDb: List<Float>, presetName: String, enabled: Boolean) {
+        viewModelScope.launch {
+            container.playbackManager.applyCustomEqBands(enabled, bandsDb)
+            container.preferences.setEqBands(bandsDb, presetName, enabled)
+        }
+    }
+
+    fun setLoudnessNormEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            container.preferences.setLoudnessNormEnabled(enabled)
+            container.playbackManager.applyLoudnessNormalization(enabled)
+        }
+    }
+
+    fun setSkipSilenceEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setSkipSilenceEnabled(enabled) }
+    }
+
+    fun setLyricScale(scale: Float) {
+        viewModelScope.launch { container.preferences.setLyricScale(scale) }
+    }
+
+    fun setLyricOffsetMs(offsetMs: Int) {
+        viewModelScope.launch { container.preferences.setLyricOffsetMs(offsetMs) }
+    }
+
+    fun setLyricDistanceBlur(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setLyricDistanceBlur(enabled) }
+    }
+
+    fun setLyricGlow(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setLyricGlow(enabled) }
+    }
+
+    fun exportBackupToUri(context: Context, uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val payload = container.backupManager.exportToJson()
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(payload.toByteArray(Charsets.UTF_8))
+                } ?: error("Không thể mở tệp đích để lưu.")
+            }.onSuccess {
+                showToast("Đã xuất bản sao lưu Auralis (.json)")
+            }.onFailure { err ->
+                showToast("Xuất sao lưu thất bại: ${err.message ?: "Lỗi ghi tệp"}")
+            }
+        }
+    }
+
+    fun importBackupFromUri(context: Context, uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    ?: error("Không đọc được tệp sao lưu.")
+                container.backupManager.importFromJson(raw)
+            }.onSuccess { summary ->
+                showToast("Đã khôi phục ${summary.favoritesRestored} yêu thích & ${summary.playlistsRestored} playlist")
+            }.onFailure { err ->
+                showToast("Tệp sao lưu không hợp lệ: ${err.message ?: "Lỗi đọc JSON"}")
+            }
+        }
+    }
+
+    fun startConnectSession(rawUrl: String) {
+        val normalized = AuralisConnectClient.normalizeBaseUrl(rawUrl)
+        if (normalized.isBlank()) {
+            _connectState.update { it.copy(errorMessage = "Hãy nhập địa chỉ IP hoặc link từ Auralis Desktop.") }
+            return
+        }
+        connectPollJob?.cancel()
+        viewModelScope.launch { container.preferences.setLastConnectUrl(normalized) }
+        _connectState.value = ConnectRemoteUiState(activeUrl = normalized, isConnecting = true)
+
+        connectPollJob = viewModelScope.launch(Dispatchers.IO) {
+            var failures = 0
+            while (isActive) {
+                val res = container.connectClient.fetchState(normalized)
+                res.onSuccess { remote ->
+                    failures = 0
+                    _connectState.value = ConnectRemoteUiState(
+                        activeUrl = normalized,
+                        isConnecting = false,
+                        isConnected = true,
+                        remoteState = remote,
+                        errorMessage = null
+                    )
+                }.onFailure { err ->
+                    failures++
+                    if (failures >= 2 || !_connectState.value.isConnected) {
+                        _connectState.update {
+                            it.copy(
+                                isConnecting = false,
+                                isConnected = false,
+                                errorMessage = err.message ?: "Không kết nối được tới máy tính (kiểm tra chung Wi-Fi)."
+                            )
+                        }
+                        if (!_connectState.value.isConnected) return@launch
+                    }
+                }
+                delay(1200L)
+            }
+        }
+    }
+
+    fun stopConnectSession() {
+        connectPollJob?.cancel()
+        connectPollJob = null
+        _connectState.update { it.copy(isConnecting = false, isConnected = false) }
+    }
+
+    fun sendConnectCommand(type: String, value: Float? = null) {
+        val url = _connectState.value.activeUrl
+        if (url.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            container.connectClient.sendCommand(url, type, value).onSuccess {
+                delay(140L)
+                container.connectClient.fetchState(url).onSuccess { fresh ->
+                    _connectState.update { it.copy(remoteState = fresh, isConnected = true, errorMessage = null) }
+                }
+            }.onFailure { err ->
+                showToast(err.message ?: "Mất kết nối Auralis Connect")
+            }
+        }
     }
 
     // Intent handlers (System Open-With audio, YouTube links, Assistant Voice Search)

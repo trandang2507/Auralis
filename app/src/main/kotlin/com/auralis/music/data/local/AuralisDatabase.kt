@@ -152,6 +152,19 @@ interface AuralisDao {
         """
     )
     fun observePlaylistTracks(playlistId: Long): Flow<List<TrackEntity>>
+
+    @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
+    suspend fun getAllPlaylistsSnapshot(): List<PlaylistEntity>
+
+    @Query(
+        """
+        SELECT t.* FROM tracks t
+        INNER JOIN playlist_tracks pt ON t.id = pt.trackId
+        WHERE pt.playlistId = :playlistId
+        ORDER BY pt.addedAt ASC
+        """
+    )
+    suspend fun getPlaylistTracksSnapshot(playlistId: Long): List<TrackEntity>
 }
 
 @Database(

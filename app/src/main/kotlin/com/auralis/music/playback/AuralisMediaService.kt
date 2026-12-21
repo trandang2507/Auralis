@@ -66,10 +66,15 @@ class AuralisMediaService : MediaLibraryService() {
         const val NODE_DOWNLOADS = "auralis_downloads"
 
         const val CMD_SET_EQ = "com.auralis.music.CMD_SET_EQ"
+        const val CMD_SET_EQ_BANDS = "com.auralis.music.CMD_SET_EQ_BANDS"
+        const val CMD_SET_LOUDNESS = "com.auralis.music.CMD_SET_LOUDNESS"
         const val CMD_SET_BASS = "com.auralis.music.CMD_SET_BASS"
         const val CMD_TOGGLE_FAVORITE = "com.auralis.music.CMD_TOGGLE_FAVORITE"
         const val CMD_TOGGLE_SHUFFLE = "com.auralis.music.CMD_TOGGLE_SHUFFLE"
         const val ARG_EQ_PRESET = "eq_preset"
+        const val ARG_EQ_ENABLED = "eq_enabled"
+        const val ARG_EQ_BANDS = "eq_bands"
+        const val ARG_LOUDNESS_ENABLED = "loudness_enabled"
         const val ARG_BASS_STRENGTH = "bass_strength"
 
         const val EXTRA_TRACK_ID = "auralis_track_id"
@@ -122,6 +127,7 @@ class AuralisMediaService : MediaLibraryService() {
     @Volatile private var cachedAudioQuality: AudioQualityPref = AudioQualityPref.HIGH
     @Volatile private var crossfadeEnabled: Boolean = false
     @Volatile private var crossfadeDurationSec: Int = CrossfadeMath.DEFAULT_SECONDS
+    @Volatile private var skipSilenceEnabled: Boolean = false
     @Volatile private var favoriteIdSet: Set<String> = emptySet()
     private var announcedAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
 
@@ -315,7 +321,7 @@ class AuralisMediaService : MediaLibraryService() {
             }
         }
 
-        // Keep quality, crossfade, EQ, Bass & playback speed synced reactively without blocking ExoPlayer threads
+        // Keep quality, crossfade, skipSilence, 6-band EQ, loudness, Bass & playback speed synced reactively
         serviceScope.launch {
             var appliedInitial = false
             appContainer.preferences.preferencesFlow.collect { prefs ->
@@ -323,13 +329,17 @@ class AuralisMediaService : MediaLibraryService() {
                 val prevCrossfade = crossfadeEnabled
                 crossfadeEnabled = prefs.crossfadeEnabled
                 crossfadeDurationSec = CrossfadeMath.clampSeconds(prefs.crossfadeDurationSec)
+                skipSilenceEnabled = prefs.skipSilenceEnabled
+                player.skipSilenceEnabled = prefs.skipSilenceEnabled
+                standbyPlayer?.skipSilenceEnabled = prefs.skipSilenceEnabled
                 if (prevCrossfade && !crossfadeEnabled) {
                     cancelActiveCrossfade()
                     disarmStandbyDeck()
                 }
+                audioEffects.applyCustomBands(prefs.eqEnabled, prefs.eqBandsDb)
+                audioEffects.applyLoudnessNormalization(prefs.loudnessNormEnabled)
                 if (!appliedInitial) {
                     appliedInitial = true
-                    audioEffects.applyPreset(prefs.eqPreset)
                     audioEffects.applyBassBoost(prefs.bassBoostStrength)
                     player.setPlaybackSpeed(prefs.playbackSpeed)
                 }
@@ -559,6 +569,9 @@ class AuralisMediaService : MediaLibraryService() {
             .setHandleAudioBecomingNoisy(handleAudioFocus)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+            .apply {
+                skipSilenceEnabled = this@AuralisMediaService.skipSilenceEnabled
+            }
     }
 
     private fun ensureStandbyDeck(): ExoPlayer {
@@ -762,6 +775,8 @@ class AuralisMediaService : MediaLibraryService() {
             val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
                 .buildUpon()
                 .add(SessionCommand(CMD_SET_EQ, Bundle.EMPTY))
+                .add(SessionCommand(CMD_SET_EQ_BANDS, Bundle.EMPTY))
+                .add(SessionCommand(CMD_SET_LOUDNESS, Bundle.EMPTY))
                 .add(SessionCommand(CMD_SET_BASS, Bundle.EMPTY))
                 .add(SessionCommand(CMD_TOGGLE_FAVORITE, Bundle.EMPTY))
                 .add(SessionCommand(CMD_TOGGLE_SHUFFLE, Bundle.EMPTY))
@@ -783,6 +798,15 @@ class AuralisMediaService : MediaLibraryService() {
                     val presetName = args.getString(ARG_EQ_PRESET)
                     val preset = presetName?.let { runCatching { EqPreset.valueOf(it) }.getOrNull() }
                     if (preset != null) audioEffects.applyPreset(preset)
+                }
+                CMD_SET_EQ_BANDS -> {
+                    val enabled = args.getBoolean(ARG_EQ_ENABLED, false)
+                    val bands = args.getFloatArray(ARG_EQ_BANDS)?.toList() ?: List(6) { 0f }
+                    audioEffects.applyCustomBands(enabled, bands)
+                }
+                CMD_SET_LOUDNESS -> {
+                    val enabled = args.getBoolean(ARG_LOUDNESS_ENABLED, true)
+                    audioEffects.applyLoudnessNormalization(enabled)
                 }
                 CMD_SET_BASS -> {
                     val strength = args.getInt(ARG_BASS_STRENGTH, 0)

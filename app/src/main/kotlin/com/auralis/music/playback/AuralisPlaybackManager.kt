@@ -398,6 +398,21 @@ class AuralisPlaybackManager(
         ctrl.sendCustomCommand(SessionCommand(AuralisMediaService.CMD_SET_EQ, Bundle.EMPTY), args)
     }
 
+    fun applyCustomEqBands(enabled: Boolean, bandsDb: List<Float>) {
+        val ctrl = controller ?: return
+        val args = Bundle().apply {
+            putBoolean(AuralisMediaService.ARG_EQ_ENABLED, enabled)
+            putFloatArray(AuralisMediaService.ARG_EQ_BANDS, FloatArray(6) { idx -> bandsDb.getOrElse(idx) { 0f } })
+        }
+        ctrl.sendCustomCommand(SessionCommand(AuralisMediaService.CMD_SET_EQ_BANDS, Bundle.EMPTY), args)
+    }
+
+    fun applyLoudnessNormalization(enabled: Boolean) {
+        val ctrl = controller ?: return
+        val args = Bundle().apply { putBoolean(AuralisMediaService.ARG_LOUDNESS_ENABLED, enabled) }
+        ctrl.sendCustomCommand(SessionCommand(AuralisMediaService.CMD_SET_LOUDNESS, Bundle.EMPTY), args)
+    }
+
     fun applyBassBoost(strength: Int) {
         val ctrl = controller ?: return
         val args = Bundle().apply { putInt(AuralisMediaService.ARG_BASS_STRENGTH, strength.coerceIn(0, 1000)) }

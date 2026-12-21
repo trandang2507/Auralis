@@ -1,5 +1,10 @@
 package com.auralis.music.ui.screens
 
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -8,6 +13,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,6 +38,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoGraph
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -99,12 +109,16 @@ fun ProfileHubScreen(
     onToggleTheme: () -> Unit,
     onRescanLocal: () -> Unit,
     onReopenGuide: () -> Unit,
+    onOpenConnectRemote: () -> Unit = {},
+    onExportJsonBackup: () -> Unit = {},
+    onImportJsonBackup: () -> Unit = {},
     isCheckingUpdate: Boolean = false,
     onCheckForUpdate: () -> Unit = {}
 ) {
     val ext = LocalAuralisColors.current
     val haptics = LocalAuralisHaptics.current
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     var silverMode by remember { mutableStateOf(false) }
     var showStatsSheet by remember { mutableStateOf(false) }
@@ -113,6 +127,39 @@ fun ProfileHubScreen(
 
     val tiltX = remember { Animatable(0f) }
     val tiltY = remember { Animatable(0f) }
+    var gyroTiltX by remember { mutableFloatStateOf(0f) }
+    var gyroTiltY by remember { mutableFloatStateOf(0f) }
+
+    // Live 3D hardware gyroscope / gravity sensor driving natural hand-tilt reflection on the Member Pass
+    DisposableEffect(context) {
+        val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        val sensor = sm?.getDefaultSensor(Sensor.TYPE_GRAVITY)
+            ?: sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        val listener = object : SensorEventListener {
+            private var smoothX = 0f
+            private var smoothY = 0f
+            override fun onSensorChanged(event: SensorEvent) {
+                val gx = (event.values.getOrNull(0) ?: 0f) / 9.81f
+                val gy = ((event.values.getOrNull(1) ?: 5.5f) - 5.5f) / 9.81f
+                val targetY = (-gx * 16f).coerceIn(-14f, 14f)
+                val targetX = (gy * 14f).coerceIn(-12f, 12f)
+                smoothX += (targetX - smoothX) * 0.14f
+                smoothY += (targetY - smoothY) * 0.14f
+                gyroTiltX = smoothX
+                gyroTiltY = smoothY
+            }
+            override fun onAccuracyChanged(s: Sensor?, accuracy: Int) = Unit
+        }
+        if (sm != null && sensor != null) {
+            runCatching { sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI) }
+        }
+        onDispose {
+            if (sm != null) runCatching { sm.unregisterListener(listener) }
+        }
+    }
+
+    val combinedTiltX = (tiltX.value + gyroTiltX).coerceIn(-22f, 22f)
+    val combinedTiltY = (tiltY.value + gyroTiltY).coerceIn(-24f, 24f)
     val cardFlipScale by animateFloatAsState(
         targetValue = if (silverMode) 1.02f else 1.0f,
         animationSpec = spring(dampingRatio = 0.62f, stiffness = 420f),
@@ -159,8 +206,8 @@ fun ProfileHubScreen(
                         .graphicsLayer {
                             scaleX = cardFlipScale
                             scaleY = cardFlipScale
-                            rotationY = tiltY.value
-                            rotationX = tiltX.value
+                            rotationY = combinedTiltY
+                            rotationX = combinedTiltX
                             cameraDistance = 14f * density
                         }
                         .clickable {
@@ -175,7 +222,7 @@ fun ProfileHubScreen(
                         joinedDateText = prefs.joinedDateText,
                         silver = silverMode,
                         showCardOfLabel = silverMode,
-                        sheen = { 0.5f + tiltY.value / 40f },
+                        sheen = { 0.5f + combinedTiltY / 32f },
                         onAvatarClick = {
                             haptics.trigger(HapticCue.TAP)
                             photoPickerLauncher.launch(
@@ -225,7 +272,7 @@ fun ProfileHubScreen(
 
                 Spacer(Modifier.height(16.dp))
 
-                // 2-Column Bento Row (Mở cài đặt + Thống kê nghe)
+                // 2-Column Bento Row (Mở cài đặt + Điều khiển PC)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -233,7 +280,7 @@ fun ProfileHubScreen(
                     HubBentoTile(
                         icon = Icons.Rounded.Settings,
                         title = "Mở cài đặt",
-                        subtitle = "Giao diện & âm thanh",
+                        subtitle = "EQ 6 băng & giao diện",
                         onClick = {
                             haptics.trigger(HapticCue.TAP)
                             onOpenSettings()
@@ -241,12 +288,40 @@ fun ProfileHubScreen(
                         modifier = Modifier.weight(1f)
                     )
                     HubBentoTile(
+                        icon = Icons.Rounded.Computer,
+                        title = "Auralis Connect",
+                        subtitle = "Điều khiển loa PC LAN",
+                        onClick = {
+                            haptics.trigger(HapticCue.TAP)
+                            onOpenConnectRemote()
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    HubBentoTile(
                         icon = Icons.Rounded.AutoGraph,
                         title = "Thống kê nghe",
                         subtitle = "${history.size} lượt phát gần đây",
                         onClick = {
                             haptics.trigger(HapticCue.TAP)
                             showStatsSheet = true
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    HubBentoTile(
+                        icon = Icons.Rounded.Backup,
+                        title = "Đồng bộ JSON",
+                        subtitle = "Xuất / Nhập với PC",
+                        onClick = {
+                            haptics.trigger(HapticCue.TAP)
+                            showToolsSheet = true
                         },
                         modifier = Modifier.weight(1f)
                     )
@@ -446,6 +521,21 @@ fun ProfileHubScreen(
                     icon = Icons.Rounded.Edit,
                     title = "Đổi tên hiển thị trên thẻ thành viên",
                     onClick = { showToolsSheet = false; showEditNameDialog = true }
+                )
+                UtilityActionRow(
+                    icon = Icons.Rounded.Computer,
+                    title = "Điều khiển Auralis Desktop (Auralis Connect)",
+                    onClick = { showToolsSheet = false; onOpenConnectRemote() }
+                )
+                UtilityActionRow(
+                    icon = Icons.Rounded.Backup,
+                    title = "Xuất bản sao lưu (.json) đồng bộ sang PC",
+                    onClick = { showToolsSheet = false; onExportJsonBackup() }
+                )
+                UtilityActionRow(
+                    icon = Icons.Rounded.FolderOpen,
+                    title = "Nhập bản sao lưu (.json) từ PC / máy khác",
+                    onClick = { showToolsSheet = false; onImportJsonBackup() }
                 )
                 UtilityActionRow(
                     icon = Icons.Rounded.School,

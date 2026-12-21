@@ -1,6 +1,8 @@
 package com.auralis.music.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -68,6 +70,7 @@ import com.auralis.music.R
 import com.auralis.music.data.model.Track
 import com.auralis.music.ui.components.AddToPlaylistBottomSheet
 import com.auralis.music.ui.components.AppUpdateGateOverlay
+import com.auralis.music.ui.components.AuralisConnectBottomSheet
 import com.auralis.music.ui.components.TrackOptionsBottomSheet
 import com.auralis.music.ui.effects.AuralisGlassToast
 import com.auralis.music.ui.effects.AuralisLaunchIntroOverlay
@@ -125,6 +128,7 @@ fun AuralisRoot(
     val toastMessage by viewModel.toastMessage.collectAsState()
     val importState by viewModel.importState.collectAsState()
     val updateState by viewModel.updateState.collectAsState()
+    val connectState by viewModel.connectState.collectAsState()
 
     val artworkVisuals = rememberArtworkVisuals(playback.currentTrack?.artworkUrl)
     val dynamicSeed = if (prefs.dynamicAlbumColors && playback.currentTrack != null) {
@@ -141,6 +145,23 @@ fun AuralisRoot(
     var activeToast by remember { mutableStateOf<String?>(null) }
     var activeToastToken by remember { mutableIntStateOf(0) }
     var showSettingsDetail by remember { mutableStateOf(false) }
+    var showConnectSheet by remember { mutableStateOf(false) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri -> if (uri != null) viewModel.exportBackupToUri(appContext, uri) }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) viewModel.importBackupFromUri(appContext, uri) }
+
+    val launchExportBackup = {
+        val dateStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        exportBackupLauncher.launch("auralis-backup-$dateStr.json")
+    }
+    val launchImportBackup = {
+        importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+    }
 
     val moodCoverPool = remember(homeSections, history) {
         (homeSections.flatMap { it.tracks } + history)
@@ -450,6 +471,17 @@ fun AuralisRoot(
                                                 onSetSquigglySeekBar = { viewModel.setSquigglySeekBar(it) },
                                                 onSetAudioQuality = { viewModel.setAudioQuality(it) },
                                                 onSetEqPreset = { viewModel.setEqPreset(it) },
+                                                onSetEqEnabled = { viewModel.setEqEnabled(it) },
+                                                onSetEqBands = { bands, name, en -> viewModel.setEqBands(bands, name, en) },
+                                                onSetLoudnessNorm = { viewModel.setLoudnessNormEnabled(it) },
+                                                onSetSkipSilence = { viewModel.setSkipSilenceEnabled(it) },
+                                                onSetLyricScale = { viewModel.setLyricScale(it) },
+                                                onSetLyricOffsetMs = { viewModel.setLyricOffsetMs(it) },
+                                                onSetLyricDistanceBlur = { viewModel.setLyricDistanceBlur(it) },
+                                                onSetLyricGlow = { viewModel.setLyricGlow(it) },
+                                                onOpenConnectRemote = { showConnectSheet = true },
+                                                onExportJsonBackup = launchExportBackup,
+                                                onImportJsonBackup = launchImportBackup,
                                                 onSetBassBoost = { viewModel.setBassBoost(it) },
                                                 onSetPlaybackSpeed = { viewModel.setPlaybackSpeed(it) },
                                                 onSetCrossfadeEnabled = { viewModel.setCrossfadeEnabled(it) },
@@ -472,6 +504,9 @@ fun AuralisRoot(
                                                 onToggleTheme = { viewModel.toggleQuickDarkLight(ext.isDark) },
                                                 onRescanLocal = { viewModel.scanLocalMusic() },
                                                 onReopenGuide = { viewModel.reopenOnboarding() },
+                                                onOpenConnectRemote = { showConnectSheet = true },
+                                                onExportJsonBackup = launchExportBackup,
+                                                onImportJsonBackup = launchImportBackup,
                                                 isCheckingUpdate = updateState.phase == com.auralis.music.update.UpdateDownloadPhase.CHECKING,
                                                 onCheckForUpdate = { viewModel.checkForUpdate(manual = true) }
                                             )
@@ -618,6 +653,10 @@ fun AuralisRoot(
                                     visuals = artworkVisuals,
                                     blurStyle = prefs.blurStyle,
                                     lyricStyle = prefs.lyricStyle,
+                                    lyricScale = prefs.lyricScale,
+                                    lyricOffsetMs = prefs.lyricOffsetMs,
+                                    lyricDistanceBlur = prefs.lyricDistanceBlur,
+                                    lyricGlow = prefs.lyricGlow,
                                     squigglySeekBar = prefs.squigglySeekBar,
                                     animatedBanner = animatedBanner,
                                     animatedBannerEnabled = prefs.animatedBannerEnabled,
@@ -627,6 +666,10 @@ fun AuralisRoot(
                                     isDownloaded = isDl,
                                     downloadProgress = activeDownloads[activeTrack.id],
                                     currentEqPreset = prefs.eqPreset,
+                                    eqEnabled = prefs.eqEnabled,
+                                    eqPresetName = prefs.eqPresetName,
+                                    eqBandsDb = prefs.eqBandsDb,
+                                    loudnessNormEnabled = prefs.loudnessNormEnabled,
                                     bassBoostStrength = prefs.bassBoostStrength,
                                     onCollapse = {
                                         haptics.trigger(HapticCue.SHEET_CLOSE)
@@ -683,6 +726,9 @@ fun AuralisRoot(
                                         haptics.trigger(HapticCue.TAP)
                                         viewModel.setEqPreset(it)
                                     },
+                                    onToggleEqEnabled = { viewModel.setEqEnabled(it) },
+                                    onUpdateEqBands = { bands, name, en -> viewModel.setEqBands(bands, name, en) },
+                                    onToggleLoudnessNorm = { viewModel.setLoudnessNormEnabled(it) },
                                     onChangeBassBoost = { viewModel.setBassBoost(it) },
                                     onSetSleepTimer = {
                                         haptics.trigger(HapticCue.TOGGLE)
@@ -743,6 +789,20 @@ fun AuralisRoot(
                             onDismiss = { playlistTargetTrack = null },
                             onSelectPlaylist = { pl -> viewModel.addTrackToPlaylist(pl.id, pl.name, tr) },
                             onCreatePlaylist = { name -> viewModel.createPlaylist(name) }
+                        )
+                    }
+
+                    if (showConnectSheet) {
+                        AuralisConnectBottomSheet(
+                            savedUrl = prefs.lastConnectUrl,
+                            uiState = connectState,
+                            onConnect = { url -> viewModel.startConnectSession(url) },
+                            onDisconnect = { viewModel.stopConnectSession() },
+                            onCommand = { type, value -> viewModel.sendConnectCommand(type, value) },
+                            onDismiss = {
+                                viewModel.stopConnectSession()
+                                showConnectSheet = false
+                            }
                         )
                     }
 
