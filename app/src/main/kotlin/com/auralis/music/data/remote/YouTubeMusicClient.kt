@@ -43,6 +43,17 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
+data class ResolvedVideoBackdrop(
+    val videoId: String,
+    val url: String,
+    val userAgent: String,
+    val width: Int = 0,
+    val height: Int = 0,
+    val durationSec: Long = 0L,
+    val isLikelyMotionVideo: Boolean = true,
+    val resolvedAtMs: Long = System.currentTimeMillis()
+)
+
 class YouTubeMusicClient(
     private val okHttpClient: OkHttpClient = defaultHttpClient(),
     private val poTokenEngine: AuralisPoTokenEngine? = null,
@@ -55,6 +66,7 @@ class YouTubeMusicClient(
 
     private val healthTracker = StreamClientHealthTracker()
     private val streamCache = ConcurrentHashMap<String, ResolvedStream>()
+    private val videoBackdropCache = ConcurrentHashMap<String, ResolvedVideoBackdrop>()
     private val inFlightResolves = ConcurrentHashMap<String, CompletableDeferred<ResolvedStream?>>()
     private val lastUsedClientByVideo = ConcurrentHashMap<String, String>()
     private val newPipeInitialized = AtomicBoolean(false)
@@ -363,6 +375,55 @@ class YouTubeMusicClient(
             streamCache.remove(cacheKey, cached)
             null
         }
+    }
+
+    fun getCachedVideoBackdrop(videoId: String): ResolvedVideoBackdrop? {
+        val cached = videoBackdropCache[videoId] ?: return null
+        return if (System.currentTimeMillis() - cached.resolvedAtMs < CACHE_TTL_MS) cached else {
+            videoBackdropCache.remove(videoId, cached)
+            null
+        }
+    }
+
+    /**
+     * Resolves a lightweight hardware-decoded H.264 (480p-720p) silent video stream for a YouTube MV/visualizer.
+     * Reuses the zero-cost cached entry harvested during audio resolution whenever available.
+     */
+    suspend fun resolveVideoBackdrop(videoId: String): ResolvedVideoBackdrop? = withContext(Dispatchers.IO) {
+        if (videoId.length != 11) return@withContext null
+        getCachedVideoBackdrop(videoId)?.let { return@withContext it }
+
+        val visitorData = ensureVisitorData()
+        val fastClients = streamClients.filter { !it.useWebPoTokens && !it.useSignatureTimestamp }.take(6)
+        for (client in fastClients) {
+            val outcome = runCatching {
+                val body = buildPlayerRequestBody(videoId, client, visitorData, null, null)
+                val root = postJson(
+                    "${client.apiOrigin}/youtubei/v1/player?prettyPrint=false",
+                    body,
+                    playerHeaders(client, visitorData)
+                ) ?: return@runCatching null
+                val status = root["playabilityStatus"]?.jsonObject?.get("status")?.jsonPrimitive?.contentOrNull
+                if (status != null && status != "OK") return@runCatching null
+                extractAndCacheVideoBackdrop(videoId, root, client, null)
+            }.getOrNull()
+            if (outcome != null && probeStreamFast(outcome.url, outcome.userAgent, null)) {
+                return@withContext outcome
+            }
+        }
+        null
+    }
+
+    /**
+     * Searches YouTube Music's Videos tab (`EgWKAQIQAWoKEAkQBRAKEAMQBA==`) to find the paired Official MV
+     * for a static Audio Track (`- Topic`).
+     */
+    suspend fun searchMusicVideos(query: String, limit: Int = 8): List<Track> = withContext(Dispatchers.IO) {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isBlank()) return@withContext emptyList()
+        executeYtmSearch(cleanQuery, params = "EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D")
+            .distinctBy { it.id }
+            .take(limit)
     }
 
     /**
@@ -679,7 +740,9 @@ class YouTubeMusicClient(
                     return@runCatching null
                 }
 
-                extractStreamFromResponse(root, client, poToken, targetBitrateKbps)
+                extractStreamFromResponse(root, client, poToken, targetBitrateKbps)?.also {
+                    runCatching { extractAndCacheVideoBackdrop(videoId, root, client, poToken) }
+                }
             }.getOrNull() ?: continue
 
             // Proven healthy sticky clients skip extra probe round-trip for instant startup!
@@ -845,6 +908,97 @@ class YouTubeMusicClient(
             contentLength = chosen.contentLength,
             requireBoundedRange = client.requireBoundedRange || finalUrl.contains("googlevideo.com")
         )
+    }
+
+    /**
+     * Harvests a direct H.264 (avc1) 480p-720p video-only MP4 stream from an existing `/player` JSON
+     * at ZERO extra network cost, and classifies whether the video is a true MV/visualizer vs
+     * an auto-generated static "- Topic" Art Track (ATV).
+     */
+    private suspend fun extractAndCacheVideoBackdrop(
+        videoId: String,
+        root: JsonObject,
+        client: PlayerClientSpec,
+        poToken: com.auralis.music.data.remote.yt.AuralisPoToken?
+    ): ResolvedVideoBackdrop? {
+        val details = root["videoDetails"]?.jsonObject
+        val author = details?.get("author")?.jsonPrimitive?.contentOrNull.orEmpty()
+        val desc = details?.get("shortDescription")?.jsonPrimitive?.contentOrNull.orEmpty()
+        val musicVideoType = details?.get("musicVideoType")?.jsonPrimitive?.contentOrNull.orEmpty()
+        val durationSec = details?.get("lengthSeconds")?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+
+        val isStaticArtTrack = musicVideoType.equals("MUSIC_VIDEO_TYPE_ATV", ignoreCase = true) ||
+            author.endsWith(" - Topic", ignoreCase = true) ||
+            desc.startsWith("Provided to YouTube by ", ignoreCase = true) ||
+            desc.startsWith("Auto-generated by YouTube", ignoreCase = true)
+
+        val streamingData = root["streamingData"]?.jsonObject ?: return null
+        val adaptive = streamingData["adaptiveFormats"]?.jsonArray.orEmpty()
+
+        data class VideoCandidate(
+            val url: String?,
+            val sigCipher: String?,
+            val width: Int,
+            val height: Int,
+            val bitrate: Int,
+            val isH264: Boolean
+        )
+
+        val candidates = adaptive.mapNotNull { elem ->
+            val obj = elem.jsonObject
+            val mime = obj["mimeType"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            if (!mime.startsWith("video/mp4", ignoreCase = true)) return@mapNotNull null
+            val url = obj["url"]?.jsonPrimitive?.contentOrNull
+            val sigCipher = obj["signatureCipher"]?.jsonPrimitive?.contentOrNull
+                ?: obj["cipher"]?.jsonPrimitive?.contentOrNull
+            if (url.isNullOrBlank() && sigCipher.isNullOrBlank()) return@mapNotNull null
+            val width = obj["width"]?.jsonPrimitive?.intOrNull ?: 0
+            val height = obj["height"]?.jsonPrimitive?.intOrNull ?: 0
+            if (height < 240 || height > 1080) return@mapNotNull null
+            val bitrate = obj["bitrate"]?.jsonPrimitive?.intOrNull ?: 0
+            val isH264 = mime.contains("avc1", ignoreCase = true)
+            VideoCandidate(url, sigCipher, width, height, bitrate, isH264)
+        }
+        if (candidates.isEmpty()) return null
+
+        // Prefer hardware-decoded H.264 (avc1) 480p-720p for crisp, low-battery playback
+        val h264Pool = candidates.filter { it.isH264 }.ifEmpty { candidates }
+        val chosen = h264Pool.sortedWith(
+            compareByDescending<VideoCandidate> { it.height in 480..720 }
+                .thenByDescending { it.height <= 720 }
+                .thenBy { kotlin.math.abs(it.height - 720) }
+                .thenBy { it.bitrate }
+        ).first()
+
+        val rawUrl = chosen.url?.takeIf { it.isNotBlank() }
+            ?: chosen.sigCipher?.let { ejsCipherSolver?.deobfuscateSignatureCipher(it) }
+            ?: return null
+
+        var finalUrl = if (client.useSignatureTimestamp || client.useWebPoTokens || N_PARAM_REGEX.containsMatchIn(rawUrl)) {
+            if (ejsCipherSolver != null && (client.useSignatureTimestamp || client.useWebPoTokens)) {
+                ejsCipherSolver.transformNParam(rawUrl)
+            } else rawUrl
+        } else {
+            rawUrl
+        }
+
+        val streamingPot = poToken?.streamingDataPoToken
+        if (client.useWebPoTokens && !streamingPot.isNullOrBlank() && "pot=" !in finalUrl) {
+            val sep = if ('?' in finalUrl) '&' else '?'
+            finalUrl = "$finalUrl${sep}pot=${URLEncoder.encode(streamingPot, "UTF-8")}"
+        }
+
+        val backdrop = ResolvedVideoBackdrop(
+            videoId = videoId,
+            url = finalUrl,
+            userAgent = client.userAgent,
+            width = chosen.width,
+            height = chosen.height,
+            durationSec = durationSec,
+            isLikelyMotionVideo = !isStaticArtTrack
+        )
+        videoBackdropCache[videoId] = backdrop
+        return backdrop
     }
 
     private fun fetchStreamWithNewPipe(videoId: String, targetBitrateKbps: Int): ResolvedStream? {

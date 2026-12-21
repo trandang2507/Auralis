@@ -119,6 +119,7 @@ fun AuralisRoot(
     val activeDownloads by viewModel.activeDownloads.collectAsState()
     val lyrics by viewModel.lyricsState.collectAsState()
     val isLoadingLyrics by viewModel.isLoadingLyrics.collectAsState()
+    val animatedBanner by viewModel.animatedBanner.collectAsState()
     val toastMessage by viewModel.toastMessage.collectAsState()
     val importState by viewModel.importState.collectAsState()
     val updateState by viewModel.updateState.collectAsState()
@@ -349,6 +350,9 @@ fun AuralisRoot(
                                     isPlaying = playback.isPlaying,
                                     activeDownloads = activeDownloads,
                                     bottomContentPadding = bottomContentPadding,
+                                    animatedBannerEnabled = prefs.animatedBannerEnabled,
+                                    isHeroVisible = !isPlayerExpanded && selectedTab == MainTab.HOME,
+                                    resolveHeroBanner = { tr -> viewModel.resolveAnimatedBannerForHero(tr) },
                                     onSelectMood = { viewModel.loadHomeFeed(it) },
                                     onRefresh = { viewModel.loadHomeFeed() },
                                     onToggleTheme = { viewModel.toggleQuickDarkLight(ext.isDark) },
@@ -432,6 +436,7 @@ fun AuralisRoot(
                                                 onSetBlurStyle = { viewModel.setBlurStyle(it) },
                                                 onSetLyricStyle = { viewModel.setLyricStyle(it) },
                                                 onSetDynamicAlbumColors = { viewModel.setDynamicAlbumColors(it) },
+                                                onSetAnimatedBannerEnabled = { viewModel.setAnimatedBannerEnabled(it) },
                                                 onSetHapticsEnabled = { viewModel.setHapticsEnabled(it) },
                                                 onSetSquigglySeekBar = { viewModel.setSquigglySeekBar(it) },
                                                 onSetAudioQuality = { viewModel.setAudioQuality(it) },
@@ -603,6 +608,8 @@ fun AuralisRoot(
                                     blurStyle = prefs.blurStyle,
                                     lyricStyle = prefs.lyricStyle,
                                     squigglySeekBar = prefs.squigglySeekBar,
+                                    animatedBanner = animatedBanner,
+                                    animatedBannerEnabled = prefs.animatedBannerEnabled,
                                     lyrics = lyrics,
                                     isLoadingLyrics = isLoadingLyrics,
                                     isFavorite = isFav,
@@ -639,6 +646,7 @@ fun AuralisRoot(
                                         viewModel.cycleRepeatMode()
                                     },
                                     onToggleFavorite = { viewModel.toggleFavorite(activeTrack) },
+                                    onToggleAnimatedBanner = { viewModel.setAnimatedBannerEnabled(!prefs.animatedBannerEnabled) },
                                     onSelectLyricStyle = {
                                         haptics.trigger(HapticCue.TAP)
                                         viewModel.setLyricStyle(it)

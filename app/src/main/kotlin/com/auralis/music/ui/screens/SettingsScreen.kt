@@ -91,6 +91,7 @@ fun SettingsScreen(
     onSetBlurStyle: (BlurStyle) -> Unit,
     onSetLyricStyle: (LyricStyle) -> Unit,
     onSetDynamicAlbumColors: (Boolean) -> Unit,
+    onSetAnimatedBannerEnabled: (Boolean) -> Unit = {},
     onSetHapticsEnabled: (Boolean) -> Unit,
     onSetSquigglySeekBar: (Boolean) -> Unit,
     onSetAudioQuality: (AudioQualityPref) -> Unit,
@@ -280,6 +281,18 @@ fun SettingsScreen(
                     onCheckedChange = {
                         haptics.trigger(HapticCue.TOGGLE)
                         onSetDynamicAlbumColors(it)
+                    }
+                )
+
+                HorizontalDivider(color = ext.chromeHairline, modifier = Modifier.padding(vertical = 12.dp))
+
+                SettingsSwitchRow(
+                    title = "Ưu tiên banner động & MV",
+                    subtitle = "Tự hiển thị bìa động Apple Motion hoặc MV tắt tiếng thay ảnh tĩnh (tự dừng khi tắt màn hình)",
+                    checked = prefs.animatedBannerEnabled,
+                    onCheckedChange = {
+                        haptics.trigger(HapticCue.TOGGLE)
+                        onSetAnimatedBannerEnabled(it)
                     }
                 )
             }

@@ -32,6 +32,7 @@ data class UserPreferences(
     val blurStyle: BlurStyle = BlurStyle.LIQUID_MESH,
     val lyricStyle: LyricStyle = LyricStyle.LUMINOUS,
     val dynamicAlbumColors: Boolean = true,
+    val animatedBannerEnabled: Boolean = true,
     val hapticsEnabled: Boolean = true,
     val squigglySeekBar: Boolean = true,
     val audioQuality: AudioQualityPref = AudioQualityPref.HIGH,
@@ -52,6 +53,7 @@ class PreferencesRepository(private val context: Context) {
         val BLUR_STYLE = stringPreferencesKey("blur_style")
         val LYRIC_STYLE = stringPreferencesKey("lyric_style")
         val DYNAMIC_ALBUM_COLORS = booleanPreferencesKey("dynamic_album_colors")
+        val ANIMATED_BANNER_ENABLED = booleanPreferencesKey("animated_banner_enabled")
         val HAPTICS_ENABLED = booleanPreferencesKey("haptics_enabled")
         val SQUIGGLY_SEEKBAR = booleanPreferencesKey("squiggly_seekbar")
         val AUDIO_QUALITY = stringPreferencesKey("audio_quality")
@@ -91,6 +93,7 @@ class PreferencesRepository(private val context: Context) {
             lyricStyle = prefs[Keys.LYRIC_STYLE]?.let { runCatching { LyricStyle.valueOf(it) }.getOrNull() }
                 ?: LyricStyle.LUMINOUS,
             dynamicAlbumColors = prefs[Keys.DYNAMIC_ALBUM_COLORS] ?: true,
+            animatedBannerEnabled = prefs[Keys.ANIMATED_BANNER_ENABLED] ?: true,
             hapticsEnabled = prefs[Keys.HAPTICS_ENABLED] ?: true,
             squigglySeekBar = prefs[Keys.SQUIGGLY_SEEKBAR] ?: true,
             audioQuality = prefs[Keys.AUDIO_QUALITY]?.let { runCatching { AudioQualityPref.valueOf(it) }.getOrNull() }
@@ -142,6 +145,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setDynamicAlbumColors(enabled: Boolean) {
         context.auralisDataStore.edit { it[Keys.DYNAMIC_ALBUM_COLORS] = enabled }
+    }
+
+    suspend fun setAnimatedBannerEnabled(enabled: Boolean) {
+        context.auralisDataStore.edit { it[Keys.ANIMATED_BANNER_ENABLED] = enabled }
     }
 
     suspend fun setHapticsEnabled(enabled: Boolean) {

@@ -159,9 +159,11 @@ import com.auralis.music.data.model.RepeatModeState
 import com.auralis.music.data.model.Track
 import com.auralis.music.data.model.TrackSource
 import com.auralis.music.data.model.formatMillis
+import com.auralis.music.data.remote.AnimatedBannerMedia
 import com.auralis.music.playback.PlaybackUiState
 import com.auralis.music.ui.components.HighResBannerImage
 import com.auralis.music.ui.components.TrackArtwork
+import com.auralis.music.ui.effects.AnimatedCoverBanner
 import com.auralis.music.ui.effects.ArtworkVisuals
 import com.auralis.music.ui.effects.AuralisAmbientBlurBackdrop
 import com.auralis.music.ui.effects.AuroraEqualizerBars
@@ -430,6 +432,8 @@ fun FullNowPlayingScreen(
     blurStyle: BlurStyle,
     lyricStyle: LyricStyle = LyricStyle.LUMINOUS,
     squigglySeekBar: Boolean = true,
+    animatedBanner: AnimatedBannerMedia? = null,
+    animatedBannerEnabled: Boolean = true,
     lyrics: LyricsResult,
     isLoadingLyrics: Boolean,
     isFavorite: Boolean,
@@ -446,6 +450,7 @@ fun FullNowPlayingScreen(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onToggleAnimatedBanner: () -> Unit = {},
     onSelectLyricStyle: (LyricStyle) -> Unit = {},
     onDownloadOrDelete: () -> Unit,
     onAddToPlaylist: () -> Unit,
@@ -966,10 +971,15 @@ fun FullNowPlayingScreen(
                                     )
                                 }
                             }
-                    ) { (artUrl, _) ->
-                        HighResBannerImage(
+                    ) { (artUrl, artTrackId) ->
+                        AnimatedCoverBanner(
                             artworkUrl = artUrl,
                             contentDescription = track.title,
+                            animatedBanner = if (animatedBanner?.trackId == artTrackId) animatedBanner else null,
+                            isPlaying = state.isPlaying,
+                            playbackPositionMs = displayPosMs,
+                            isVisible = t < 0.72f && q < 0.12f,
+                            enabled = animatedBannerEnabled,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -1146,6 +1156,54 @@ fun FullNowPlayingScreen(
                                     ),
                                     color = ext.playerOnSurface.copy(alpha = 0.85f)
                                 )
+                            }
+                            val liveBanner = animatedBanner?.takeIf { it.trackId == track.id }
+                            if (liveBanner != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .graphicsLayer {
+                                            alpha = badgeAlpha
+                                            scaleX = 0.85f + 0.15f * badgeAlpha
+                                            scaleY = 0.85f + 0.15f * badgeAlpha
+                                        }
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .border(
+                                            width = 0.9.dp,
+                                            color = if (animatedBannerEnabled) Color(0xFF2ED573).copy(alpha = 0.65f)
+                                            else ext.playerOnSurface.copy(alpha = 0.28f),
+                                            shape = RoundedCornerShape(6.dp)
+                                        )
+                                        .background(
+                                            if (animatedBannerEnabled) Color(0xFF2ED573).copy(alpha = 0.18f)
+                                            else ext.playerOnSurface.copy(alpha = 0.06f)
+                                        )
+                                        .clickable(enabled = badgeAlpha > 0.5f) {
+                                            haptics.trigger(HapticCue.TOGGLE)
+                                            onToggleAnimatedBanner()
+                                        }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(5.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (animatedBannerEnabled) Color(0xFF2ED573)
+                                                else ext.playerOnSurface.copy(alpha = 0.45f)
+                                            )
+                                    )
+                                    Text(
+                                        text = liveBanner.kind.badgeLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            letterSpacing = 0.05.em
+                                        ),
+                                        color = ext.playerOnSurface.copy(alpha = if (animatedBannerEnabled) 0.95f else 0.55f)
+                                    )
+                                }
                             }
                         }
                     }

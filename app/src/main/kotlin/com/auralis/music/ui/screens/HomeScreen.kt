@@ -37,7 +37,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,6 +61,7 @@ import coil3.request.crossfade
 import coil3.size.Size as CoilSize
 import com.auralis.music.data.model.HomeSection
 import com.auralis.music.data.model.Track
+import com.auralis.music.data.remote.AnimatedBannerMedia
 import com.auralis.music.ui.DefaultMoodFilters
 import com.auralis.music.ui.MoodFilter
 import com.auralis.music.ui.components.HighResBannerImage
@@ -67,6 +70,7 @@ import com.auralis.music.ui.components.SpeedDialSquareTile
 import com.auralis.music.ui.components.TrackRowItem
 import com.auralis.music.ui.components.TrackSquareCard
 import kotlin.math.abs
+import com.auralis.music.ui.effects.AnimatedCoverBanner
 import com.auralis.music.ui.effects.AuralisBrandHeader
 import com.auralis.music.ui.effects.HapticCue
 import com.auralis.music.ui.effects.LiquidGlassSurface
@@ -89,6 +93,9 @@ fun HomeScreen(
     isPlaying: Boolean,
     activeDownloads: Map<String, Float>,
     bottomContentPadding: Dp,
+    animatedBannerEnabled: Boolean = true,
+    isHeroVisible: Boolean = true,
+    resolveHeroBanner: suspend (Track) -> AnimatedBannerMedia? = { null },
     onSelectMood: (MoodFilter) -> Unit,
     onRefresh: () -> Unit,
     onToggleTheme: () -> Unit,
@@ -130,6 +137,9 @@ fun HomeScreen(
                     greeting = greeting,
                     heroTracks = heroTracks,
                     isDark = ext.isDark,
+                    animatedBannerEnabled = animatedBannerEnabled,
+                    isHeroVisible = isHeroVisible,
+                    resolveHeroBanner = resolveHeroBanner,
                     onPlayHero = { idx ->
                         haptics.trigger(HapticCue.PLAY)
                         onPlayTracks(heroTracks, idx)
@@ -452,17 +462,33 @@ private fun EditorialHeroHeader(
     greeting: String,
     heroTracks: List<Track>,
     isDark: Boolean,
+    animatedBannerEnabled: Boolean,
+    isHeroVisible: Boolean,
+    resolveHeroBanner: suspend (Track) -> AnimatedBannerMedia?,
     onPlayHero: (Int) -> Unit,
     onOpenSearch: () -> Unit,
     onToggleTheme: () -> Unit
 ) {
     val bg = MaterialTheme.colorScheme.background
     val pagerState = rememberPagerState(pageCount = { heroTracks.size })
+    var activeHeroBanner by remember { mutableStateOf<AnimatedBannerMedia?>(null) }
+
+    val activeHeroTrack = heroTracks.getOrNull(pagerState.currentPage)
+    LaunchedEffect(activeHeroTrack?.id, animatedBannerEnabled, isHeroVisible) {
+        if (!animatedBannerEnabled || !isHeroVisible || activeHeroTrack == null) {
+            activeHeroBanner = null
+            return@LaunchedEffect
+        }
+        val media = runCatching { resolveHeroBanner(activeHeroTrack) }.getOrNull()
+        if (heroTracks.getOrNull(pagerState.currentPage)?.id == activeHeroTrack.id) {
+            activeHeroBanner = media
+        }
+    }
 
     LaunchedEffect(heroTracks.size) {
         if (heroTracks.size <= 1) return@LaunchedEffect
         while (true) {
-            delay(6500L)
+            delay(8500L)
             if (!pagerState.isScrollInProgress) {
                 val next = (pagerState.currentPage + 1) % heroTracks.size
                 runCatching { pagerState.animateScrollToPage(next) }
@@ -481,23 +507,45 @@ private fun EditorialHeroHeader(
         ) { page ->
             val track = heroTracks[page]
             val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).coerceIn(-1f, 1f)
+            val isCurrentPage = page == pagerState.currentPage
+            val matchedBanner = if (isCurrentPage) activeHeroBanner?.takeIf { it.trackId == track.id } else null
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .clickable { onPlayHero(page) }
             ) {
-                HighResBannerImage(
-                    artworkUrl = track.artworkUrl,
-                    contentDescription = track.title,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            val zoom = 1.04f + 0.06f * abs(pageOffset)
-                            scaleX = zoom
-                            scaleY = zoom
-                            translationX = -pageOffset * size.width * 0.14f
-                        }
-                )
+                if (isCurrentPage && animatedBannerEnabled) {
+                    AnimatedCoverBanner(
+                        artworkUrl = track.artworkUrl,
+                        contentDescription = track.title,
+                        animatedBanner = matchedBanner,
+                        isPlaying = true,
+                        playbackPositionMs = 0L,
+                        isVisible = isHeroVisible && !pagerState.isScrollInProgress,
+                        enabled = true,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val zoom = 1.03f + 0.05f * abs(pageOffset)
+                                scaleX = zoom
+                                scaleY = zoom
+                                translationX = -pageOffset * size.width * 0.14f
+                            }
+                    )
+                } else {
+                    HighResBannerImage(
+                        artworkUrl = track.artworkUrl,
+                        contentDescription = track.title,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val zoom = 1.04f + 0.06f * abs(pageOffset)
+                                scaleX = zoom
+                                scaleY = zoom
+                                translationX = -pageOffset * size.width * 0.14f
+                            }
+                    )
+                }
 
                 // Top readability vignette (for status bar + floating brand header)
                 Box(

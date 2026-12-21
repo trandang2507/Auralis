@@ -20,6 +20,7 @@ import com.auralis.music.data.model.LyricsResult
 import com.auralis.music.data.model.PlaylistSummary
 import com.auralis.music.data.model.ThemeMode
 import com.auralis.music.data.model.Track
+import com.auralis.music.data.remote.AnimatedBannerMedia
 import com.auralis.music.data.remote.ImportDestination
 import com.auralis.music.data.remote.ImportPlatform
 import com.auralis.music.data.remote.ImportProgressState
@@ -117,6 +118,9 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
     private val _isLoadingLyrics = MutableStateFlow(false)
     val isLoadingLyrics: StateFlow<Boolean> = _isLoadingLyrics.asStateFlow()
 
+    private val _animatedBanner = MutableStateFlow<AnimatedBannerMedia?>(null)
+    val animatedBanner: StateFlow<AnimatedBannerMedia?> = _animatedBanner.asStateFlow()
+
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
@@ -132,6 +136,7 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
         loadHomeFeed()
         scanLocalMusic()
         observeCurrentTrackForLyrics()
+        observeCurrentTrackForAnimatedBanner()
         container.updateManager.checkForUpdate(manual = false)
     }
 
@@ -153,6 +158,31 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
                     _isLoadingLyrics.value = false
                 }
         }
+    }
+
+    private fun observeCurrentTrackForAnimatedBanner() {
+        viewModelScope.launch {
+            playbackState
+                .distinctUntilChangedBy { it.currentTrack?.id }
+                .collect { st ->
+                    val track = st.currentTrack
+                    if (track == null) {
+                        _animatedBanner.value = null
+                        return@collect
+                    }
+                    _animatedBanner.value = null
+                    val media = runCatching {
+                        container.animatedBannerResolver.resolveForTrack(track)
+                    }.getOrNull()
+                    if (playbackState.value.currentTrack?.id == track.id) {
+                        _animatedBanner.value = media
+                    }
+                }
+        }
+    }
+
+    suspend fun resolveAnimatedBannerForHero(track: Track): AnimatedBannerMedia? {
+        return runCatching { container.animatedBannerResolver.resolveForTrack(track) }.getOrNull()
     }
 
     fun selectTab(tab: MainTab) {
@@ -497,6 +527,10 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
 
     fun setDynamicAlbumColors(enabled: Boolean) {
         viewModelScope.launch { container.preferences.setDynamicAlbumColors(enabled) }
+    }
+
+    fun setAnimatedBannerEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setAnimatedBannerEnabled(enabled) }
     }
 
     fun setHapticsEnabled(enabled: Boolean) {

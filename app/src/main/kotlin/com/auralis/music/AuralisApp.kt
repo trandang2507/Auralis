@@ -17,6 +17,7 @@ import com.auralis.music.data.local.AuralisDatabase
 import com.auralis.music.data.local.LocalAudioScanner
 import com.auralis.music.data.local.OfflineDownloadManager
 import com.auralis.music.data.local.PreferencesRepository
+import com.auralis.music.data.remote.AnimatedBannerResolver
 import com.auralis.music.data.remote.LrcLibClient
 import com.auralis.music.data.remote.MusicImporter
 import com.auralis.music.data.remote.YouTubeMusicClient
@@ -42,6 +43,7 @@ class AuralisContainer(app: Application) {
         ejsCipherSolver = ejsCipherSolver
     )
     val lrcLibClient: LrcLibClient = LrcLibClient(okHttpClient)
+    val animatedBannerResolver: AnimatedBannerResolver = AnimatedBannerResolver(okHttpClient, ytClient)
     val musicImporter: MusicImporter = MusicImporter(okHttpClient, ytClient)
     val database: AuralisDatabase = AuralisDatabase.getInstance(app)
     val localScanner: LocalAudioScanner = LocalAudioScanner(app)
