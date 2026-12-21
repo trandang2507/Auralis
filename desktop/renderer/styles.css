@@ -2231,32 +2231,69 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
 .cin-queue-pill {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 4px 4px 4px 14px;
+  justify-content: flex-end;
+  gap: 0;
+  height: 38px;
+  min-width: 38px;
+  padding: 0 3px;
   border-radius: 99px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: rgba(12, 14, 20, 0.36);
-  color: rgba(255, 255, 255, 0.9);
+  color: rgba(255, 255, 255, 0.88);
   font-family: inherit;
   font-size: 13px;
   font-weight: 600;
   backdrop-filter: blur(20px);
   cursor: pointer;
-  transition: all 0.2s var(--spring);
+  overflow: hidden;
+  transition:
+    padding 0.34s var(--spring),
+    gap 0.34s var(--spring),
+    background-color 0.24s ease,
+    border-color 0.24s ease,
+    transform 0.24s var(--spring);
+}
+.cin-queue-label {
+  max-width: 0;
+  opacity: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  transform: translate3d(6px, 0, 0);
+  transition:
+    max-width 0.36s var(--spring),
+    opacity 0.26s var(--ease-fluid),
+    transform 0.34s var(--spring);
 }
 .cin-queue-pill:hover,
 .cin-queue-pill.active {
+  padding: 0 3px 0 14px;
+  gap: 8px;
   background: rgba(255, 255, 255, 0.2);
   border-color: rgba(255, 255, 255, 0.34);
   color: #fff;
+}
+.cin-queue-pill:hover .cin-queue-label,
+.cin-queue-pill.active .cin-queue-label {
+  max-width: 84px;
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+.cin-queue-pill:active {
+  transform: scale(0.95);
 }
 .cin-queue-circle {
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.14);
+  background: transparent;
   display: grid;
   place-items: center;
+  flex-shrink: 0;
+  transition: background-color 0.24s ease;
+}
+.cin-queue-pill:hover .cin-queue-circle,
+.cin-queue-pill.active .cin-queue-circle {
+  background: rgba(255, 255, 255, 0.16);
 }
 
 /* Modals & Onboarding (Two-Way Spring Reveal) */

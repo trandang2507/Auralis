@@ -1,14 +1,14 @@
 {
-    "latestVersion":  "1.0.7",
-    "minSupportedVersion":  "1.0.7",
+    "latestVersion":  "1.0.8",
+    "minSupportedVersion":  "1.0.8",
     "forceUpdateWhenOnline":  false,
-    "releaseTag":  "desktop-v1.0.7",
-    "downloadUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.7/Auralis-Desktop-v1.0.7-Setup.exe",
-    "setupUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.7/Auralis-Desktop-v1.0.7-Setup.exe",
-    "portableUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.7/Auralis-Desktop-v1.0.7-Portable.exe",
-    "sha256Setup":  "f056732c73460eb7e7b91f37a0d1854329db737721397aee402e7e528bc7447d",
-    "sha256Portable":  "ae6d9be5f09a587090c21a79a73471ee2e806c726f19286395c60e6820c15fef",
-    "sizeBytesSetup":  81413397,
-    "sizeBytesPortable":  81180617,
-    "changelog":  "• Thanh tiến độ phần đã phát chuyển thành dải cột âm thanh sống (Live FFT Spectrum Bars) rung trực tiếp theo nhịp bass/giọng hát thực của bài nhạc — áp dụng trên cả thanh phát nhạc dưới cùng và giao diện Toàn màn hình Điện ảnh, tự hạ êm về vạch nghỉ khi tạm dừng."
+    "releaseTag":  "desktop-v1.0.8",
+    "downloadUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.8/Auralis-Desktop-v1.0.8-Setup.exe",
+    "setupUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.8/Auralis-Desktop-v1.0.8-Setup.exe",
+    "portableUrl":  "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.8/Auralis-Desktop-v1.0.8-Portable.exe",
+    "sha256Setup":  "544694dec0879eecfbc33ebf99e511d0e3d9555622c986fa1ffe4e76f32c1f9b",
+    "sha256Portable":  "63c0b99386b89a54d20b0c611ea2bb6713511066ef7982a6dca2eead7915e687",
+    "sizeBytesSetup":  81410330,
+    "sizeBytesPortable":  81177554,
+    "changelog":  "• Đồng bộ MV chính thức 1:1 với nhịp âm thanh \u0026 lời bài hát: tự động dò đoạn mở đầu MV qua SponsorBlock / chênh lệch thời lượng, khóa chạy/tạm dừng, tốc độ phát và tự nhảy đúng mốc giây khi tua nhạc hoặc bấm chọn câu lời\\n• Gỡ bỏ hoàn toàn các nhãn phủ (MV chính thức / Bìa động) trên ảnh bìa để khung hình sạch đẹp tuyệt đối\\n• Thu gọn nút Hàng chờ thành biểu tượng tròn đồng bộ thẳng hàng ở góc phải dưới — chỉ trượt mở mượt chữ \u0027Hàng chờ\u0027 khi rê chuột vào hoặc khi đang bấm mở."
 }

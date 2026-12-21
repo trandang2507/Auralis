@@ -17,6 +17,7 @@ const {
   extractPreferredAppleMotionUrl,
   isStrongTrackMatch,
   isStrictOfficialMvMatch,
+  estimatePairedMvIntroOffsetSec,
   splitCreditedArtists,
   normalizeForMatch
 } = require('../services/animatedBanner');
@@ -299,6 +300,12 @@ test('Zero-jank 60fps spring lyric physics and ResizeObserver canvas caching are
   assert.match(css, /--spring-bounce:/);
   assert.match(appJs, /function drawAudioSpectrumSeekbar/);
   assert.match(appJs, /seekBins:\s*new Float32Array/);
+  assert.match(appJs, /function syncMvVideoToAudio/);
+  assert.match(css, /\.cin-queue-label/);
+  assert.equal(/stageMotionTag|cinemaMotionPill|heroMotionBadge/.test(fs.readFileSync(path.join(__dirname, '..', 'renderer', 'index.html'), 'utf8')), false, 'Cover badge labels must be removed');
+  assert.equal(estimatePairedMvIntroOffsetSec(272, 238000, 33.9), 33.9);
+  assert.ok(estimatePairedMvIntroOffsetSec(326, 279000, null) >= 30, 'Paired MV longer than audio should skip cinematic intro');
+  assert.equal(estimatePairedMvIntroOffsetSec(280, 279000, null), 0);
 });
 
 test('Recommendation engine filters beat/karaoke junk, counts only true >=75% listens, and blends genre radio + most-listened', () => {

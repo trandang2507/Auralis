@@ -377,7 +377,7 @@
     img.src = `${state.proxyBaseUrl}/stream/art?url=${encodeURIComponent(artworkUrl)}`;
   }
 
-  /* ---- Motion Video (Apple Motion HLS + YouTube H.264 MV) Helper ---- */
+  /* ---- Motion Video (Apple Motion HLS + Audio-Synced Official YouTube MV) Helper ---- */
   function detachVideo(videoEl) {
     if (!videoEl) return;
     const prevHls = state.hlsInstances.get(videoEl);
@@ -385,29 +385,86 @@
       prevHls.destroy();
       state.hlsInstances.delete(videoEl);
     }
+    videoEl._syncToAudio = false;
+    videoEl._mvOffsetMs = 0;
+    videoEl._lastSyncSeekMs = 0;
     videoEl.classList.remove('ready');
     videoEl.pause();
     videoEl.removeAttribute('src');
     videoEl.load();
   }
 
-  function attachMotionToVideo(videoEl, banner) {
+  function syncMvVideoToAudio(videoEl, forceSeek = false) {
+    if (!videoEl || !videoEl._syncToAudio || !engine) return;
+    if (videoEl.readyState < 1) return;
+    const snap = engine.getSnapshot();
+    const audioPosMs = engine.getExactPositionMs();
+    const rawTargetSec = Math.max(0, (audioPosMs + (videoEl._mvOffsetMs || 0)) / 1000);
+    const maxDur = Number.isFinite(videoEl.duration) && videoEl.duration > 1 ? videoEl.duration - 0.25 : rawTargetSec;
+    const targetSec = Math.min(rawTargetSec, maxDur);
+    const rate = engine.playbackRate || 1.0;
+
+    if (Math.abs(videoEl.playbackRate - rate) > 0.01) {
+      videoEl.playbackRate = rate;
+    }
+
+    const drift = Math.abs(videoEl.currentTime - targetSec);
+    const now = performance.now();
+    if (!videoEl.seeking && (forceSeek || (drift > 0.45 && now - (videoEl._lastSyncSeekMs || 0) > 650))) {
+      videoEl._lastSyncSeekMs = now;
+      try {
+        videoEl.currentTime = targetSec;
+      } catch {
+        // ignore transient seek clamp
+      }
+    }
+
+    if (snap.isPlaying) {
+      if (videoEl.paused) videoEl.play().catch(() => {});
+    } else if (!videoEl.paused) {
+      videoEl.pause();
+    }
+  }
+
+  function syncAllActiveMvVideos(forceSeek = false) {
+    if (!state.currentBanner?.syncToAudio) return;
+    syncMvVideoToAudio($('#stageArtVideo'), forceSeek);
+    if (!$('#cinemaOverlay')?.classList.contains('hidden')) {
+      syncMvVideoToAudio($('#cinemaBgVideo'), forceSeek);
+      syncMvVideoToAudio($('#cinemaCardVideo'), forceSeek);
+    }
+  }
+
+  function attachMotionToVideo(videoEl, banner, opts = {}) {
     detachVideo(videoEl);
     const s = state.store.settings;
     if (!videoEl || !banner || !banner.videoUrl || s.dataSaver) return;
     if (banner.badgeLabel === 'MOTION' && !s.animatedCoversEnabled) return;
     if (banner.badgeLabel === 'MV' && !s.ytVideoEnabled) return;
 
+    const previewOnly = Boolean(opts.previewOnly);
+    const shouldSync = !previewOnly && Boolean(banner.syncToAudio);
+    videoEl._syncToAudio = shouldSync;
+    videoEl._mvOffsetMs = Number(banner.startOffsetMs) || 0;
+    videoEl._lastSyncSeekMs = 0;
+
     const markReady = () => {
-      if (banner.startOffsetMs > 0 && videoEl.currentTime < 1) {
-        try {
-          videoEl.currentTime = banner.startOffsetMs / 1000;
-        } catch {
-          // ignore
+      if (shouldSync) {
+        syncMvVideoToAudio(videoEl, true);
+        videoEl.classList.add('ready');
+      } else {
+        if (previewOnly && banner.badgeLabel === 'MV' && videoEl.currentTime < 1) {
+          try {
+            const previewSec = (Number(banner.startOffsetMs) || 0) / 1000 + 22;
+            const maxDur = Number.isFinite(videoEl.duration) && videoEl.duration > 5 ? videoEl.duration - 4 : previewSec;
+            videoEl.currentTime = Math.min(previewSec, maxDur);
+          } catch {
+            // ignore
+          }
         }
+        videoEl.classList.add('ready');
+        videoEl.play().catch(() => {});
       }
-      videoEl.classList.add('ready');
-      videoEl.play().catch(() => {});
     };
 
     if (banner.isHls && window.Hls && window.Hls.isSupported()) {
@@ -419,6 +476,9 @@
     } else if (!banner.isHls) {
       const proxied = `${state.proxyBaseUrl}/stream/video?url=${encodeURIComponent(banner.videoUrl)}&ua=${encodeURIComponent(banner.userAgent || '')}`;
       videoEl.src = proxied;
+      videoEl.addEventListener('loadedmetadata', () => {
+        if (shouldSync) syncMvVideoToAudio(videoEl, true);
+      }, { once: true });
       videoEl.addEventListener('canplay', markReady, { once: true });
       videoEl.load();
     }
@@ -707,7 +767,6 @@
     $('#cinemaFloorReflect').src = art;
     $('#cinemaTitle').textContent = track.title;
     $('#cinemaArtist').textContent = track.album ? `${track.artist} — ${track.album}` : track.artist;
-    $('#cinemaMotionPill').classList.add('hidden');
 
     extractDominantRgb(track.artworkUrl);
     updateHeartButtons();
@@ -747,18 +806,12 @@
     detachVideo($('#stageArtVideo'));
     detachVideo($('#cinemaBgVideo'));
     detachVideo($('#cinemaCardVideo'));
-    $('#stageMotionTag').classList.add('hidden');
     state.currentBanner = null;
 
     if (!state.store.settings.dataSaver && (state.store.settings.animatedCoversEnabled || state.store.settings.ytVideoEnabled)) {
       window.auralis.banner.resolve(track, false).then((banner) => {
         if (engine.currentTrack?.id !== track.id || !banner) return;
         state.currentBanner = banner;
-        const badgeTxt = banner.badgeLabel === 'MV' ? 'MV chính thức' : 'Bìa động';
-        $('#stageMotionTag').textContent = badgeTxt;
-        $('#stageMotionTag').classList.remove('hidden');
-        $('#cinemaMotionPill').textContent = badgeTxt;
-        $('#cinemaMotionPill').classList.remove('hidden');
         attachMotionToVideo($('#stageArtVideo'), banner);
         if (!$('#cinemaOverlay').classList.contains('hidden')) {
           attachMotionToVideo($('#cinemaBgVideo'), banner);
@@ -802,6 +855,9 @@
 
     // Sync active lyric line with user time offset
     syncActiveLyricAt(snap.positionMs, Boolean(snap.primed));
+
+    // Keep Official MV video play/pause & playback clock locked to audio
+    syncAllActiveMvVideos(false);
 
     // Track true completed listening time (ignores quick skips & seekbar jumps)
     updateListenProgress(snap);
@@ -863,6 +919,7 @@
             const ms = Number(node.dataset.ms) || 0;
             const idx = Number(node.dataset.lidx);
             engine.seekToSec(ms / 1000);
+            syncAllActiveMvVideos(true);
             state.activeLyricIdx = idx;
             highlightLyricIndex(idx, { instant: false, forceResume: true });
           });
@@ -1071,7 +1128,6 @@
     $('#heroTitle').textContent = track.title;
     $('#heroArtist').textContent = track.artist;
     content?.classList.add('hero-animate');
-    $('#heroMotionBadge').classList.add('hidden');
     detachVideo($('#heroVideo'));
 
     if (!engine.currentTrack) extractDominantRgb(track.artworkUrl);
@@ -1090,9 +1146,7 @@
       const targetId = track.id;
       window.auralis.banner.resolve(track, false).then((banner) => {
         if (state.heroTracks[state.heroIdx]?.id !== targetId || !banner) return;
-        $('#heroMotionBadge').textContent = banner.badgeLabel === 'MV' ? 'MV chuyển động' : 'Bìa động Apple Motion';
-        $('#heroMotionBadge').classList.remove('hidden');
-        attachMotionToVideo($('#heroVideo'), banner);
+        attachMotionToVideo($('#heroVideo'), banner, { previewOnly: true });
       }).catch(() => {});
     }
   }
@@ -2339,9 +2393,12 @@
       const attack = 1 - Math.exp(-26 * dt);
       const release = 1 - Math.exp(-9.0 * dt);
 
-      // 0. Frame-accurate lyric highlighting + Critically-damped Spring Scroll step
+      // 0. Frame-accurate lyric highlighting + Critically-damped Spring Scroll step + MV drift lock
       if (snap.isPlaying && state.lyrics.hasSynced) {
         syncActiveLyricAt(exactPosMs, false);
+      }
+      if (state.currentBanner?.syncToAudio) {
+        syncAllActiveMvVideos(false);
       }
       lyricScrollers.forEach((sc) => sc.step(dt));
 
@@ -2752,6 +2809,7 @@
       const snap = engine.getSnapshot();
       if (snap.durationMs > 0) {
         engine.seekToSec((Number(e.target.value) / 1000) * (snap.durationMs / 1000));
+        syncAllActiveMvVideos(true);
         persistSessionSnapshot(false);
       }
     };
@@ -2759,6 +2817,7 @@
       const snap = engine.getSnapshot();
       if (snap.durationMs > 0) {
         engine.seekToSec((Number(e.target.value) / 1000) * (snap.durationMs / 1000));
+        syncAllActiveMvVideos(true);
         persistSessionSnapshot(false);
       }
     };
@@ -2931,9 +2990,11 @@
       } else if (e.key === 'ArrowRight') {
         const s = engine.getSnapshot();
         engine.seekToSec(s.positionMs / 1000 + 5);
+        syncAllActiveMvVideos(true);
       } else if (e.key === 'ArrowLeft') {
         const s = engine.getSnapshot();
         engine.seekToSec(Math.max(0, s.positionMs / 1000 - 5));
+        syncAllActiveMvVideos(true);
       }
     });
   }

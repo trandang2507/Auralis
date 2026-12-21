@@ -169,6 +169,50 @@ function isStrictOfficialMvMatch(
   return true;
 }
 
+async function fetchSponsorBlockIntroEndSec(videoId, mvDurationSec = 0) {
+  if (!videoId || videoId.length !== 11) return null;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 2400);
+  try {
+    const url = `https://sponsor.ajay.app/api/skipSegments?videoID=${encodeURIComponent(videoId)}&categories=%5B%22music_offtopic%22%2C%22intro%22%5D`;
+    const resp = await fetch(url, { signal: ctrl.signal, headers: { 'User-Agent': SAFARI_UA } });
+    if (!resp.ok) return null;
+    const segs = await resp.json();
+    if (!Array.isArray(segs) || !segs.length) return null;
+    // Find opening non-music intro segment starting near 0s (<= 6s)
+    const intro = segs
+      .filter((s) => Array.isArray(s?.segment) && s.segment.length === 2 && s.segment[0] <= 6 && s.segment[1] > 2)
+      .sort((a, b) => b.segment[1] - a.segment[1])[0];
+    if (!intro) return null;
+    const endSec = Number(intro.segment[1]);
+    if (!Number.isFinite(endSec) || endSec <= 0) return null;
+    if (mvDurationSec > 0 && endSec >= mvDurationSec * 0.45) return null;
+    return endSec;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function estimatePairedMvIntroOffsetSec(mvDurationSec, trackDurationMs, sponsorIntroEndSec = null) {
+  const trackSec = (Number(trackDurationMs) || 0) / 1000;
+  const mvSec = Number(mvDurationSec) || 0;
+  if (Number.isFinite(sponsorIntroEndSec) && sponsorIntroEndSec > 0) {
+    if (trackSec <= 0 || mvSec <= 0 || mvSec - sponsorIntroEndSec >= trackSec * 0.72) {
+      return Math.round(sponsorIntroEndSec * 10) / 10;
+    }
+  }
+  if (mvSec > 0 && trackSec >= 30) {
+    const extraSec = mvSec - trackSec;
+    // When Official MV is noticeably longer than Official Audio, most extra runtime is opening cinematic intro
+    if (extraSec > 6) {
+      return Math.min(Math.max(0, extraSec - 2), Math.round(extraSec * 0.78));
+    }
+  }
+  return 0;
+}
+
 class AnimatedBannerService {
   constructor(ytmClient) {
     this.ytmClient = ytmClient;
@@ -263,13 +307,21 @@ class AnimatedBannerService {
       );
       if (!verified) continue;
 
+      const sbIntroSec = await fetchSponsorBlockIntroEndSec(cand.id, paired.durationSec || 0);
+      const introOffsetSec = estimatePairedMvIntroOffsetSec(
+        paired.durationSec || 0,
+        track.durationMs || 0,
+        sbIntroSec
+      );
+
       return {
         trackId: track.id,
+        mvVideoId: cand.id,
         videoUrl: paired.url,
         userAgent: paired.userAgent,
         isHls: false,
-        syncToAudio: false,
-        startOffsetMs: paired.durationSec >= 90 ? 14000 : 0,
+        syncToAudio: true,
+        startOffsetMs: Math.round(introOffsetSec * 1000),
         badgeLabel: 'MV'
       };
     }
@@ -313,6 +365,7 @@ module.exports = {
   extractPreferredAppleMotionUrl,
   isStrongTrackMatch,
   isStrictOfficialMvMatch,
+  estimatePairedMvIntroOffsetSec,
   splitCreditedArtists,
   normalizeForMatch
 };
