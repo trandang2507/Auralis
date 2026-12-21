@@ -1,0 +1,20 @@
+{
+    "latestVersionCode":  210,
+    "latestVersionName":  "2.1.0",
+    "minRequiredVersionCode":  210,
+    "forceUpdateWhenOnline":  true,
+    "changelog":  "• Tích hợp Auto-Update trong app (offline vẫn nghe bản cũ, có mạng tự bắt cập nhật)\n• Sửa cử chỉ vuốt mượt từ Bài tiếp theo về Lời ở mọi vị trí trên màn hình\n• Tích hợp native Đảo Origin, Origin Player \u0026 vivo AudioFX (Hi-Fi/EQ)",
+    "apk":  {
+                "originos":  {
+                                 "url":  "https://github.com/trandang2507/Auralis/releases/download/v2.1.0/Auralis-OriginOS-v2.1.0.apk",
+                                 "sha256":  "f0144f07b09243b37d937d537ef1f7dfef44f6b8bed73918aa0d376e2c366017",
+                                 "sizeBytes":  18463853
+                             },
+                "standard":  {
+                                 "url":  "https://github.com/trandang2507/Auralis/releases/download/v2.1.0/Auralis-Standard-v2.1.0.apk",
+                                 "sha256":  "4062c5795573141e52b9cc759d60e4f037186b81033a7161a12238d8ee40d360",
+                                 "sizeBytes":  18463837
+                             }
+            },
+    "fallbackUrl":  "https://github.com/trandang2507/Auralis/releases/tag/v2.1.0"
+}
