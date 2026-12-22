@@ -38,6 +38,10 @@ const {
   parseTotalFromContentRange
 } = require('../services/streamProxy');
 const { AuralisConnectServer } = require('../services/connectServer');
+const {
+  resolveValidatedScreenshotPath,
+  resolveInitialView
+} = require('../services/cliGuards');
 const { scanFoldersRecursive } = require('../services/localMusic');
 const {
   isUnwantedRadioVariant,
@@ -665,6 +669,74 @@ test('Collapsible left rail, Search Moods/Genres browse hub, and Library recap d
   assert.match(css, /\.lib-quick-grid/);
   assert.match(appJs, /function computeListeningRecap/);
   assert.match(appJs, /lib-recap-covers/);
+});
+
+test('cliGuards blocks truncated/system screenshot paths (prevents C:\\Users\\D hijack) and disables capture in packaged builds', () => {
+  const homeDir = 'C:\\Users\\D A N G';
+
+  // Exact failure mode: unquoted PowerShell 5.1 splits `C:\Users\D A N G\shot.png` into `C:\Users\D` + `A` + `N` + `G\shot.png`
+  const truncated = resolveValidatedScreenshotPath({
+    argv: ['electron.exe', '.', '--capture-screenshot=C:\\Users\\D', 'A', 'N', 'G\\shot.png'],
+    env: {},
+    isPackaged: false,
+    homeDir
+  });
+  assert.equal(truncated.path, null);
+  assert.equal(truncated.rejectedRaw, 'C:\\Users\\D');
+  assert.equal(truncated.reason, 'must_end_with_png');
+
+  // Even a .png directly under C:\Users\ (users root) or C:\ (drive root) or C:\Windows must be refused
+  for (const [badPath, expectedReason] of [
+    ['C:\\Users\\D.png', 'users_root_forbidden'],
+    ['C:\\shot.png', 'drive_root_forbidden'],
+    ['C:\\Windows\\shot.png', 'system_dir_forbidden'],
+    ['C:\\Program Files\\Auralis\\shot.png', 'system_dir_forbidden'],
+    ['C:\\Users\\D A N G\\Desktop\\notpng.exe', 'must_end_with_png'],
+    ['C:\\Users\\D A N G\\Desktop\\.png', 'must_end_with_png']
+  ]) {
+    const res = resolveValidatedScreenshotPath({
+      argv: ['electron.exe', '.', `--capture-screenshot=${badPath}`],
+      env: {},
+      isPackaged: false,
+      homeDir
+    });
+    assert.equal(res.path, null, `Expected rejection for ${badPath}`);
+    assert.equal(res.reason, expectedReason, `Expected ${expectedReason} for ${badPath}, got ${res.reason}`);
+  }
+
+  // Packaged production builds must ALWAYS ignore screenshot capture flags & env vars
+  const packaged = resolveValidatedScreenshotPath({
+    argv: ['Auralis.exe', '--capture-screenshot=C:\\Users\\D A N G\\Pictures\\ok.png'],
+    env: { AURALIS_SCREENSHOT_PATH: 'C:\\Users\\D A N G\\Pictures\\ok.png' },
+    isPackaged: true,
+    homeDir
+  });
+  assert.equal(packaged.path, null);
+  assert.equal(packaged.rejectedRaw, null);
+  assert.equal(packaged.reason, 'disabled_in_packaged_build');
+
+  // Env var takes priority over CLI and safely handles spaces in `C:\Users\D A N G`
+  const validEnv = resolveValidatedScreenshotPath({
+    argv: ['electron.exe', '.', '--capture-screenshot=C:\\Users\\D'],
+    env: { AURALIS_SCREENSHOT_PATH: 'C:\\Users\\D A N G\\Pictures\\v1015_home.png' },
+    isPackaged: false,
+    homeDir
+  });
+  assert.equal(validEnv.rejectedRaw, null);
+  assert.equal(validEnv.source, 'env');
+  assert.equal(validEnv.path, path.resolve('C:\\Users\\D A N G\\Pictures\\v1015_home.png'));
+
+  // Initial view allowlist & production lock
+  assert.equal(resolveInitialView(['electron.exe', '.', '--initial-view=search'], false), 'search');
+  assert.equal(resolveInitialView(['electron.exe', '.', '--initial-view=search'], true), 'home');
+  assert.equal(resolveInitialView(['electron.exe', '.', '--initial-view=evil'], false), 'home');
+
+  // Verify main.js wires resolveValidatedScreenshotPath everywhere and never calls raw getCliArg('--capture-screenshot=')
+  const mainJs = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  assert.match(mainJs, /resolveValidatedScreenshotPath\(/);
+  assert.equal(/getCliArg\(['"]--capture-screenshot=/.test(mainJs), false);
+  assert.match(mainJs, /if \(screenshotPath && !app\.isPackaged\)/);
+  assert.match(mainJs, /process\.exitCode = 1/);
 });
 
 test('Live YouTube Music search and audio stream resolution succeed', { skip: Boolean(process.env.CI) }, async () => {

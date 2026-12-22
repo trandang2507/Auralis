@@ -30,6 +30,7 @@ const {
   launchSelfUpdateAndQuit
 } = require('./services/desktopUpdater');
 const { buildSmartUpNextQueue } = require('./services/recommendationEngine');
+const { resolveValidatedScreenshotPath, resolveInitialView } = require('./services/cliGuards');
 
 // Prevent Chromium from throttling audio timers, Web Audio ramps, or track transitions when minimized/occluded
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -37,8 +38,23 @@ app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
+const screenshotConfig = resolveValidatedScreenshotPath({
+  argv: process.argv,
+  env: process.env,
+  isPackaged: app.isPackaged,
+  homeDir: os.homedir()
+});
+if (screenshotConfig.rejectedRaw) {
+  console.error(
+    `[Auralis] Refusing invalid/truncated screenshot path: "${screenshotConfig.rejectedRaw}" (${screenshotConfig.reason}). Pass a valid .png path via AURALIS_SCREENSHOT_PATH.`
+  );
+  app.exit(2);
+  process.exit(2);
+}
+const screenshotPath = screenshotConfig.path;
+
 const gotLock = app.requestSingleInstanceLock();
-if (!gotLock && !process.argv.some((a) => a.startsWith('--capture-screenshot='))) {
+if (!gotLock && !screenshotPath) {
   app.quit();
 }
 
@@ -181,11 +197,6 @@ const connectServer = new AuralisConnectServer((cmd) => {
   }
 });
 
-function getCliArg(prefix) {
-  const found = process.argv.find((a) => a.startsWith(prefix));
-  return found ? found.slice(prefix.length) : null;
-}
-
 function createTray() {
   if (tray) return;
   const iconPath = path.join(__dirname, 'assets', 'auralis.ico');
@@ -255,7 +266,6 @@ function registerMediaShortcuts() {
 }
 
 async function createMainWindow() {
-  const screenshotPath = getCliArg('--capture-screenshot=');
   const bg = storeData.settings.themeMode === 'light' ? '#F5F6FA' : '#08090C';
 
   mainWindow = new BrowserWindow({
@@ -303,14 +313,15 @@ async function createMainWindow() {
 
   await mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
-  if (screenshotPath) {
+  if (screenshotPath && !app.isPackaged) {
     setTimeout(async () => {
       try {
         const img = await mainWindow.webContents.capturePage();
         fs.mkdirSync(path.dirname(screenshotPath), { recursive: true });
         fs.writeFileSync(screenshotPath, img.toPNG());
-      } catch {
-        // ignore
+      } catch (err) {
+        console.error(`[Auralis] Failed to capture screenshot to "${screenshotPath}":`, err);
+        process.exitCode = 1;
       } finally {
         isQuitting = true;
         app.quit();
@@ -326,10 +337,10 @@ function registerIpcHandlers() {
     store: storeData,
     connectStatus: connectServer.getStatus(),
     hostname: os.hostname(),
-    initialView: getCliArg('--initial-view=') || 'home',
-    initialCollapseSidebar: process.argv.includes('--collapse-sidebar'),
-    initialCollapseRight: process.argv.includes('--collapse-right'),
-    skipOnboarding: Boolean(getCliArg('--capture-screenshot='))
+    initialView: resolveInitialView(process.argv, app.isPackaged),
+    initialCollapseSidebar: !app.isPackaged && process.argv.includes('--collapse-sidebar'),
+    initialCollapseRight: !app.isPackaged && process.argv.includes('--collapse-right'),
+    skipOnboarding: Boolean(screenshotPath)
   }));
 
   ipcMain.handle('window:minimize', () => mainWindow?.minimize());
