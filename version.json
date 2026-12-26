@@ -1,23 +1,23 @@
 {
-  "latestVersionCode": 253,
-  "latestVersionName": "2.5.3",
-  "minRequiredVersionCode": 253,
+  "latestVersionCode": 254,
+  "latestVersionName": "2.5.4",
+  "minRequiredVersionCode": 254,
   "forceUpdateWhenOnline": true,
-  "changelog": "• Gợi ý tìm kiếm trực tiếp ngay khi gõ (YouTube Music Autocomplete + bài hát gợi ý phát ngay) cùng đầy đủ danh mục Tâm trạng & Dòng nhạc trực tiếp.\n• Nâng cấp màn hình Thư viện (tab Tất cả mặc định) với thẻ thống kê nghe nhạc theo tháng, cụm 3 ảnh bìa xếp quạt và 4 thẻ truy cập nhanh đồng bộ giao diện Desktop.\n• Thanh tiến độ dạng dải sóng âm thanh sống động theo nhịp phát, gỡ bỏ nhãn MV/MOTION thừa trên bìa đĩa.\n• Đồng bộ MV chính thức khớp chặt với lời bài hát (SponsorBlock bỏ intro + tự bù chênh lệch thời lượng).\n• Tự khôi phục bài hát & vị trí đang nghe dở khi mở lại ứng dụng, thêm Chế độ tiết kiệm dữ liệu và đồng bộ trọn vẹn tệp sao lưu .json với Auralis Desktop.",
-  "apkUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.3/Auralis-v2.5.3.apk",
-  "sha256": "4163c2419a80066bb5703933e604a452edec6a0ec26fa06e0b0112928a28de60",
+  "changelog": "• Cá nhân hóa Trang chủ & Hero Banner theo gu nghe thực tế (không cần đăng nhập Google): dựa trên các bài bạn nghe trọn >= 75% và bài Đã thích để dựng kệ \"Dành riêng cho bạn\" cùng kệ \"Tương tự [Nghệ sĩ hay nghe nhất]\" lên đầu trang, đẩy thịnh hành chung xuống dưới và lọc sạch rác beat/karaoke/cover/remix.\n• Bổ sung tính năng theo dõi thị trường \"Nhạc mới phát hành\": thêm kệ Nhạc mới ngay trên Trang chủ và nút lọc \"Nhạc mới\" ở thanh đầu trang, liệt kê Nhạc Việt mới phát hành (kèm ngày phát hành DD/MM/YYYY) và Quốc tế mới phát hành (Vevo New Music Friday & YouTube Music).\n• Đồng bộ hoàn toàn 1:1 thuật toán đề xuất và nguồn dữ liệu Nhạc mới với Auralis Desktop v1.0.16.",
+  "apkUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.4/Auralis-v2.5.4.apk",
+  "sha256": "b7fb4ce96d8eb63d5f4177cdeee0be20adda4450b3269a7c3293c3c82fe091c5",
   "sizeBytes": 18660461,
   "apk": {
     "originos": {
       "sizeBytes": 18660461,
-      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.3/Auralis-v2.5.3.apk",
-      "sha256": "4163c2419a80066bb5703933e604a452edec6a0ec26fa06e0b0112928a28de60"
+      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.4/Auralis-v2.5.4.apk",
+      "sha256": "b7fb4ce96d8eb63d5f4177cdeee0be20adda4450b3269a7c3293c3c82fe091c5"
     },
     "standard": {
       "sizeBytes": 18660461,
-      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.3/Auralis-v2.5.3.apk",
-      "sha256": "4163c2419a80066bb5703933e604a452edec6a0ec26fa06e0b0112928a28de60"
+      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.4/Auralis-v2.5.4.apk",
+      "sha256": "b7fb4ce96d8eb63d5f4177cdeee0be20adda4450b3269a7c3293c3c82fe091c5"
     }
   },
-  "fallbackUrl": "https://github.com/trandang2507/Auralis/releases/tag/v2.5.3"
+  "fallbackUrl": "https://github.com/trandang2507/Auralis/releases/tag/v2.5.4"
 }
