@@ -81,7 +81,7 @@ class AuralisPlaybackManager(
     private var completedAwarded: Boolean = false
 
     companion object {
-        private const val MAX_AUTO_RETRIES_PER_TRACK = 3
+        private const val MAX_AUTO_RETRIES_PER_TRACK = 5
         private const val PREFETCH_NEXT_COUNT = 2
         private const val PREFETCH_PREV_COUNT = 1
 

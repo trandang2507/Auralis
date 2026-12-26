@@ -11,7 +11,8 @@ const {
   upscaleArtworkUrl,
   parseDurationToMs,
   extractVideoIdFromUrl,
-  argbIntToRgb
+  argbIntToRgb,
+  computeProbeOffset
 } = require('../services/ytmClient');
 const {
   AnimatedBannerService,
@@ -442,10 +443,16 @@ test('StreamProxyServer defeats YouTube CDN 1MB Range 403 wall via 512KB chunkin
   }
 });
 
-test('YouTubeMusicClient tracks client health, rotates failed clients out, and recovers', () => {
+test('YouTubeMusicClient tracks client health, prioritizes VISIONOS, probes past 1MB PoToken wall, and recovers', () => {
+  assert.equal(computeProbeOffset(4_563_939), 1_179_648);
+  assert.equal(computeProbeOffset(653_889), 653_888);
+  assert.equal(computeProbeOffset(null), 0);
+
   const ytm = new YouTubeMusicClient();
   const initialOrder = ytm._orderClientsForVideo('TESTVID1234');
   assert.ok(initialOrder.length >= 7, 'Expected full 7-client Tier-1 roster');
+  assert.equal(initialOrder[0].idKey, 'VISIONOS:1.02');
+  assert.equal(initialOrder[1].idKey, 'VISIONOS:0.1');
   const firstClient = initialOrder[0].idKey;
 
   ytm.reportPlaybackFailure('TESTVID1234', firstClient);

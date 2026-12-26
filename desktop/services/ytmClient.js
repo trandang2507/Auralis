@@ -32,37 +32,48 @@ const STREAM_CLIENTS = [
     }
   },
   {
-    idKey: 'ANDROID_VR:1.43.32',
-    name: 'ANDROID_VR',
-    version: '1.43.32',
-    clientId: '28',
+    idKey: 'VISIONOS:0.1',
+    name: 'VISIONOS',
+    version: '0.1',
+    clientId: '101',
     apiOrigin: YTM_ORIGIN,
     userAgent:
-      'com.google.android.apps.youtube.vr.oculus/1.43.32 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/107.0.5284.2)',
-    includeUaInContext: true,
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15',
     extra: {
-      osName: 'Android',
-      osVersion: '12',
-      deviceMake: 'Oculus',
-      deviceModel: 'Quest 3',
-      androidSdkVersion: 32
+      osName: 'visionOS',
+      osVersion: '1.3.21O771',
+      deviceMake: 'Apple',
+      deviceModel: 'RealityDevice14,1'
     }
   },
   {
-    idKey: 'ANDROID_VR:1.61.48',
-    name: 'ANDROID_VR',
-    version: '1.61.48',
-    clientId: '28',
-    apiOrigin: YTM_ORIGIN,
+    idKey: 'VISIONOS_YT:1.02',
+    name: 'VISIONOS',
+    version: '1.02',
+    clientId: '101',
+    apiOrigin: YT_ORIGIN,
     userAgent:
-      'com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12; en_US; Oculus Quest 3; Build/SQ3A.220605.009.A1; Cronet/132.0.6808.3)',
-    includeUaInContext: true,
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15',
     extra: {
-      osName: 'Android',
-      osVersion: '12',
-      deviceMake: 'Oculus',
-      deviceModel: 'Quest 3',
-      androidSdkVersion: 32
+      osName: 'visionOS',
+      osVersion: '26.5.23O471',
+      deviceMake: 'Apple',
+      deviceModel: 'RealityDevice17,1'
+    }
+  },
+  {
+    idKey: 'VISIONOS_YT:0.1',
+    name: 'VISIONOS',
+    version: '0.1',
+    clientId: '101',
+    apiOrigin: YT_ORIGIN,
+    userAgent:
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15',
+    extra: {
+      osName: 'visionOS',
+      osVersion: '1.3.21O771',
+      deviceMake: 'Apple',
+      deviceModel: 'RealityDevice14,1'
     }
   },
   {
@@ -111,23 +122,17 @@ const STREAM_CLIENTS = [
       deviceMake: 'Apple',
       deviceModel: 'iPhone16,2'
     }
-  },
-  {
-    idKey: 'VISIONOS:0.1',
-    name: 'VISIONOS',
-    version: '0.1',
-    clientId: '101',
-    apiOrigin: YTM_ORIGIN,
-    userAgent:
-      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15',
-    extra: {
-      osName: 'visionOS',
-      osVersion: '1.3.21O771',
-      deviceMake: 'Apple',
-      deviceModel: 'RealityDevice14,1'
-    }
   }
 ];
+
+const PROBE_PAST_POTOKEN_WALL_OFFSET = 1_179_648; // 1.125 MB — strictly past YouTube's 1 MB GVS PoToken wall
+
+function computeProbeOffset(contentLength) {
+  const len = Number(contentLength) || 0;
+  if (len > PROBE_PAST_POTOKEN_WALL_OFFSET) return PROBE_PAST_POTOKEN_WALL_OFFSET;
+  if (len > 1024) return len - 1;
+  return 0;
+}
 
 function upscaleArtworkUrl(url, targetPx = 1200) {
   if (!url || typeof url !== 'string') return '';
@@ -972,9 +977,10 @@ class YouTubeMusicClient {
 
   async probeStreamFast(url, userAgent, contentLength = null) {
     if (!url) return false;
-    const rangeHeader = contentLength && contentLength > 524288 ? 'bytes=524288-524288' : 'bytes=0-0';
+    const probeOffset = computeProbeOffset(contentLength);
+    const rangeHeader = `bytes=${probeOffset}-${probeOffset}`;
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 2400);
+    const timer = setTimeout(() => ctrl.abort(), 3800);
     try {
       const resp = await fetch(url, {
         method: 'GET',
@@ -1111,16 +1117,21 @@ class YouTubeMusicClient {
         if (!unverifiedFallback) unverifiedFallback = resolved;
       }
 
-      if (allowRotate && !unverifiedFallback) {
+      if (allowRotate) {
         this.failedClientsByVideo.delete(videoId);
         await this.rotateVisitorSession();
-        return this.resolveAudioStream(videoId, targetKbps, { forceProbe: true, allowRotate: false });
+        const rotatedRes = await this.resolveAudioStream(videoId, targetKbps, {
+          forceProbe: true,
+          allowRotate: false,
+          preferredItag
+        });
+        if (rotatedRes) return rotatedRes;
       }
       if (unverifiedFallback) {
         this.lastClientByVideo.set(videoId, unverifiedFallback.clientName);
-        this.streamCache.set(key, unverifiedFallback);
+        return unverifiedFallback;
       }
-      return unverifiedFallback;
+      return null;
     })();
 
     if (!forceProbe) this.inFlight.set(key, promise);
@@ -1145,5 +1156,6 @@ module.exports = {
   upscaleArtworkUrl,
   parseDurationToMs,
   extractVideoIdFromUrl,
-  argbIntToRgb
+  argbIntToRgb,
+  computeProbeOffset
 };

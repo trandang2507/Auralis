@@ -106,9 +106,9 @@ class YouTubeMusicClient(
 
     private val probeClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
-            .connectTimeout(1500, TimeUnit.MILLISECONDS)
-            .readTimeout(1500, TimeUnit.MILLISECONDS)
-            .callTimeout(1800, TimeUnit.MILLISECONDS)
+            .connectTimeout(3500, TimeUnit.MILLISECONDS)
+            .readTimeout(3500, TimeUnit.MILLISECONDS)
+            .callTimeout(4500, TimeUnit.MILLISECONDS)
             .build()
     }
 
@@ -172,6 +172,14 @@ class YouTubeMusicClient(
             return url
         }
 
+        private const val PROBE_PAST_POTOKEN_WALL_OFFSET = 1_179_648L // 1.125 MB — strictly past YouTube's 1 MB GVS PoToken wall
+
+        fun computeProbeOffset(contentLengthBytes: Long?): Long = when {
+            contentLengthBytes != null && contentLengthBytes > PROBE_PAST_POTOKEN_WALL_OFFSET -> PROBE_PAST_POTOKEN_WALL_OFFSET
+            contentLengthBytes != null && contentLengthBytes > 1024L -> contentLengthBytes - 1L
+            else -> 0L
+        }
+
         fun parseDurationToMs(text: String?): Long {
             if (text.isNullOrBlank()) return 0L
             val parts = text.trim().split(":").mapNotNull { it.trim().toLongOrNull() }
@@ -211,7 +219,7 @@ class YouTubeMusicClient(
      *   TVHTML5_SIMPLY, TVHTML5, MWEB, WEB_REMIX
      */
     private val streamClients = listOf(
-        // === TIER 1: Ultra-fast direct URLs (no WebView / PoToken delay!) ===
+        // === TIER 1: Zero-PoToken VISIONOS clients FIRST (verified 206 past 1MB & EOF across music.youtube.com + youtube.com!) ===
         PlayerClientSpec(
             idKey = "VISIONOS:1.02",
             name = "VISIONOS",
@@ -222,36 +230,49 @@ class YouTubeMusicClient(
             osName = "visionOS",
             osVersion = "26.5.23O471",
             deviceMake = "Apple",
-            deviceModel = "RealityDevice17,1"
+            deviceModel = "RealityDevice17,1",
+            requireBoundedRange = true
         ),
         PlayerClientSpec(
-            idKey = "ANDROID_VR:1.43.32",
-            name = "ANDROID_VR",
-            version = "1.43.32",
-            clientId = "28",
-            userAgent = "com.google.android.apps.youtube.vr.oculus/1.43.32 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/107.0.5284.2)",
+            idKey = "VISIONOS:0.1",
+            name = "VISIONOS",
+            version = "0.1",
+            clientId = "101",
+            userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
             apiOrigin = YTM_ORIGIN,
-            osName = "Android",
-            osVersion = "12",
-            deviceMake = "Oculus",
-            deviceModel = "Quest 3",
-            androidSdkVersion = "32",
-            includeUserAgentInContext = true
+            osName = "visionOS",
+            osVersion = "1.3.21O771",
+            deviceMake = "Apple",
+            deviceModel = "RealityDevice14,1",
+            requireBoundedRange = true
         ),
         PlayerClientSpec(
-            idKey = "ANDROID_VR:1.61.48",
-            name = "ANDROID_VR",
-            version = "1.61.48",
-            clientId = "28",
-            userAgent = "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12; en_US; Oculus Quest 3; Build/SQ3A.220605.009.A1; Cronet/132.0.6808.3)",
-            apiOrigin = YTM_ORIGIN,
-            osName = "Android",
-            osVersion = "12",
-            deviceMake = "Oculus",
-            deviceModel = "Quest 3",
-            androidSdkVersion = "32",
-            includeUserAgentInContext = true
+            idKey = "VISIONOS_YT:1.02",
+            name = "VISIONOS",
+            version = "1.02",
+            clientId = "101",
+            userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+            apiOrigin = YT_ORIGIN,
+            osName = "visionOS",
+            osVersion = "26.5.23O471",
+            deviceMake = "Apple",
+            deviceModel = "RealityDevice17,1",
+            requireBoundedRange = true
         ),
+        PlayerClientSpec(
+            idKey = "VISIONOS_YT:0.1",
+            name = "VISIONOS",
+            version = "0.1",
+            clientId = "101",
+            userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+            apiOrigin = YT_ORIGIN,
+            osName = "visionOS",
+            osVersion = "1.3.21O771",
+            deviceMake = "Apple",
+            deviceModel = "RealityDevice14,1",
+            requireBoundedRange = true
+        ),
+        // Secondary Tier 1 fallbacks (strictly verified past 1MB / EOF by probeStreamFast before acceptance)
         PlayerClientSpec(
             idKey = "ANDROID_VR:1.65.10",
             name = "ANDROID_VR",
@@ -264,7 +285,8 @@ class YouTubeMusicClient(
             deviceMake = "Oculus",
             deviceModel = "Quest 3",
             androidSdkVersion = "32",
-            includeUserAgentInContext = true
+            includeUserAgentInContext = true,
+            requireBoundedRange = true
         ),
         PlayerClientSpec(
             idKey = "IPADOS:21.03.3",
@@ -292,31 +314,8 @@ class YouTubeMusicClient(
             deviceModel = "iPhone16,2",
             requireBoundedRange = true
         ),
-        PlayerClientSpec(
-            idKey = "VISIONOS:0.1",
-            name = "VISIONOS",
-            version = "0.1",
-            clientId = "101",
-            userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
-            apiOrigin = YTM_ORIGIN,
-            osName = "visionOS",
-            osVersion = "1.3.21O771",
-            deviceMake = "Apple",
-            deviceModel = "RealityDevice14,1"
-        ),
 
-        // === TIER 2: High-compatibility / age-restricted fallback (uses EJS / PoToken lazily) ===
-        PlayerClientSpec(
-            idKey = "TVHTML5_SIMPLY_EMBEDDED:2.0",
-            name = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-            version = "2.0",
-            clientId = "85",
-            userAgent = "Mozilla/5.0 (PlayStation; PlayStation 4/12.02) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.4 Safari/605.1.15",
-            apiOrigin = YT_ORIGIN,
-            sendOriginHeaders = true,
-            useSignatureTimestamp = true,
-            isEmbedded = true
-        ),
+        // === TIER 2: High-compatibility / age-restricted fallback (uses EJS / BotGuard PoToken lazily) ===
         PlayerClientSpec(
             idKey = "MWEB:2.20260828",
             name = "MWEB",
@@ -325,7 +324,8 @@ class YouTubeMusicClient(
             userAgent = USER_AGENT_MOBILE_WEB,
             apiOrigin = YT_ORIGIN,
             sendOriginHeaders = true,
-            useSignatureTimestamp = true
+            useSignatureTimestamp = true,
+            requireBoundedRange = true
         ),
         PlayerClientSpec(
             idKey = "TVHTML5_SIMPLY:1.0",
@@ -338,7 +338,8 @@ class YouTubeMusicClient(
             sendOriginHeaders = true,
             useSignatureTimestamp = true,
             useWebPoTokens = true,
-            sendPoTokenInPlayerRequest = true
+            sendPoTokenInPlayerRequest = true,
+            requireBoundedRange = true
         ),
         PlayerClientSpec(
             idKey = "TVHTML5:7.20260707",
@@ -351,7 +352,8 @@ class YouTubeMusicClient(
             sendOriginHeaders = true,
             useSignatureTimestamp = true,
             useWebPoTokens = true,
-            sendPoTokenInPlayerRequest = false
+            sendPoTokenInPlayerRequest = false,
+            requireBoundedRange = true
         ),
         PlayerClientSpec(
             idKey = "WEB_REMIX:1.20260707",
@@ -363,7 +365,20 @@ class YouTubeMusicClient(
             sendOriginHeaders = true,
             useSignatureTimestamp = true,
             useWebPoTokens = true,
-            sendPoTokenInPlayerRequest = false
+            sendPoTokenInPlayerRequest = false,
+            requireBoundedRange = true
+        ),
+        PlayerClientSpec(
+            idKey = "TVHTML5_SIMPLY_EMBEDDED:2.0",
+            name = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+            version = "2.0",
+            clientId = "85",
+            userAgent = "Mozilla/5.0 (PlayStation; PlayStation 4/12.02) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.4 Safari/605.1.15",
+            apiOrigin = YT_ORIGIN,
+            sendOriginHeaders = true,
+            useSignatureTimestamp = true,
+            isEmbedded = true,
+            requireBoundedRange = true
         )
     )
 
@@ -1071,7 +1086,7 @@ class YouTubeMusicClient(
 
             healthTracker.recordProbeFailure(client.idKey)
             if (unverifiedFallback == null) {
-                unverifiedFallback = fetchOutcome.copy(requireBoundedRange = true)
+                unverifiedFallback = fetchOutcome.copy(requireBoundedRange = true, resolvedAtMs = 0L)
             }
         }
 
@@ -1081,12 +1096,13 @@ class YouTubeMusicClient(
             return np
         }
 
-        // Guest session rotation retry once if all clients failed (handles temporary bot flags)
-        if (allowSessionRotate && unverifiedFallback == null) {
+        // Guest session rotation retry once if NO probe-verified stream was found (even if an unverified 403 fallback existed!)
+        if (allowSessionRotate) {
             val rotated = rotateGuestSession()
             if (!rotated.isNullOrBlank()) {
                 healthTracker.clearVideoFailures(videoId)
-                return resolveInternal(videoId, targetBitrateKbps, forceProbe = true, allowSessionRotate = false)
+                val retryRes = resolveInternal(videoId, targetBitrateKbps, forceProbe = true, allowSessionRotate = false)
+                if (retryRes != null) return retryRes
             }
         }
 
@@ -1094,16 +1110,14 @@ class YouTubeMusicClient(
     }
 
     /**
-     * Single ultra-fast 1.5s CDN probe modeled directly after TubeXHttpClient.probeStreamUrl:
-     * probes byte 524288 if file > 512KB (verifying both reachability AND absence of 512KB/403 walls)
-     * in a single HTTP round-trip!
+     * Single 1-byte CDN probe placed STRICTLY PAST YouTube's 1 MB GVS PoToken wall (1.125 MB,
+     * or the final byte of the file when < 1.125 MB). Clients gated behind the 1 MB PoToken wall
+     * (like ANDROID_VR:1.65 / IPADOS / IOS) pass 512 KB probes with 206 but fail with 403 here,
+     * so this immediately filters out broken clients before ExoPlayer starts playback!
      */
     private fun probeStreamFast(url: String, userAgent: String, contentLengthBytes: Long?): Boolean {
-        val rangeHeader = if (contentLengthBytes != null && contentLengthBytes > 524_288L) {
-            "bytes=524288-524288"
-        } else {
-            "bytes=0-0"
-        }
+        val probeOffset = computeProbeOffset(contentLengthBytes)
+        val rangeHeader = "bytes=$probeOffset-$probeOffset"
         val req = Request.Builder()
             .url(url)
             .get()

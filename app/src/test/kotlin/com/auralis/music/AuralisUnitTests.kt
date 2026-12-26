@@ -240,6 +240,17 @@ class AuralisUnitTests {
     }
 
     @Test
+    fun probeOffset_alwaysProbesPast1MBPoTokenWallOrTailByte() {
+        // Normal song > 1.125 MB: must probe byte 1,179,648 (strictly past YouTube's 1 MB GVS PoToken wall)
+        assertEquals(1_179_648L, YouTubeMusicClient.computeProbeOffset(4_563_939L))
+        // Short interlude < 1.125 MB (e.g. wrong times 653,889 bytes): must probe final byte (len - 1)
+        assertEquals(653_888L, YouTubeMusicClient.computeProbeOffset(653_889L))
+        // Unknown or tiny length: fallback to byte 0
+        assertEquals(0L, YouTubeMusicClient.computeProbeOffset(null))
+        assertEquals(0L, YouTubeMusicClient.computeProbeOffset(512L))
+    }
+
+    @Test
     fun musicImporter_detectsPlatformsAndExtractsPlaylistIds() {
         assertEquals("Spotify", MusicImporter.detectPlatformLabel("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"))
         assertEquals("Apple Music", MusicImporter.detectPlatformLabel("https://music.apple.com/vn/playlist/hits/pl.1234"))
