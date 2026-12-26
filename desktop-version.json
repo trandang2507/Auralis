@@ -1,14 +1,14 @@
 {
-  "latestVersion": "1.0.16",
-  "minSupportedVersion": "1.0.16",
+  "latestVersion": "1.0.17",
+  "minSupportedVersion": "1.0.17",
   "forceUpdateWhenOnline": false,
-  "releaseTag": "desktop-v1.0.16",
-  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.16/Auralis-Desktop-v1.0.16-Setup.exe",
-  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.16/Auralis-Desktop-v1.0.16-Setup.exe",
-  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.16/Auralis-Desktop-v1.0.16-Portable.exe",
-  "sha256Setup": "c22832a73073853a718f78be773af826f28eabcfa8fb327cacda3bd8586d2925",
-  "sha256Portable": "71a2b5d20d4e596313aea3230060b095cb6521b5dfa8d0d81b3f5aa926e14af6",
-  "sizeBytesSetup": 81428526,
-  "sizeBytesPortable": 81195702,
-  "changelog": "• Cá nhân hóa Trang chủ & Hero Banner theo gu nghe thực tế (không cần đăng nhập Google): ưu tiên các bài nghe trọn >= 75% và bài Đã thích để dựng kệ \"Dành riêng cho bạn\" + kệ \"Tương tự [Nghệ sĩ hay nghe nhất]\" ngay đầu trang, tự loại rác beat/karaoke/cover/remix và bài bỏ qua sớm (< 25s).\r\n• Bổ sung bộ theo dõi thị trường \"Nhạc mới phát hành\": vừa có kệ riêng nổi bật ngay trên Trang chủ, vừa có nút lọc \"Nhạc mới\" chia rõ Nhạc Việt mới phát hành (kèm ngày phát hành thực tế DD/MM/YYYY) và Quốc tế mới phát hành (Vevo New Music Friday & YouTube Music).\r\n• Nâng cấp khối Bật nhanh 3x2 trên Desktop đồng bộ 1:1 với Android: ưu tiên hiển thị \"Hay nghe nhất\" (bài nghe trọn) trước khi lùi về lịch sử gần đây."
+  "releaseTag": "desktop-v1.0.17",
+  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.17/Auralis-Desktop-v1.0.17-Setup.exe",
+  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.17/Auralis-Desktop-v1.0.17-Setup.exe",
+  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.17/Auralis-Desktop-v1.0.17-Portable.exe",
+  "sha256Setup": "4c0287772597b460748ab427f1aaa6d66dfbedd898f1dec7052b0a082b91933c",
+  "sha256Portable": "390c94092fba0c2deaf14925eebf34076ec655d525798936e74bdd307ef4d5fb",
+  "sizeBytesSetup": 81426174,
+  "sizeBytesPortable": 81193399,
+  "changelog": "• Nâng cấp dò luồng âm thanh vượt tường PoToken > 1 MB mới của YouTube CDN (dò thẳng mốc 1.125 MB hoặc byte cuối tệp), loại ngay client bị khóa 403 giữa bài trước khi phát.\r\n• Đưa 4 biến thể VISIONOS sạch (music.youtube.com + youtube.com) lên ưu tiên hàng đầu, gỡ bỏ 2 client ANDROID_VR cũ đã bị chặn LOGIN_REQUIRED và tự xoay vòng phiên visitorData khi cần."
 }
