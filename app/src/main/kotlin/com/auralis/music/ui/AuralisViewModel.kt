@@ -30,11 +30,15 @@ import com.auralis.music.data.remote.MoodGenreItem
 import com.auralis.music.data.remote.SearchSuggestionsResult
 import com.auralis.music.data.remote.YouTubeMusicClient
 import com.auralis.music.playback.PlaybackUiState
+import com.auralis.music.playback.SmartRecommendationEngine
 import com.auralis.music.ui.components.ConnectRemoteUiState
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -56,6 +60,7 @@ data class MoodFilter(val id: String, val label: String, val query: String?)
 
 val DefaultMoodFilters = listOf(
     MoodFilter("all", "Tất cả", null),
+    MoodFilter("new_releases", "Nhạc mới", "__NEW_RELEASES__"),
     MoodFilter("vpop", "V-Pop", "V-Pop hit mới nhất"),
     MoodFilter("lofi", "Lo-Fi Chill", "Lofi chill relax beats"),
     MoodFilter("ballad", "Ballad", "Nhạc ballad nhẹ nhàng sâu lắng"),
@@ -235,24 +240,68 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
         viewModelScope.launch {
             _isHomeLoading.value = true
             val sections = runCatching {
-                if (mood.query == null) {
-                    container.ytClient.getHomeFeed()
-                } else {
-                    val tracks = container.ytClient.searchSongs(mood.query, limit = 20)
-                    if (tracks.isNotEmpty()) {
-                        listOf(
-                            HomeSection(
-                                id = "mood_${mood.id}",
-                                title = "Tuyển chọn ${mood.label}",
-                                subtitle = "Gợi ý theo tâm trạng của bạn",
-                                tracks = tracks
+                when (mood.query) {
+                    "__NEW_RELEASES__" -> container.ytClient.getNewReleases().sections
+                    null -> buildPersonalizedHomeFeed()
+                    else -> {
+                        val tracks = container.ytClient.searchSongs(mood.query, limit = 20)
+                        if (tracks.isNotEmpty()) {
+                            listOf(
+                                HomeSection(
+                                    id = "mood_${mood.id}",
+                                    title = "Tuyển chọn ${mood.label}",
+                                    subtitle = "Gợi ý theo tâm trạng của bạn",
+                                    tracks = tracks
+                                )
                             )
-                        )
-                    } else emptyList()
+                        } else emptyList()
+                    }
                 }
             }.getOrDefault(emptyList())
             _homeSections.value = sections
             _isHomeLoading.value = false
+        }
+    }
+
+    private suspend fun buildPersonalizedHomeFeed(): List<HomeSection> = withContext(Dispatchers.IO) {
+        val dao = container.database.dao()
+        val frequent = runCatching { dao.getFrequentlyCompletedSnapshot().map { it.toModel() } }.getOrDefault(emptyList())
+        val favs = runCatching { dao.getFavoritesSnapshot().map { it.toModel() } }.getOrDefault(emptyList())
+        val hist = runCatching { dao.getHistorySnapshot().map { it.toModel() } }.getOrDefault(emptyList())
+        val heavilySkipped = runCatching { dao.getHeavilySkippedIdsSnapshot().toSet() }.getOrDefault(emptySet())
+
+        val taste = SmartRecommendationEngine.selectTasteSeeds(
+            frequentTracks = frequent,
+            favorites = favs,
+            history = hist,
+            heavilySkippedIds = heavilySkipped,
+            maxSeeds = 3
+        )
+        val seedIds = LinkedHashSet<String>().apply {
+            taste.seeds.forEach { add(it.id) }
+            taste.topArtist?.seed?.id?.let { add(it) }
+        }
+
+        coroutineScope {
+            val generalDef = async { runCatching { container.ytClient.getHomeFeed() }.getOrDefault(emptyList()) }
+            val newRelDef = async { runCatching { container.ytClient.getNewReleases() }.getOrNull() }
+            val radioDefs = seedIds.map { sid ->
+                async {
+                    sid to runCatching { container.ytClient.getRelatedTracks(sid, limit = 18) }.getOrDefault(emptyList())
+                }
+            }
+
+            val radioBySeedId = radioDefs.associate { it.await() }
+            SmartRecommendationEngine.buildPersonalizedHomeShelves(
+                seeds = taste.seeds,
+                topArtist = taste.topArtist,
+                radioBySeedId = radioBySeedId,
+                frequentTracks = taste.frequentTracks,
+                favorites = taste.cleanFavorites,
+                newReleaseTracks = newRelDef.await()?.combinedTracks.orEmpty(),
+                generalHomeSections = generalDef.await(),
+                heavilySkippedIds = taste.heavilySkippedIds
+            )
         }
     }
 

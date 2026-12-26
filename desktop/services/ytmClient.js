@@ -6,6 +6,14 @@ const YTM_API = `${YTM_ORIGIN}/youtubei/v1/`;
 const USER_AGENT_WEB =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0';
 const CACHE_TTL_MS = 45 * 60 * 1000;
+const APPLE_VN_SONGS_RSS = 'https://rss.marketingtools.apple.com/api/v2/vn/music/most-played/50/songs.json';
+const VN_NEW_RELEASES_PLAYLIST_ID = 'PLw-VjHDlEOgsT_dJQiZUQRGuR1f5fmGKm';
+const GLOBAL_NEW_MUSIC_FRIDAY_ID = 'PL9tY0BWXOZFtwzdsm2-EL-4tiR0EqRPz1';
+const {
+  isUnwantedRadioVariant,
+  normalizeTrackKey,
+  formatReleaseDateLabel
+} = require('./recommendationEngine');
 
 const STREAM_CLIENTS = [
   {
@@ -204,6 +212,7 @@ class YouTubeMusicClient {
     this.moodsGenresCache = null;
     this.categoryDetailCache = new Map();
     this.suggestionsCache = new Map();
+    this.newReleasesCache = null;
     this.clientHealth = new Map(); // idKey -> { score, cooldownUntilMs, proven }
     this.failedClientsByVideo = new Map(); // videoId -> Set(idKey)
     this.lastClientByVideo = new Map(); // videoId -> idKey
@@ -572,8 +581,148 @@ class YouTubeMusicClient {
     return data;
   }
 
+  async getNewReleases() {
+    if (this.newReleasesCache && Date.now() - this.newReleasesCache.fetchedAtMs < CACHE_TTL_MS) {
+      return this.newReleasesCache.data;
+    }
+    await this.ensureVisitorData();
+
+    const isCleanRelease = (t) => {
+      if (!t || !t.id || t.id.length !== 11 || !t.title) return false;
+      if (t.durationMs > 8 * 60 * 1000) return false; // drop 1-hour yule logs / compilations
+      if (/\b(yule log|full album|nonstop|tuyển tập|tuyen tap|liên khúc|lien khuc|1 hour|1 giờ)\b/i.test(t.title)) {
+        return false;
+      }
+      if (isUnwantedRadioVariant(t, null)) return false;
+      return true;
+    };
+
+    const fetchAppleVnNewest = async () => {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 6500);
+      try {
+        const resp = await fetch(APPLE_VN_SONGS_RSS, {
+          headers: { 'User-Agent': USER_AGENT_WEB },
+          signal: ctrl.signal
+        });
+        if (!resp.ok) return [];
+        const json = await resp.json();
+        const raw = Array.isArray(json?.feed?.results) ? json.feed.results : [];
+        const newest = raw
+          .filter((item) => item?.name && item?.artistName && item?.releaseDate)
+          .sort((a, b) => String(b.releaseDate).localeCompare(String(a.releaseDate)))
+          .slice(0, 8);
+        const resolved = await Promise.all(
+          newest.map(async (item) => {
+            const hits = await this.searchSongs(`${item.name} ${item.artistName}`, 2);
+            const match = hits.find((h) => !isUnwantedRadioVariant(h, null)) || hits[0];
+            if (!match) return null;
+            const dateLabel = formatReleaseDateLabel(item.releaseDate);
+            return {
+              ...match,
+              album: dateLabel || match.album,
+              releaseDate: item.releaseDate
+            };
+          })
+        );
+        return resolved.filter(Boolean);
+      } catch {
+        return [];
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    const fetchYtmNewVideos = async () => {
+      const root = await this.postJson(
+        `${YTM_API}browse?prettyPrint=false`,
+        { context: this.webRemixContext(), browseId: 'FEmusic_new_releases' },
+        this.ytmHeaders(),
+        7500
+      );
+      if (!root) return [];
+      return this.collectTracks(root).filter(isCleanRelease).slice(0, 16);
+    };
+
+    const [appleVn, vnPl, vevoPl, ytmNewVideos] = await Promise.all([
+      fetchAppleVnNewest(),
+      this.fetchPlaylistTracks(VN_NEW_RELEASES_PLAYLIST_ID, 20).catch(() => ({ tracks: [] })),
+      this.fetchPlaylistTracks(GLOBAL_NEW_MUSIC_FRIDAY_ID, 20).catch(() => ({ tracks: [] })),
+      fetchYtmNewVideos().catch(() => [])
+    ]);
+
+    const dedupeClean = (list, limit) => {
+      const out = [];
+      const seenId = new Set();
+      const seenKey = new Set();
+      for (const t of list) {
+        if (out.length >= limit) break;
+        if (!isCleanRelease(t)) continue;
+        const k = normalizeTrackKey(t);
+        if (seenId.has(t.id) || (k && seenKey.has(k))) continue;
+        seenId.add(t.id);
+        if (k) seenKey.add(k);
+        out.push(t);
+      }
+      return out;
+    };
+
+    const vnTracks = dedupeClean([...appleVn, ...(vnPl?.tracks || [])], 16);
+    const globalTracks = dedupeClean([...(vevoPl?.tracks || []), ...ytmNewVideos], 14);
+
+    // Interleave 2 VN + 1 Global for the compact Home "Nhạc mới phát hành" shelf
+    const combinedTracks = [];
+    const seenC = new Set();
+    let vi = 0;
+    let gi = 0;
+    while (combinedTracks.length < 14 && (vi < vnTracks.length || gi < globalTracks.length)) {
+      for (let k = 0; k < 2 && vi < vnTracks.length && combinedTracks.length < 14; k++) {
+        const t = vnTracks[vi++];
+        if (!seenC.has(t.id)) {
+          seenC.add(t.id);
+          combinedTracks.push(t);
+        }
+      }
+      if (gi < globalTracks.length && combinedTracks.length < 14) {
+        const t = globalTracks[gi++];
+        if (!seenC.has(t.id)) {
+          seenC.add(t.id);
+          combinedTracks.push(t);
+        }
+      }
+    }
+
+    const sections = [];
+    if (vnTracks.length) {
+      sections.push({
+        id: 'new_releases_vn',
+        title: 'Nhạc Việt mới phát hành',
+        subtitle: 'Đĩa đơn & ca khúc mới ra mắt tại thị trường Việt Nam',
+        tracks: vnTracks
+      });
+    }
+    if (globalTracks.length) {
+      sections.push({
+        id: 'new_releases_global',
+        title: 'Quốc tế mới phát hành',
+        subtitle: 'Cập nhật mới nhất từ Vevo New Music Friday & YouTube Music',
+        tracks: globalTracks
+      });
+    }
+
+    const data = { vnTracks, globalTracks, combinedTracks, sections };
+    if (sections.length) {
+      this.newReleasesCache = { fetchedAtMs: Date.now(), data };
+    }
+    return data;
+  }
+
   async getHomeFeed(moodQuery = null) {
     await this.ensureVisitorData();
+    if (moodQuery === '__NEW_RELEASES__') {
+      const nr = await this.getNewReleases();
+      return nr.sections;
+    }
     if (moodQuery) {
       const tracks = await this.searchSongs(moodQuery, 20);
       return tracks.length

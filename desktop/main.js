@@ -29,7 +29,11 @@ const {
   downloadAndVerifyUpdate,
   launchSelfUpdateAndQuit
 } = require('./services/desktopUpdater');
-const { buildSmartUpNextQueue } = require('./services/recommendationEngine');
+const {
+  buildSmartUpNextQueue,
+  selectTasteSeeds,
+  buildPersonalizedHomeShelves
+} = require('./services/recommendationEngine');
 const { resolveValidatedScreenshotPath, resolveInitialView } = require('./services/cliGuards');
 
 // Prevent Chromium from throttling audio timers, Web Audio ramps, or track transitions when minimized/occluded
@@ -395,7 +399,49 @@ function registerIpcHandlers() {
     return storeData;
   });
 
-  ipcMain.handle('ytm:home', async (_e, moodQuery) => ytmClient.getHomeFeed(moodQuery || null));
+  ipcMain.handle('ytm:home', async (_e, moodQuery) => {
+    if (moodQuery === '__NEW_RELEASES__') {
+      const nr = await ytmClient.getNewReleases();
+      return nr.sections;
+    }
+    if (moodQuery) {
+      return ytmClient.getHomeFeed(moodQuery);
+    }
+
+    // Personalized Home Feed: blend true completed listens + favorites Radio + live New Releases + Market Explore
+    const taste = selectTasteSeeds({
+      playStats: storeData.playStats || {},
+      favorites: storeData.favorites || [],
+      history: storeData.history || [],
+      maxSeeds: 3
+    });
+
+    const seedIdsToFetch = new Set(taste.seeds.map((s) => s.id));
+    if (taste.topArtist?.seed?.id) seedIdsToFetch.add(taste.topArtist.seed.id);
+
+    const [generalHomeSections, newReleases, radioEntries] = await Promise.all([
+      ytmClient.getHomeFeed(null).catch(() => []),
+      ytmClient.getNewReleases().catch(() => ({ combinedTracks: [] })),
+      Promise.all(
+        [...seedIdsToFetch].map(async (sid) => {
+          const list = await ytmClient.getRelatedTracks(sid, 18).catch(() => []);
+          return [sid, list];
+        })
+      )
+    ]);
+
+    const radioBySeedId = Object.fromEntries(radioEntries);
+    return buildPersonalizedHomeShelves({
+      seeds: taste.seeds,
+      topArtist: taste.topArtist,
+      radioBySeedId,
+      frequentTracks: taste.frequentTracks,
+      favorites: taste.cleanFavorites,
+      newReleaseTracks: newReleases?.combinedTracks || [],
+      generalHomeSections,
+      heavilySkippedIds: taste.heavilySkippedIds
+    });
+  });
   ipcMain.handle('ytm:search', async (_e, query) => ytmClient.searchSongs(query, 28));
   ipcMain.handle('ytm:suggest', async (_e, input) => ytmClient.getSearchSuggestions(input));
   ipcMain.handle('ytm:related', async (_e, videoId) => ytmClient.getRelatedTracks(videoId, 16));
@@ -551,6 +597,7 @@ function registerIpcHandlers() {
     ytmClient.streamCache.clear();
     ytmClient.videoBackdropCache.clear();
     ytmClient.moodsGenresCache = null;
+    ytmClient.newReleasesCache = null;
     ytmClient.categoryDetailCache.clear();
     ytmClient.suggestionsCache.clear();
     animatedBanner.cache.clear();

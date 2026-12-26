@@ -308,7 +308,10 @@ fun TrackRowItem(
                 Text(
                     text = buildString {
                         append(track.displayArtist)
-                        if (track.durationMs > 0L) {
+                        if (track.album.startsWith("Mới • ")) {
+                            append(" · ")
+                            append(track.album)
+                        } else if (track.durationMs > 0L) {
                             append(" · ")
                             append(track.formattedDuration)
                         }
@@ -403,8 +406,13 @@ fun TrackSquareCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(Modifier.height(1.dp))
+                    val cardSubtitle = if (track.album.startsWith("Mới • ")) {
+                        "${track.displayArtist} · ${track.album}"
+                    } else {
+                        track.displayArtist
+                    }
                     Text(
-                        text = track.displayArtist,
+                        text = cardSubtitle,
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
                         color = ext.subtleText,
                         maxLines = 1,

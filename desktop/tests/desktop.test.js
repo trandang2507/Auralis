@@ -48,7 +48,11 @@ const {
   shouldCountCompletedListen,
   isQuickSkip,
   rankFrequentlyCompleted,
-  buildSmartUpNextQueue
+  buildSmartUpNextQueue,
+  selectTasteSeeds,
+  buildPersonalizedHomeShelves,
+  selectHeroTracks,
+  formatReleaseDateLabel
 } = require('../services/recommendationEngine');
 
 test('ytmClient helpers upscale artwork, parse duration, and extract video IDs', () => {
@@ -622,6 +626,111 @@ test('Recommendation engine filters beat/karaoke junk, counts only true >=75% li
   });
   // First 2 are clean genre-matched Radio tracks, 3rd is user's truly most-completed song, zero beat spam or skipped tracks!
   assert.deepEqual(upNext.map((t) => t.id), ['r2', 'r3', 'trueFav', 'r4']);
+});
+
+test('Taste-personalized Home Engine builds For You + Similar Artist + New Releases above trends & selects taste-first Hero', () => {
+  assert.equal(formatReleaseDateLabel('2026-12-17'), 'Mới • 17/12/2026');
+  assert.equal(formatReleaseDateLabel('invalid'), '');
+
+  const playStats = {
+    'AAAAAAAAAAA': {
+      track: { id: 'AAAAAAAAAAA', title: 'Từng Quen', artist: 'Wren Evans', source: 'YOUTUBE' },
+      completedCount: 5,
+      totalListenMs: 900_000,
+      lastCompletedAt: Date.now(),
+      quickSkipCount: 0
+    },
+    'BBBBBBBBBBB': {
+      track: { id: 'BBBBBBBBBBB', title: 'Bấm Nhầm Rồi Thoát', artist: 'Random', source: 'YOUTUBE' },
+      completedCount: 0,
+      totalListenMs: 6_000,
+      quickSkipCount: 3
+    }
+  };
+  const favorites = [
+    { id: 'CCCCCCCCCCC', title: 'Chúng Ta Của Hiện Tại', artist: 'Sơn Tùng M-TP', source: 'YOUTUBE' }
+  ];
+
+  const taste = selectTasteSeeds({ playStats, favorites, history: [], maxSeeds: 3 });
+  assert.deepEqual(taste.seeds.map((s) => s.id), ['AAAAAAAAAAA', 'CCCCCCCCCCC']);
+  assert.equal(taste.topArtist.name, 'Wren Evans');
+  assert.equal(taste.heavilySkippedIds.has('BBBBBBBBBBB'), true);
+
+  const radioBySeedId = {
+    'AAAAAAAAAAA': [
+      { id: 'R1111111111', title: 'Phóng Đổ Tim Em', artist: 'Wren Evans' },
+      { id: 'R2222222222', title: 'Từng Quen (Beat Karaoke)', artist: 'Karaoke VN' }, // must be filtered
+      { id: 'R3333333333', title: 'Call Me', artist: 'Wren Evans' },
+      { id: 'R4444444444', title: 'Cầu Vĩnh Tuy', artist: 'Wren Evans' },
+      { id: 'R5555555555', title: 'Thích Em Hơi Nhiều', artist: 'Wren Evans' },
+      { id: 'R6666666666', title: 'Gặp May', artist: 'Wren Evans' },
+      { id: 'R7777777777', title: 'Việt Kiều', artist: 'Wren Evans' },
+      { id: 'R8888888888', title: 'Bé Ơi Từ Từ', artist: 'Wren Evans' },
+      { id: 'R9999999999', title: 'Lối Chơi', artist: 'Wren Evans' },
+      { id: 'R0000000001', title: 'Mấy Khi', artist: 'Wren Evans' },
+      { id: 'R0000000002', title: 'Quyền Anh', artist: 'Wren Evans' },
+      { id: 'R0000000003', title: 'Thu Đợi', artist: 'Wren Evans' }
+    ],
+    'CCCCCCCCCCC': [
+      { id: 'S1111111111', title: 'Đừng Làm Trái Tim Anh Đau', artist: 'Sơn Tùng M-TP' },
+      { id: 'S2222222222', title: 'Nơi Này Có Anh', artist: 'Sơn Tùng M-TP' },
+      { id: 'S3333333333', title: 'Hãy Trao Cho Anh', artist: 'Sơn Tùng M-TP' },
+      { id: 'S4444444444', title: 'Lạc Trôi', artist: 'Sơn Tùng M-TP' },
+      { id: 'S5555555555', title: 'Muộn Rồi Mà Sao Còn', artist: 'Sơn Tùng M-TP' }
+    ]
+  };
+  const newReleaseTracks = [
+    { id: 'N1111111111', title: 'SUPERCAR', artist: 'Sơn Tùng M-TP', album: 'Mới • 03/12/2026' },
+    { id: 'N2222222222', title: 'PHẢI LỚN RỒI', artist: 'Orange', album: 'Mới • 19/11/2026' },
+    { id: 'N3333333333', title: 'Tìm Em', artist: 'Quốc Thiên', album: 'Mới • 17/12/2026' }
+  ];
+  const generalHomeSections = [
+    {
+      id: 'shelf_0',
+      title: 'Thịnh hành VN',
+      subtitle: 'Chung',
+      tracks: [
+        { id: 'T1111111111', title: 'Kẻ Say Tình 3', artist: 'Quốc Thiên' },
+        { id: 'T2222222222', title: 'Trend 2', artist: 'Artist 2' },
+        { id: 'T3333333333', title: 'Trend 3', artist: 'Artist 3' }
+      ]
+    }
+  ];
+
+  const shelves = buildPersonalizedHomeShelves({
+    seeds: taste.seeds,
+    topArtist: taste.topArtist,
+    radioBySeedId,
+    frequentTracks: taste.frequentTracks,
+    favorites: taste.cleanFavorites,
+    newReleaseTracks,
+    generalHomeSections,
+    heavilySkippedIds: taste.heavilySkippedIds
+  });
+
+  // Strict ordering: Dành riêng cho bạn -> Tương tự Wren Evans -> Nhạc mới phát hành -> Thịnh hành VN
+  assert.equal(shelves[0].id, 'for_you');
+  assert.equal(shelves.some((s) => s.id === 'similar_artist' && s.title === 'Tương tự Wren Evans'), true);
+  const newRelIdx = shelves.findIndex((s) => s.id === 'new_releases');
+  const trendIdx = shelves.findIndex((s) => s.id === 'shelf_0');
+  assert.ok(newRelIdx > 0 && trendIdx > newRelIdx, 'New Releases must appear above general trends');
+
+  // Must NEVER include beat/karaoke or quick-skipped junk in For You
+  const forYouIds = shelves[0].tracks.map((t) => t.id);
+  assert.equal(forYouIds.includes('R2222222222'), false);
+  assert.equal(forYouIds.includes('BBBBBBBBBBB'), false);
+
+  // Hero must lead with user's taste + fresh new releases (NOT general unrelated trend T1111111111!)
+  const hero = selectHeroTracks(shelves, false, 6);
+  assert.equal(hero.length, 6);
+  assert.equal(hero.slice(0, 4).every((t) => forYouIds.includes(t.id)), true);
+  assert.equal(hero.some((t) => t.id === 'N1111111111'), true);
+  assert.equal(hero.some((t) => t.id === 'T1111111111'), false);
+
+  // Verify Desktop UI wires Nhạc mới pill
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
+  assert.match(appJs, /__NEW_RELEASES__/);
+  assert.match(appJs, /Nhạc mới/);
 });
 
 test('Collapsible left rail, Search Moods/Genres browse hub, and Library recap dashboard are wired cleanly', () => {

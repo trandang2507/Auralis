@@ -63,6 +63,7 @@ import coil3.size.Size as CoilSize
 import com.auralis.music.data.model.HomeSection
 import com.auralis.music.data.model.Track
 import com.auralis.music.data.remote.AnimatedBannerMedia
+import com.auralis.music.playback.SmartRecommendationEngine
 import com.auralis.music.ui.DefaultMoodFilters
 import com.auralis.music.ui.MoodFilter
 import com.auralis.music.ui.components.HighResBannerImage
@@ -117,9 +118,13 @@ fun HomeScreen(
         if (userName.isNotBlank()) "$base, ${userName.trim()}" else base
     }
 
-    // Collect top 5 hero candidates from home feed for Emochy-style full-bleed HeroCarousel
-    val heroTracks = remember(sections) {
-        sections.flatMap { it.tracks }.distinctBy { it.id }.take(5)
+    // Collect top 5 hero spotlight tracks: taste-first when personalized + freshest new drop
+    val heroTracks = remember(sections, selectedMood.id) {
+        SmartRecommendationEngine.selectHeroTracks(
+            sections = sections,
+            isNewReleasesMode = selectedMood.id == "new_releases",
+            limit = 5
+        )
     }
 
     // 3x3 Speed Dial square tiles: prefer genuinely most-completed songs, then recent history, then instant picks
@@ -617,8 +622,13 @@ private fun EditorialHeroHeader(
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(Modifier.height(3.dp))
+                    val heroSubtitle = if (track.album.startsWith("Mới • ")) {
+                        "${track.displayArtist} · ${track.album}"
+                    } else {
+                        track.displayArtist
+                    }
                     Text(
-                        text = track.displayArtist,
+                        text = heroSubtitle,
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
                         color = if (isDark) Color.White.copy(alpha = 0.74f) else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.70f),
                         maxLines = 1,
