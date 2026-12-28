@@ -1,14 +1,14 @@
 {
-  "latestVersion": "1.0.22",
-  "minSupportedVersion": "1.0.22",
+  "latestVersion": "1.0.23",
+  "minSupportedVersion": "1.0.23",
   "forceUpdateWhenOnline": false,
-  "releaseTag": "v2.5.7",
-  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.7/Auralis-Desktop-v1.0.22-Setup.exe",
-  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.7/Auralis-Desktop-v1.0.22-Setup.exe",
-  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.7/Auralis-Desktop-v1.0.22-Portable.exe",
-  "sha256Setup": "7a7147523c7c132ce845ab008b2add986cb2f7028bd5d807029d7b28e825ee4e",
-  "sha256Portable": "5eb47a97363eb1453edae651a78875b6534cdf69ae8b644e40c85335cad9bdd4",
-  "sizeBytesSetup": 98496983,
-  "sizeBytesPortable": 87172104,
-  "changelog": "• Khôi phục toàn diện tính năng tìm & phát MV chính chủ: nâng cấp tìm kiếm MV ghép đôi chạy song song 3 luồng YouTube Web (Official Music Video + Official MV) và YouTube Music Videos, bắt lại chuẩn MV cho các bài như Đừng Làm Trái Tim Anh Đau, See Tình, Nơi Này Có Anh, Lạc Trôi, Bắc Bling... trong khi vẫn giữ bộ lọc chống bịa MV cho bài không có MV (như Thu Đợi) và chặn trailer/lyrics.\r\n• Nhận diện chuẩn các bản MV trực tiếp và kênh VEVO/OMV (như EM GHÉT CÔ ĐƠN, Chúng Ta Của Hiện Tại) mà không bị ảnh bìa động ngắn ghi đè.\r\n• Bổ sung tự phục hồi luồng video (/stream/video) khi YouTube CDN hết hạn/403, không lưu cache luồng video chưa qua kiểm chứng và đồng bộ 1:1 với Android v2.5.7."
+  "releaseTag": "v2.5.8",
+  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.8/Auralis-Desktop-v1.0.23-Setup.exe",
+  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.8/Auralis-Desktop-v1.0.23-Setup.exe",
+  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.8/Auralis-Desktop-v1.0.23-Portable.exe",
+  "sha256Setup": "50c05ba30d75a3f27bc4f742de10a7b92114d8d17e971ab93dcb69f609237f44",
+  "sha256Portable": "c7b9c726e37405cb826e5520d16f89a3d15a4b4851b4fb63a61904066b8b95da",
+  "sizeBytesSetup": 98497751,
+  "sizeBytesPortable": 87167064,
+  "changelog": "• Tăng tốc mở app gấp 16 lần (từ ~19 giây xuống ~1.1 giây tải lạnh, và hiện ngay 0 ms từ lần mở thứ 2 trở đi nhờ bộ nhớ đệm đĩa homeCache stale-while-revalidate).\r\n• Loại bỏ hoàn toàn 35–45 request /search bắn đồng loạt khi mở Trang chủ & Nhạc mới (chuyển 100% sang luồng /browse siêu nhanh FEmusic_home + FEmusic_explore + playlist Nhạc mới và gộp phiên visitorData duy nhất), chấm dứt tình trạng YouTube bóp tốc độ IP.\r\n• Bổ sung luồng dự phòng tự động GET youtube.com/results (ytInitialData) trong 3.5 giây khi POST /youtubei/v1/search bị nghẽn và đồng bộ 1:1 với Android v2.5.8."
 }
