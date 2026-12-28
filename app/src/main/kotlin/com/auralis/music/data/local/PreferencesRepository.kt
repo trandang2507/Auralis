@@ -47,6 +47,7 @@ data class UserPreferences(
     val lyricOffsetMs: Int = 0,
     val lyricDistanceBlur: Boolean = true,
     val lyricGlow: Boolean = true,
+    val lyricsBackdropBlur: Boolean = true,
     val lastConnectUrl: String = "",
     val bassBoostStrength: Int = 250,
     val playbackSpeed: Float = 1.0f,
@@ -84,6 +85,7 @@ class PreferencesRepository(private val context: Context) {
         val LYRIC_OFFSET_MS = intPreferencesKey("lyric_offset_ms")
         val LYRIC_DISTANCE_BLUR = booleanPreferencesKey("lyric_distance_blur")
         val LYRIC_GLOW = booleanPreferencesKey("lyric_glow")
+        val LYRICS_BACKDROP_BLUR = booleanPreferencesKey("lyrics_backdrop_blur")
         val LAST_CONNECT_URL = stringPreferencesKey("last_connect_url")
         val BASS_BOOST = intPreferencesKey("bass_boost")
         val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
@@ -142,6 +144,7 @@ class PreferencesRepository(private val context: Context) {
             lyricOffsetMs = (prefs[Keys.LYRIC_OFFSET_MS] ?: 0).coerceIn(-3000, 3000),
             lyricDistanceBlur = prefs[Keys.LYRIC_DISTANCE_BLUR] ?: true,
             lyricGlow = prefs[Keys.LYRIC_GLOW] ?: true,
+            lyricsBackdropBlur = prefs[Keys.LYRICS_BACKDROP_BLUR] ?: true,
             lastConnectUrl = prefs[Keys.LAST_CONNECT_URL].orEmpty(),
             bassBoostStrength = (prefs[Keys.BASS_BOOST] ?: 250).coerceIn(0, 1000),
             playbackSpeed = (prefs[Keys.PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 2.0f),
@@ -284,6 +287,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setLyricGlow(enabled: Boolean) {
         context.auralisDataStore.edit { it[Keys.LYRIC_GLOW] = enabled }
+    }
+
+    suspend fun setLyricsBackdropBlur(enabled: Boolean) {
+        context.auralisDataStore.edit { it[Keys.LYRICS_BACKDROP_BLUR] = enabled }
     }
 
     suspend fun setLastConnectUrl(url: String) {

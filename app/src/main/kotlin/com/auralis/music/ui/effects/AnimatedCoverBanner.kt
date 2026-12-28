@@ -1,11 +1,14 @@
 package com.auralis.music.ui.effects
 
 import android.graphics.Matrix
+import android.graphics.Shader
+import android.os.Build
 import android.view.TextureView
 import androidx.annotation.OptIn
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -20,8 +23,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -38,6 +45,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.auralis.music.data.remote.AnimatedBannerMedia
 import com.auralis.music.playback.ChunkedRangeDataSource
 import com.auralis.music.ui.components.HighResBannerImage
@@ -125,10 +133,14 @@ fun AnimatedCoverBanner(
     enableKenBurns: Boolean = true,
     crossfadeMs: Int = 0,
     cinemaFitFraction: Float = 0f,
+    blurRadiusDp: Float = 0f,
+    dimAlpha: Float = 0f,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val localDensity = LocalDensity.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val blurPx = with(localDensity) { blurRadiusDp.coerceAtLeast(0f) * density }
 
     var isAppForeground by remember { mutableStateOf(true) }
     DisposableEffect(lifecycleOwner) {
@@ -202,6 +214,11 @@ fun AnimatedCoverBanner(
                     if (cinemaFitFraction > 0.01f) {
                         alpha = (1f - videoAlphaState.value * cinemaFitFraction).coerceIn(0f, 1f)
                     }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        renderEffect = if (blurPx > 0.5f) {
+                            BlurEffect(blurPx, blurPx, TileMode.Clamp)
+                        } else null
+                    }
                 }
         )
 
@@ -232,7 +249,16 @@ fun AnimatedCoverBanner(
                     )
                     .build()
 
+                // Lock Apple Music HLS (.m3u8) & adaptive streams onto highest Full HD rendition immediately
+                val trackSelector = DefaultTrackSelector(context).apply {
+                    parameters = buildUponParameters()
+                        .setForceHighestSupportedBitrate(true)
+                        .setMaxVideoSize(2160, 2160)
+                        .build()
+                }
+
                 ExoPlayer.Builder(context)
+                    .setTrackSelector(trackSelector)
                     .setMediaSourceFactory(DefaultMediaSourceFactory(chunkedFactory))
                     .setLoadControl(loadControl)
                     .setHandleAudioBecomingNoisy(false)
@@ -305,11 +331,18 @@ fun AnimatedCoverBanner(
                 }
             }
 
-            // Re-apply smooth aspect-preserving transform whenever cinemaFitFraction morphs
-            LaunchedEffect(textureViewRef, videoW, videoH, cinemaFitFraction) {
+            // Re-apply smooth aspect-preserving transform & native GPU video blur whenever parameters morph
+            LaunchedEffect(textureViewRef, videoW, videoH, cinemaFitFraction, blurPx) {
                 val tv = textureViewRef ?: return@LaunchedEffect
                 if (videoW > 0 && videoH > 0) {
                     applyVideoTransformMatrix(tv, videoW, videoH, cinemaFitFraction)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    tv.setRenderEffect(
+                        if (blurPx > 0.5f) {
+                            android.graphics.RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
+                        } else null
+                    )
                 }
             }
 
@@ -318,6 +351,11 @@ fun AnimatedCoverBanner(
                     TextureView(ctx).apply {
                         isOpaque = false
                         textureViewRef = this
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurPx > 0.5f) {
+                            setRenderEffect(
+                                android.graphics.RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
+                            )
+                        }
                         addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
                             if (videoW > 0 && videoH > 0) {
                                 applyVideoTransformMatrix(this, videoW, videoH, cinemaFitFraction)
@@ -331,10 +369,26 @@ fun AnimatedCoverBanner(
                     if (videoW > 0 && videoH > 0) {
                         applyVideoTransformMatrix(tv, videoW, videoH, cinemaFitFraction)
                     }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        tv.setRenderEffect(
+                            if (blurPx > 0.5f) {
+                                android.graphics.RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
+                            } else null
+                        )
+                    }
                 },
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer { alpha = videoAlphaState.value }
+            )
+        }
+
+        // Smooth cinema readability dim veil (paired with blur on API 31+ and graceful fallback on API 26-30)
+        if (dimAlpha > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = dimAlpha.coerceIn(0f, 0.85f)))
             )
         }
     }

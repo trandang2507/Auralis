@@ -19,6 +19,8 @@ import com.auralis.music.ui.effects.computeCinemaVideoScale
 import com.auralis.music.ui.effects.computeKenBurnsTransform
 import com.auralis.music.ui.effects.computeLyricScrollDeltaPx
 import com.auralis.music.ui.effects.detectInterludeGap
+import com.auralis.music.ui.player.LyricsStagePaneMode
+import com.auralis.music.ui.player.resolveEffectiveStagePane
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -407,5 +409,49 @@ class AuralisUnitTests {
             val mid = computeCinemaVideoScale(viewW, viewH, videoW, videoH, cinemaFitFraction = frac)
             assertEquals(expectedRatio, (viewW * mid.scaleX) / (viewH * mid.scaleY), 1e-3f)
         }
+    }
+
+    @Test
+    fun motionVideoPicker_prefersFullHd1080pHighestBitrateOverBlurryStreams() {
+        val candidates = listOf(
+            YouTubeMusicClient.Companion.MotionVideoCandidate("https://mv/360", null, 5_000_000L, 640, 360, 450_000, isH264 = true),
+            YouTubeMusicClient.Companion.MotionVideoCandidate("https://mv/720-low", null, 12_000_000L, 1280, 720, 1_200_000, isH264 = true),
+            YouTubeMusicClient.Companion.MotionVideoCandidate("https://mv/720-hi", null, 18_000_000L, 1280, 720, 2_600_000, isH264 = true),
+            YouTubeMusicClient.Companion.MotionVideoCandidate("https://mv/1080-low", null, 24_000_000L, 1920, 1080, 2_800_000, isH264 = true),
+            YouTubeMusicClient.Companion.MotionVideoCandidate("https://mv/1080-hi", null, 34_000_000L, 1920, 1080, 4_900_000, isH264 = true)
+        )
+        val picked = YouTubeMusicClient.pickBestMotionVideoCandidate(candidates)
+        assertNotNull(picked)
+        assertEquals("https://mv/1080-hi", picked!!.url)
+        assertEquals(1080, picked.height)
+
+        // When only 720p/480p exist, must pick highest bitrate 720p
+        val hdOnly = candidates.filter { it.height <= 720 }
+        val pickedHd = YouTubeMusicClient.pickBestMotionVideoCandidate(hdOnly)
+        assertEquals("https://mv/720-hi", pickedHd!!.url)
+    }
+
+    @Test
+    fun stagePaneResolver_autoFallsBackToVisualizerWhenNoLyricsAndHonorsToggle() {
+        // Track has lyrics -> stays on LYRICS
+        assertEquals(
+            LyricsStagePaneMode.LYRICS,
+            resolveEffectiveStagePane(LyricsStagePaneMode.LYRICS, hasLyrics = true, isLoadingLyrics = false)
+        )
+        // Still loading lyrics -> stays on LYRICS (no premature flash)
+        assertEquals(
+            LyricsStagePaneMode.LYRICS,
+            resolveEffectiveStagePane(LyricsStagePaneMode.LYRICS, hasLyrics = false, isLoadingLyrics = true)
+        )
+        // Finished loading & no lyrics -> automatically switches to VISUALIZER (Desktop parity!)
+        assertEquals(
+            LyricsStagePaneMode.VISUALIZER,
+            resolveEffectiveStagePane(LyricsStagePaneMode.LYRICS, hasLyrics = false, isLoadingLyrics = false)
+        )
+        // Explicit VISUALIZER toggle -> shows VISUALIZER even when lyrics exist
+        assertEquals(
+            LyricsStagePaneMode.VISUALIZER,
+            resolveEffectiveStagePane(LyricsStagePaneMode.VISUALIZER, hasLyrics = true, isLoadingLyrics = false)
+        )
     }
 }

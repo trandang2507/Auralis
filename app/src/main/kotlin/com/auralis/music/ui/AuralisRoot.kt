@@ -492,6 +492,7 @@ fun AuralisRoot(
                                                 onSetLyricOffsetMs = { viewModel.setLyricOffsetMs(it) },
                                                 onSetLyricDistanceBlur = { viewModel.setLyricDistanceBlur(it) },
                                                 onSetLyricGlow = { viewModel.setLyricGlow(it) },
+                                                onSetLyricsBackdropBlur = { viewModel.setLyricsBackdropBlur(it) },
                                                 onOpenConnectRemote = { showConnectSheet = true },
                                                 onExportJsonBackup = launchExportBackup,
                                                 onImportJsonBackup = launchImportBackup,
@@ -672,6 +673,7 @@ fun AuralisRoot(
                                     lyricOffsetMs = prefs.lyricOffsetMs,
                                     lyricDistanceBlur = prefs.lyricDistanceBlur,
                                     lyricGlow = prefs.lyricGlow,
+                                    lyricsBackdropBlur = prefs.lyricsBackdropBlur,
                                     squigglySeekBar = prefs.squigglySeekBar,
                                     animatedBanner = animatedBanner,
                                     animatedBannerEnabled = prefs.animatedBannerEnabled && !prefs.dataSaverEnabled,
@@ -719,6 +721,10 @@ fun AuralisRoot(
                                     onSelectLyricStyle = {
                                         haptics.trigger(HapticCue.TAP)
                                         viewModel.setLyricStyle(it)
+                                    },
+                                    onToggleLyricsBackdropBlur = {
+                                        haptics.trigger(HapticCue.TOGGLE)
+                                        viewModel.setLyricsBackdropBlur(!prefs.lyricsBackdropBlur)
                                     },
                                     onDownloadOrDelete = {
                                         haptics.trigger(HapticCue.TAP)

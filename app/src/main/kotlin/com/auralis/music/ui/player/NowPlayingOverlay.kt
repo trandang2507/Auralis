@@ -29,6 +29,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.ScrollState
@@ -88,10 +89,13 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeMute
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.BlurOff
+import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Favorite
@@ -201,8 +205,30 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.roundToInt
+import kotlin.math.sin
+
+enum class LyricsStagePaneMode {
+    LYRICS,
+    VISUALIZER
+}
+
+/**
+ * Pure Desktop-parity pane resolver: automatically switches to the Live Mirror-Wave Spectrum
+ * Visualizer whenever a track has neither synced nor plain lyrics, while always honoring
+ * explicit Visualizer selection.
+ */
+internal fun resolveEffectiveStagePane(
+    preferredMode: LyricsStagePaneMode,
+    hasLyrics: Boolean,
+    isLoadingLyrics: Boolean
+): LyricsStagePaneMode {
+    if (preferredMode == LyricsStagePaneMode.VISUALIZER) return LyricsStagePaneMode.VISUALIZER
+    if (!isLoadingLyrics && !hasLyrics) return LyricsStagePaneMode.VISUALIZER
+    return LyricsStagePaneMode.LYRICS
+}
 
 /**
  * Emochy / Mochy-grade 62dp Frosted Stadium Floating Mini-Player capsule
@@ -451,6 +477,7 @@ fun FullNowPlayingScreen(
     lyricOffsetMs: Int = 0,
     lyricDistanceBlur: Boolean = true,
     lyricGlow: Boolean = true,
+    lyricsBackdropBlur: Boolean = true,
     squigglySeekBar: Boolean = true,
     animatedBanner: AnimatedBannerMedia? = null,
     animatedBannerEnabled: Boolean = true,
@@ -476,6 +503,7 @@ fun FullNowPlayingScreen(
     onToggleFavorite: () -> Unit,
     onToggleAnimatedBanner: () -> Unit = {},
     onSelectLyricStyle: (LyricStyle) -> Unit = {},
+    onToggleLyricsBackdropBlur: () -> Unit = {},
     onDownloadOrDelete: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onJumpQueue: (Int) -> Unit,
@@ -615,6 +643,26 @@ fun FullNowPlayingScreen(
 
     val latestSkipNext by rememberUpdatedState(::triggerSkipNext)
     val latestSkipPrevious by rememberUpdatedState(::triggerSkipPrevious)
+
+    // Desktop-parity Lyrics <-> Live Spectrum Visualizer mode with automatic no-lyrics fallback
+    val hasAnyLyrics = lyrics.hasSynced || !lyrics.plainLyrics.isNullOrBlank()
+    var preferredStagePane by remember { mutableStateOf(LyricsStagePaneMode.LYRICS) }
+    var manualPaneTrackId by remember { mutableStateOf<String?>(null) }
+    val effectiveStagePane = if (manualPaneTrackId == track.id) {
+        preferredStagePane
+    } else {
+        resolveEffectiveStagePane(preferredStagePane, hasAnyLyrics, isLoadingLyrics)
+    }
+    val isAutoVizFallback = !isLoadingLyrics && !hasAnyLyrics && effectiveStagePane == LyricsStagePaneMode.VISUALIZER
+    fun toggleLyricsVisualizerPane() {
+        haptics.trigger(HapticCue.TOGGLE)
+        preferredStagePane = if (effectiveStagePane == LyricsStagePaneMode.LYRICS) {
+            LyricsStagePaneMode.VISUALIZER
+        } else {
+            LyricsStagePaneMode.LYRICS
+        }
+        manualPaneTrackId = track.id
+    }
 
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -839,18 +887,49 @@ fun FullNowPlayingScreen(
 
         // Continuous stage interpolation parameters
         val s = stage.value
-        val t = s.coerceIn(0f, 1f)                 // 0 = Cover, 1 = Lyrics
+        val t = s.coerceIn(0f, 1f)                 // 0 = Cover, 1 = Lyrics / Visualizer
         val q = (s - 1f).coerceIn(0f, 1f)          // 0 = Lyrics, 1 = Up-Next Queue
         val tEase = FastOutSlowInEasing.transform(t)
         val qEase = FastOutSlowInEasing.transform(q)
 
         val isGlassMvMode = lyricStyle == LyricStyle.GLASS_MV_CARD
+        val hasMatchedBanner = animatedBannerEnabled && animatedBanner?.trackId == track.id
+        val useFullBlurredMvInLyrics = !isGlassMvMode && lyricsBackdropBlur && hasMatchedBanner
+
         val glassMvModeWeight by animateFloatAsState(
             targetValue = if (isGlassMvMode) 1f else 0f,
             animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
             label = "glassMvModeWeight"
         )
+        val fullStageMvWeight by animateFloatAsState(
+            targetValue = if (isGlassMvMode || useFullBlurredMvInLyrics) 1f else 0f,
+            animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+            label = "fullStageMvWeight"
+        )
+        val backdropBlurWeight by animateFloatAsState(
+            targetValue = if (lyricsBackdropBlur) 1f else 0f,
+            animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+            label = "lyricsBackdropBlurWeight"
+        )
+
         val cinemaFactor = (tEase * glassMvModeWeight).coerceIn(0f, 1f)
+        val fullMvFactor = (tEase * fullStageMvWeight).coerceIn(0f, 1f)
+        val blurredLiveMvFactor = (tEase * (1f - glassMvModeWeight) * fullStageMvWeight * backdropBlurWeight).coerceIn(0f, 1f)
+        // Dark cinema contrast activates on GLASS_MV_CARD OR when live blurred MV fills behind standard Lyrics
+        val darkStageFactor = maxOf(cinemaFactor, blurredLiveMvFactor)
+
+        // Smooth hardware GPU blur behind lyrics when swiping up (Desktop Cinema parity, toggleable!)
+        val liveMvBlurDp = when {
+            isGlassMvMode -> 15f * tEase * backdropBlurWeight
+            useFullBlurredMvInLyrics -> 26f * tEase * backdropBlurWeight
+            else -> 0f
+        }
+        val liveMvDimAlpha = when {
+            isGlassMvMode -> 0.24f * tEase * backdropBlurWeight
+            useFullBlurredMvInLyrics -> 0.48f * tEase * backdropBlurWeight
+            else -> 0f
+        }
+
         var cinemaChromeHidden by remember { mutableStateOf(false) }
         LaunchedEffect(isGlassMvMode, t < 0.35f, q > 0.1f) {
             if (!isGlassMvMode || t < 0.35f || q > 0.1f) {
@@ -863,13 +942,13 @@ fun FullNowPlayingScreen(
             label = "cinemaChromeAlpha"
         )
 
-        // Ensure crisp contrast on OLED black Cinema MV stage even when app is in Light Mode
-        val controlsTint = lerpColor(ext.playerOnSurface, Color.White, cinemaFactor)
-        val controlsSubtleTint = lerpColor(ext.playerOnSurfaceSubtle, Color.White.copy(alpha = 0.72f), cinemaFactor)
-        val effectivePillFill = lerpColor(pillFill, Color.White.copy(alpha = 0.16f), cinemaFactor)
-        val effectivePillActiveFill = lerpColor(pillActiveFill, Color.White.copy(alpha = 0.30f), cinemaFactor)
-        val effectivePeekCardBg = lerpColor(peekCardBg, Color(0xFF141418).copy(alpha = 0.78f), cinemaFactor)
-        val effectivePeekCardBorder = lerpColor(peekCardBorder, Color.White.copy(alpha = 0.14f), cinemaFactor)
+        // Ensure crisp contrast on OLED black Cinema MV / blurred live MV stage even when app is in Light Mode
+        val controlsTint = lerpColor(ext.playerOnSurface, Color.White, darkStageFactor)
+        val controlsSubtleTint = lerpColor(ext.playerOnSurfaceSubtle, Color.White.copy(alpha = 0.72f), darkStageFactor)
+        val effectivePillFill = lerpColor(pillFill, Color.White.copy(alpha = 0.16f), darkStageFactor)
+        val effectivePillActiveFill = lerpColor(pillActiveFill, Color.White.copy(alpha = 0.30f), darkStageFactor)
+        val effectivePeekCardBg = lerpColor(peekCardBg, Color(0xFF141418).copy(alpha = 0.78f), darkStageFactor)
+        val effectivePeekCardBorder = lerpColor(peekCardBorder, Color.White.copy(alpha = 0.14f), darkStageFactor)
 
         // Exact responsive anchor geometry (zero jump, works across all screen aspect ratios)
         val peekCardH = 62.dp
@@ -879,21 +958,21 @@ fun FullNowPlayingScreen(
         val miniHeaderTop = statusBarTop + 32.dp
         val artH0 = (controlsTop - 4.dp).coerceIn(screenH * 0.50f, screenH * 0.62f)
 
-        // 1) Shared Morphing Album Cover / Cinema MV geometry:
-        //    Normal modes: Full-Bleed -> 56dp Mini Header.
-        //    GLASS_MV_CARD mode: Full-Bleed Cover -> Full-Screen OLED 16:9 Cinema MV (same ExoPlayer, zero restart!).
-        val targetArtW = lerp(56.dp, screenW, glassMvModeWeight)
-        val targetArtH = lerp(56.dp, screenH, glassMvModeWeight)
-        val targetArtX = lerp(22.dp, 0.dp, glassMvModeWeight)
-        val targetArtY = lerp(miniHeaderTop, 0.dp, glassMvModeWeight)
-        val targetArtCorner = lerp(12.dp, 0.dp, glassMvModeWeight)
+        // 1) Shared Morphing Album Cover / Full-Screen MV Stage geometry:
+        //    - Standard mode (no MV or blur OFF): Full-Bleed -> 56dp Mini Header.
+        //    - GLASS_MV_CARD or Standard mode with live blurred MV ON: Full-Bleed -> Full-Screen MV (same ExoPlayer!)
+        val targetArtW = lerp(56.dp, screenW, fullStageMvWeight)
+        val targetArtH = lerp(56.dp, screenH, fullStageMvWeight)
+        val targetArtX = lerp(22.dp, 0.dp, fullStageMvWeight)
+        val targetArtY = lerp(miniHeaderTop, 0.dp, fullStageMvWeight)
+        val targetArtCorner = lerp(12.dp, 0.dp, fullStageMvWeight)
 
         val artW = lerp(screenW, targetArtW, tEase)
         val artH = lerp(artH0, targetArtH, tEase)
         val artX = lerp(0.dp, targetArtX, tEase)
         val artY = lerp(0.dp, targetArtY, tEase)
         val artCorner = lerp(0.dp, targetArtCorner, tEase)
-        val artEdgeSolid = ((t / 0.42f).coerceIn(0f, 1f)).coerceAtLeast(cinemaFactor)
+        val artEdgeSolid = ((t / 0.42f).coerceIn(0f, 1f)).coerceAtLeast(fullMvFactor)
 
         // 2) Shared Title + Artist geometry (glides across shrinking cover into top-left beside 56dp thumb;
         //    fades cleanly out in GLASS_MV_CARD because the floating glass card carries the cover/title header!)
@@ -906,10 +985,12 @@ fun FullNowPlayingScreen(
 
         // 3) Shared ♡ and ^ Glass Buttons (orbit smoothly from horizontal [♡][^] into vertical right-side stack!)
         val btnSize = 38.dp
-        val heartX = lerp(screenW - 24.dp - btnSize - 10.dp - btnSize, screenW - 22.dp - btnSize, tEase)
+        val rightRailX = screenW - 22.dp - btnSize
+        val heartX = lerp(screenW - 24.dp - btnSize - 10.dp - btnSize, rightRailX, tEase)
         val heartY = lerp(titleTop0 + 8.dp, controlsTop - 52.dp, tEase)
-        val chevronX = lerp(screenW - 24.dp - btnSize, screenW - 22.dp - btnSize, tEase)
+        val chevronX = lerp(screenW - 24.dp - btnSize, rightRailX, tEase)
         val chevronY = lerp(titleTop0 + 8.dp, controlsTop - 102.dp, tEase)
+        val stage1RailAlpha = ((t - 0.32f) / 0.48f).coerceIn(0f, 1f) * chromeAlpha
 
         // 4) Morphing Lyrics Container (literally expands UPWARD from the bottom Lyrics Peek Card!)
         val lyricsBoxTop = lerp(screenH - navBarBottom - peekCardH, miniHeaderTop + 68.dp, t)
@@ -942,12 +1023,21 @@ fun FullNowPlayingScreen(
                     onDragStopped = { velY -> settleVerticalGesture(velY) }
                 )
         ) {
-            // LAYER 0: Rich Saturated Velvet OLED Ambient Blur Backdrop (+ pure OLED black scrim in Cinema MV mode)
+            // LAYER 0: Rich Saturated Velvet OLED Ambient Blur Backdrop (+ toggleable solid/cinema scrim)
             AuralisAmbientBlurBackdrop(
                 visuals = visuals,
                 blurStyle = blurStyle,
                 isPlaying = state.isPlaying
             )
+            val solidNoBlurScrimAlpha = (tEase * (1f - backdropBlurWeight) * (1f - glassMvModeWeight)).coerceIn(0f, 1f)
+            if (solidNoBlurScrimAlpha > 0.005f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = solidNoBlurScrimAlpha * 0.94f }
+                        .background(if (ext.isDark) Color(0xFF07070A) else MaterialTheme.colorScheme.background)
+                )
+            }
             if (cinemaFactor > 0.005f) {
                 Box(
                     modifier = Modifier
@@ -968,7 +1058,7 @@ fun FullNowPlayingScreen(
                         alpha = primaryLayerAlpha
                     }
             ) {
-                // LAYER 1: SINGLE SHARED MORPHING 1200px HD ALBUM COVER / FULL-SCREEN CINEMA MV
+                // LAYER 1: SINGLE SHARED MORPHING 1200px HD ALBUM COVER / FULL-SCREEN CINEMA & BLURRED MV
                 Box(
                     modifier = Modifier
                         .offset {
@@ -979,19 +1069,19 @@ fun FullNowPlayingScreen(
                         }
                         .size(width = artW, height = artH)
                         .graphicsLayer {
-                            shadowElevation = tEase * (1f - glassMvModeWeight) * with(density) { 16.dp.toPx() }
+                            shadowElevation = tEase * (1f - fullStageMvWeight) * with(density) { 16.dp.toPx() }
                             shape = RoundedCornerShape(artCorner)
                             clip = true
                         }
                         .onGloballyPositioned { coverTopLeftInRoot = it.boundsInRoot().topLeft }
-                        .pointerInput(track.id, isFavorite, isGlassMvMode) {
+                        .pointerInput(track.id, isFavorite, isGlassMvMode, useFullBlurredMvInLyrics) {
                             detectTapGestures(
                                 onTap = {
                                     if (stage.value > 0.65f) {
                                         haptics.trigger(HapticCue.TAP)
                                         if (isGlassMvMode) {
                                             cinemaChromeHidden = !cinemaChromeHidden
-                                        } else {
+                                        } else if (!useFullBlurredMvInLyrics) {
                                             animateToStage(0f)
                                         }
                                     }
@@ -1087,10 +1177,12 @@ fun FullNowPlayingScreen(
                             animatedBanner = if (animatedBanner?.trackId == artTrackId) animatedBanner else null,
                             isPlaying = state.isPlaying,
                             playbackPositionMs = displayPosMs,
-                            isVisible = (t < 0.72f || isGlassMvMode) && q < 0.12f,
+                            isVisible = (t < 0.72f || isGlassMvMode || useFullBlurredMvInLyrics) && q < 0.12f,
                             enabled = animatedBannerEnabled,
                             crossfadeMs = 0,
                             cinemaFitFraction = cinemaFactor,
+                            blurRadiusDp = liveMvBlurDp,
+                            dimAlpha = liveMvDimAlpha,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -1112,7 +1204,41 @@ fun FullNowPlayingScreen(
                     }
                 }
 
-                // LAYER 2: RISING EXPANDABLE LYRICS STAGE (standard full stage OR draggable Liquid-Glass MV Card!)
+                // LAYER 1B: Crisp 56dp Mini Album Thumbnail at top-left when Layer 1 stays full-screen blurred MV behind standard Lyrics
+                if (blurredLiveMvFactor > 0.02f) {
+                    Box(
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    with(density) { 22.dp.roundToPx() },
+                                    with(density) { miniHeaderTop.roundToPx() }
+                                )
+                            }
+                            .size(56.dp)
+                            .graphicsLayer {
+                                alpha = blurredLiveMvFactor
+                                val sc = lerpFloat(0.86f, 1f, blurredLiveMvFactor)
+                                scaleX = sc
+                                scaleY = sc
+                                shadowElevation = with(density) { 12.dp.toPx() }
+                                shape = RoundedCornerShape(12.dp)
+                                clip = true
+                            }
+                            .clickable(enabled = blurredLiveMvFactor > 0.5f) {
+                                haptics.trigger(HapticCue.TAP)
+                                animateToStage(0f)
+                            }
+                    ) {
+                        TrackArtwork(
+                            artworkUrl = track.artworkUrl,
+                            contentDescription = track.title,
+                            size = 56.dp,
+                            cornerRadius = 12.dp
+                        )
+                    }
+                }
+
+                // LAYER 2: RISING EXPANDABLE LYRICS / LIVE SPECTRUM STAGE (standard modes OR collapsed peek pill)
                 if (!isGlassMvMode || lyricsPeekLabelAlpha > 0.01f) {
                     Box(
                         modifier = Modifier
@@ -1132,36 +1258,60 @@ fun FullNowPlayingScreen(
                                 shape = RoundedCornerShape(topStart = lyricsBoxCorner, topEnd = lyricsBoxCorner)
                             )
                     ) {
-                        // Expanded full live synced lyrics canvas (standard modes)
+                        // Expanded live synced lyrics OR Desktop-parity Mirror-Wave Spectrum Visualizer
                         if (!isGlassMvMode && (lyricsFullAlpha > 0.01f || nestedDragOriginStage == 1)) {
-                            CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
-                                SyncedLyricsStage(
-                                    lyrics = lyrics,
-                                    lyricStyle = lyricStyle,
-                                    lyricScale = lyricScale,
-                                    lyricOffsetMs = lyricOffsetMs,
-                                    lyricDistanceBlur = lyricDistanceBlur,
-                                    lyricGlow = lyricGlow,
-                                    glowColor = visuals.primaryGlow,
-                                    isLoading = isLoadingLyrics,
-                                    positionMs = displayPosMs,
-                                    listState = lyricsListState,
-                                    plainScrollState = plainLyricsScrollState,
-                                    userScrollEnabled = true,
-                                    onSeekTo = { targetMs ->
-                                        haptics.trigger(HapticCue.TICK)
-                                        onSeekTo(targetMs)
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(end = 44.dp)
-                                        .graphicsLayer {
-                                            alpha = lyricsFullAlpha
-                                            val sc = lerpFloat(0.94f, 1.0f, tEase)
-                                            scaleX = sc
-                                            scaleY = sc
-                                        }
-                                )
+                            AnimatedContent(
+                                targetState = effectiveStagePane,
+                                transitionSpec = {
+                                    (fadeIn(tween(260, easing = FastOutSlowInEasing)) +
+                                        scaleIn(initialScale = 0.96f, animationSpec = tween(260, easing = FastOutSlowInEasing))) togetherWith
+                                        (fadeOut(tween(180)) + scaleOut(targetScale = 0.96f, animationSpec = tween(180)))
+                                },
+                                label = "stageLyricsOrSpectrum",
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(end = 44.dp)
+                                    .graphicsLayer {
+                                        alpha = lyricsFullAlpha
+                                        val sc = lerpFloat(0.94f, 1.0f, tEase)
+                                        scaleX = sc
+                                        scaleY = sc
+                                    }
+                            ) { paneMode ->
+                                if (paneMode == LyricsStagePaneMode.VISUALIZER) {
+                                    AndroidCinemaSpectrumStage(
+                                        isPlaying = state.isPlaying,
+                                        accentColor = visuals.primaryGlow,
+                                        textTint = controlsTint,
+                                        subtleTint = controlsSubtleTint,
+                                        autoFallbackNoLyrics = isAutoVizFallback,
+                                        compactGlassMode = false,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
+                                        SyncedLyricsStage(
+                                            lyrics = lyrics,
+                                            lyricStyle = lyricStyle,
+                                            lyricScale = lyricScale,
+                                            lyricOffsetMs = lyricOffsetMs,
+                                            lyricDistanceBlur = lyricDistanceBlur,
+                                            lyricGlow = lyricGlow,
+                                            glowColor = visuals.primaryGlow,
+                                            isLoading = isLoadingLyrics,
+                                            positionMs = displayPosMs,
+                                            listState = lyricsListState,
+                                            plainScrollState = plainLyricsScrollState,
+                                            userScrollEnabled = true,
+                                            textTintOverride = if (darkStageFactor > 0.35f) Color.White else null,
+                                            onSeekTo = { targetMs ->
+                                                haptics.trigger(HapticCue.TICK)
+                                                onSeekTo(targetMs)
+                                            },
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -1181,20 +1331,24 @@ fun FullNowPlayingScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = currentLyricPreview,
+                                    text = if (!isLoadingLyrics && !hasAnyLyrics) {
+                                        "Vuốt lên để xem phổ âm thanh"
+                                    } else {
+                                        currentLyricPreview
+                                    },
                                     style = MaterialTheme.typography.titleMedium.copy(
                                         fontSize = 15.5.sp,
                                         fontWeight = FontWeight.SemiBold
                                     ),
-                                    color = ext.playerOnSurface.copy(alpha = if (lyrics.hasSynced) 0.92f else 0.62f),
+                                    color = ext.playerOnSurface.copy(alpha = if (lyrics.hasSynced || !hasAnyLyrics) 0.92f else 0.62f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Icon(
-                                    imageVector = Icons.Rounded.Lyrics,
-                                    contentDescription = "Xem lời",
+                                    imageVector = if (!isLoadingLyrics && !hasAnyLyrics) Icons.Rounded.Equalizer else Icons.Rounded.Lyrics,
+                                    contentDescription = if (!isLoadingLyrics && !hasAnyLyrics) "Xem phổ âm thanh" else "Xem lời",
                                     tint = ext.playerOnSurfaceSubtle.copy(alpha = 0.70f),
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -1203,7 +1357,7 @@ fun FullNowPlayingScreen(
                     }
                 }
 
-                // LAYER 2B: FLOATING DRAGGABLE LIQUID-GLASS MV LYRICS CARD (LyricStyle.GLASS_MV_CARD)
+                // LAYER 2B: FLOATING DRAGGABLE LIQUID-GLASS MV LYRICS / SPECTRUM CARD (LyricStyle.GLASS_MV_CARD)
                 if (isGlassMvMode && (lyricsFullAlpha > 0.01f || nestedDragOriginStage == 1)) {
                     FloatingGlassMvLyricsCard(
                         track = track,
@@ -1213,8 +1367,11 @@ fun FullNowPlayingScreen(
                         lyricDistanceBlur = lyricDistanceBlur,
                         lyricGlow = lyricGlow,
                         glowColor = visuals.primaryGlow,
+                        isPlaying = state.isPlaying,
                         isLoadingLyrics = isLoadingLyrics,
                         positionMs = displayPosMs,
+                        effectivePaneMode = effectiveStagePane,
+                        autoFallbackNoLyrics = isAutoVizFallback,
                         listState = lyricsListState,
                         plainScrollState = plainLyricsScrollState,
                         screenW = screenW,
@@ -1268,7 +1425,7 @@ fun FullNowPlayingScreen(
                                     fontWeight = FontWeight.ExtraBold,
                                     letterSpacing = (-0.04).em
                                 ),
-                                color = ext.playerOnSurface
+                                color = controlsTint
                             )
                         }
                         if (badgeAlpha > 0.02f) {
@@ -1287,10 +1444,10 @@ fun FullNowPlayingScreen(
                                     .clip(RoundedCornerShape(6.dp))
                                     .border(
                                         width = 0.9.dp,
-                                        color = ext.playerOnSurface.copy(alpha = 0.35f),
+                                        color = controlsTint.copy(alpha = 0.35f),
                                         shape = RoundedCornerShape(6.dp)
                                     )
-                                    .background(ext.playerOnSurface.copy(alpha = 0.08f))
+                                    .background(controlsTint.copy(alpha = 0.08f))
                                     .clickable(enabled = badgeAlpha > 0.5f) { showEqSheet = true }
                                     .padding(horizontal = 7.dp, vertical = 2.dp)
                             ) {
@@ -1301,7 +1458,7 @@ fun FullNowPlayingScreen(
                                         fontWeight = FontWeight.Bold,
                                         letterSpacing = 0.04.em
                                     ),
-                                    color = ext.playerOnSurface.copy(alpha = 0.85f)
+                                    color = controlsTint.copy(alpha = 0.85f)
                                 )
                             }
                         }
@@ -1313,13 +1470,66 @@ fun FullNowPlayingScreen(
                             fontSize = 15.5.sp,
                             fontWeight = FontWeight.Medium
                         ),
-                        color = ext.playerOnSurfaceSubtle
+                        color = controlsSubtleTint
                     )
                 }
                 }
 
-                // LAYER 4: SINGLE SHARED ORBITING ♡ AND ^ ACTION BUTTONS
+                // LAYER 4: RIGHT-SIDE FLOATING GLASS ACTION RAIL (Blur toggle + Lyrics<->Spectrum toggle + ^ + ♡)
                 if (chromeAlpha > 0.01f) {
+                if (stage1RailAlpha > 0.02f) {
+                    // Backdrop Blur ON/OFF button (Desktop-style blur behind lyrics toggle)
+                    FlagshipCircleActionButton(
+                        icon = if (lyricsBackdropBlur) Icons.Rounded.BlurOn else Icons.Rounded.BlurOff,
+                        contentDescription = if (lyricsBackdropBlur) "Tắt mờ nền khi xem lời" else "Bật mờ nền khi xem lời",
+                        tint = controlsTint.copy(alpha = if (lyricsBackdropBlur) 0.98f else 0.78f),
+                        containerColor = if (lyricsBackdropBlur) effectivePillActiveFill else effectivePillFill,
+                        onClick = {
+                            if (stage1RailAlpha < 0.35f) return@FlagshipCircleActionButton
+                            onToggleLyricsBackdropBlur()
+                        },
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    with(density) { rightRailX.roundToPx() },
+                                    with(density) { (controlsTop - 202.dp).roundToPx() }
+                                )
+                            }
+                            .graphicsLayer {
+                                alpha = stage1RailAlpha
+                                val sc = lerpFloat(0.84f, 1f, stage1RailAlpha)
+                                scaleX = sc
+                                scaleY = sc
+                            }
+                    )
+
+                    // Lyrics <-> Live Spectrum Visualizer toggle button (exact Desktop Cinema parity!)
+                    val isVizActive = effectiveStagePane == LyricsStagePaneMode.VISUALIZER
+                    FlagshipCircleActionButton(
+                        icon = if (isVizActive) Icons.Rounded.Lyrics else Icons.Rounded.Equalizer,
+                        contentDescription = if (isVizActive) "Chuyển sang Lời bài hát" else "Chuyển sang Phổ âm thanh",
+                        tint = controlsTint.copy(alpha = 0.96f),
+                        containerColor = if (isVizActive) effectivePillActiveFill else effectivePillFill,
+                        onClick = {
+                            if (stage1RailAlpha < 0.35f) return@FlagshipCircleActionButton
+                            toggleLyricsVisualizerPane()
+                        },
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    with(density) { rightRailX.roundToPx() },
+                                    with(density) { (controlsTop - 152.dp).roundToPx() }
+                                )
+                            }
+                            .graphicsLayer {
+                                alpha = stage1RailAlpha
+                                val sc = lerpFloat(0.84f, 1f, stage1RailAlpha)
+                                scaleX = sc
+                                scaleY = sc
+                            }
+                    )
+                }
+
                 FlagshipCircleActionButton(
                     icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     contentDescription = "Yêu thích",
@@ -1641,7 +1851,7 @@ fun FullNowPlayingScreen(
                         .height(4.dp)
                         .clip(CircleShape)
                         .background(
-                            if (t < 0.4f || isGlassMvMode) Color.White.copy(alpha = 0.54f)
+                            if (t < 0.4f || darkStageFactor > 0.35f) Color.White.copy(alpha = 0.54f)
                             else ext.playerOnSurface.copy(alpha = 0.38f)
                         )
                 )
@@ -1740,6 +1950,29 @@ fun FullNowPlayingScreen(
                         bg = ext.chipFill,
                         fg = MaterialTheme.colorScheme.onSurface,
                         onClick = { showQuickMenuSheet = false; showSleepSheet = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    QuickPillChip(
+                        icon = if (lyricsBackdropBlur) Icons.Rounded.BlurOn else Icons.Rounded.BlurOff,
+                        label = if (lyricsBackdropBlur) "Mờ nền lời: Bật" else "Mờ nền lời: Tắt",
+                        bg = if (lyricsBackdropBlur) ext.chipSelectedBg else ext.chipFill,
+                        fg = if (lyricsBackdropBlur) ext.chipSelectedFg else MaterialTheme.colorScheme.onSurface,
+                        onClick = onToggleLyricsBackdropBlur,
+                        modifier = Modifier.weight(1f)
+                    )
+                    QuickPillChip(
+                        icon = if (effectiveStagePane == LyricsStagePaneMode.VISUALIZER) Icons.Rounded.Lyrics else Icons.Rounded.Equalizer,
+                        label = if (effectiveStagePane == LyricsStagePaneMode.VISUALIZER) "Xem Lời" else "Phổ âm thanh",
+                        bg = if (effectiveStagePane == LyricsStagePaneMode.VISUALIZER) ext.chipSelectedBg else ext.chipFill,
+                        fg = if (effectiveStagePane == LyricsStagePaneMode.VISUALIZER) ext.chipSelectedFg else MaterialTheme.colorScheme.onSurface,
+                        onClick = {
+                            toggleLyricsVisualizerPane()
+                            if (stage.value < 0.5f) animateToStage(1f)
+                            showQuickMenuSheet = false
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -2284,8 +2517,11 @@ private fun FloatingGlassMvLyricsCard(
     lyricDistanceBlur: Boolean,
     lyricGlow: Boolean,
     glowColor: Color,
+    isPlaying: Boolean,
     isLoadingLyrics: Boolean,
     positionMs: Long,
+    effectivePaneMode: LyricsStagePaneMode,
+    autoFallbackNoLyrics: Boolean,
     listState: LazyListState,
     plainScrollState: ScrollState,
     screenW: Dp,
@@ -2481,30 +2717,191 @@ private fun FloatingGlassMvLyricsCard(
                 )
             }
 
-            // Live multi-line smooth scrolling lyrics inside the translucent glass frame
-            CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
-                SyncedLyricsStage(
-                    lyrics = lyrics,
-                    lyricStyle = LyricStyle.GLASS_MV_CARD,
-                    lyricScale = lyricScale,
-                    lyricOffsetMs = lyricOffsetMs,
-                    lyricDistanceBlur = lyricDistanceBlur,
-                    lyricGlow = lyricGlow,
-                    glowColor = glowColor,
-                    isLoading = isLoadingLyrics,
-                    positionMs = positionMs,
-                    listState = listState,
-                    plainScrollState = plainScrollState,
-                    userScrollEnabled = true,
-                    compactGlassMode = true,
-                    onSeekTo = onSeekTo,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .padding(horizontal = 12.dp, vertical = 2.dp)
+            // Live multi-line smooth scrolling lyrics OR Mirror-Wave Spectrum inside the translucent glass frame
+            AnimatedContent(
+                targetState = effectivePaneMode,
+                transitionSpec = {
+                    (fadeIn(tween(220, easing = FastOutSlowInEasing))) togetherWith (fadeOut(tween(160)))
+                },
+                label = "glassCardLyricsOrSpectrum",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(horizontal = 12.dp, vertical = 2.dp)
+            ) { paneMode ->
+                if (paneMode == LyricsStagePaneMode.VISUALIZER) {
+                    AndroidCinemaSpectrumStage(
+                        isPlaying = isPlaying,
+                        accentColor = glowColor,
+                        textTint = Color.White,
+                        subtleTint = Color.White.copy(alpha = 0.80f),
+                        autoFallbackNoLyrics = autoFallbackNoLyrics,
+                        compactGlassMode = true,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
+                        SyncedLyricsStage(
+                            lyrics = lyrics,
+                            lyricStyle = LyricStyle.GLASS_MV_CARD,
+                            lyricScale = lyricScale,
+                            lyricOffsetMs = lyricOffsetMs,
+                            lyricDistanceBlur = lyricDistanceBlur,
+                            lyricGlow = lyricGlow,
+                            glowColor = glowColor,
+                            isLoading = isLoadingLyrics,
+                            positionMs = positionMs,
+                            listState = listState,
+                            plainScrollState = plainScrollState,
+                            userScrollEnabled = true,
+                            compactGlassMode = true,
+                            onSeekTo = onSeekTo,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Desktop Cinema-parity Live Mirror-Wave Acoustic Spectrum Visualizer (38 rounded mirrored bars
+ * with smooth exponential attack/release physics, vertical white->accent->white gradient, and
+ * soft pulsing bass halo). Automatically activates when a track has no lyrics and can be toggled
+ * with 1 tap from Lyrics <-> Spectrum.
+ */
+@Composable
+private fun AndroidCinemaSpectrumStage(
+    isPlaying: Boolean,
+    accentColor: Color,
+    textTint: Color,
+    subtleTint: Color,
+    autoFallbackNoLyrics: Boolean,
+    compactGlassMode: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val barCount = if (compactGlassMode) 28 else 38
+    val smoothedBins = remember(barCount) { FloatArray(barCount) { 0.12f } }
+    val phaseRef = remember { mutableFloatStateOf(0f) }
+    val frameTick = remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(isPlaying, barCount) {
+        var lastNanos = 0L
+        while (true) {
+            withFrameNanos { nanos ->
+                val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000f).coerceIn(0.004f, 0.045f)
+                lastNanos = nanos
+                val phaseSpeed = if (isPlaying) 6.4f else 1.5f
+                phaseRef.floatValue = (phaseRef.floatValue + dt * phaseSpeed) % 628.3185f
+                val p = phaseRef.floatValue
+                val attack = 1f - exp(-22f * dt)
+                val release = 1f - exp(-8.5f * dt)
+
+                for (i in 0 until barCount) {
+                    val norm = i.toFloat() / (barCount - 1).coerceAtLeast(1).toFloat()
+                    // Symmetric arch envelope (stronger energy near center-bass, airy taper at edges)
+                    val centerArch = 1f - abs(norm * 2f - 1f) * 0.48f
+                    val target = if (isPlaying) {
+                        val w1 = 0.5f + 0.5f * sin(p * 1.15f + i * 0.46f)
+                        val w2 = 0.5f + 0.5f * sin(p * 2.05f - i * 0.88f)
+                        val w3 = 0.5f + 0.5f * sin(p * 0.62f + i * 0.24f)
+                        val beatPulse = 0.72f + 0.28f * sin(p * 1.75f)
+                        ((w1 * 0.48f + w2 * 0.34f + w3 * 0.18f) * centerArch * beatPulse).coerceIn(0.08f, 0.98f)
+                    } else {
+                        (0.09f + 0.06f * sin(p * 0.9f + i * 0.36f)) * centerArch
+                    }
+                    val prev = smoothedBins[i]
+                    smoothedBins[i] = prev + (target - prev) * if (target > prev) attack else release
+                }
+                frameTick.intValue++
+            }
+        }
+    }
+
+    val captionShadow = remember(compactGlassMode) {
+        if (compactGlassMode) {
+            Shadow(color = Color.Black.copy(alpha = 0.72f), offset = Offset(0f, 1.5f), blurRadius = 9f)
+        } else null
+    }
+
+    Column(
+        modifier = modifier.padding(horizontal = if (compactGlassMode) 4.dp else 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(if (compactGlassMode) 88.dp else 210.dp)
+        ) {
+            // Read frameTick inside DrawScope for 0-recomposition 120fps rendering
+            val tick = frameTick.intValue
+            if (tick < 0) return@Canvas
+            val w = size.width
+            val h = size.height
+            val midY = h * 0.5f
+
+            // Soft ambient bass halo centered behind spectrum
+            val bassEnergy = ((smoothedBins[0] + smoothedBins[1] + smoothedBins[2]) / 3f).coerceIn(0f, 1f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        accentColor.copy(alpha = (0.18f + bassEnergy * 0.22f).coerceAtMost(0.42f)),
+                        Color.Transparent
+                    ),
+                    center = Offset(w * 0.5f, midY),
+                    radius = w * 0.48f
+                ),
+                radius = w * 0.48f,
+                center = Offset(w * 0.5f, midY)
+            )
+
+            val step = w / barCount.toFloat()
+            val barW = (step * 0.54f).coerceIn(3.dp.toPx(), 7.dp.toPx())
+            val minHalfH = 3.5.dp.toPx()
+            val maxHalfH = h * 0.45f
+
+            for (i in 0 until barCount) {
+                val mag = smoothedBins[i]
+                val halfH = (mag * maxHalfH).coerceAtLeast(minHalfH)
+                val x = i * step + (step - barW) * 0.5f
+                val topY = midY - halfH
+                val barH = halfH * 2f
+                val barBrush = Brush.verticalGradient(
+                    colors = listOf(
+                        textTint.copy(alpha = 0.94f),
+                        accentColor.copy(alpha = 0.90f),
+                        textTint.copy(alpha = 0.24f)
+                    ),
+                    startY = topY,
+                    endY = topY + barH
+                )
+                drawRoundRect(
+                    brush = barBrush,
+                    topLeft = Offset(x, topY),
+                    size = Size(barW, barH),
+                    cornerRadius = CornerRadius(barW * 0.5f, barW * 0.5f)
                 )
             }
         }
+
+        Spacer(Modifier.height(if (compactGlassMode) 6.dp else 18.dp))
+        Text(
+            text = if (autoFallbackNoLyrics) {
+                if (compactGlassMode) "Không có lời • Phổ âm thanh" else "Bài hát chưa có lời • Đang hiển thị phổ âm thanh"
+            } else {
+                "Phổ âm thanh trực tiếp"
+            },
+            style = (if (compactGlassMode) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodyMedium).copy(
+                fontWeight = FontWeight.Medium,
+                shadow = captionShadow
+            ),
+            color = subtleTint,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -2523,14 +2920,23 @@ private fun SyncedLyricsStage(
     plainScrollState: ScrollState = rememberScrollState(),
     userScrollEnabled: Boolean = true,
     compactGlassMode: Boolean = false,
+    textTintOverride: Color? = null,
     onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalAuralisColors.current
     val safeScale = lyricScale.coerceIn(0.80f, 1.45f)
     val adjustedPosMs = (positionMs + lyricOffsetMs).coerceAtLeast(0L)
-    val fgPrimary = if (compactGlassMode) Color.White else ext.playerOnSurface
-    val fgSubtle = if (compactGlassMode) Color.White.copy(alpha = 0.80f) else ext.playerOnSurfaceSubtle
+    val fgPrimary = when {
+        compactGlassMode -> Color.White
+        textTintOverride != null -> textTintOverride
+        else -> ext.playerOnSurface
+    }
+    val fgSubtle = when {
+        compactGlassMode -> Color.White.copy(alpha = 0.80f)
+        textTintOverride != null -> textTintOverride.copy(alpha = 0.72f)
+        else -> ext.playerOnSurfaceSubtle
+    }
     if (isLoading) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -2567,6 +2973,7 @@ private fun SyncedLyricsStage(
             listState = listState,
             userScrollEnabled = userScrollEnabled,
             compactGlassMode = compactGlassMode,
+            textTintOverride = textTintOverride,
             onSeekTo = onSeekTo,
             modifier = modifier
         )
@@ -2638,6 +3045,7 @@ private fun SyncedLyricsList(
     listState: LazyListState,
     userScrollEnabled: Boolean,
     compactGlassMode: Boolean = false,
+    textTintOverride: Color? = null,
     onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -2761,6 +3169,7 @@ private fun SyncedLyricsList(
                 lyricGlow = lyricGlow,
                 glowColor = glowColor,
                 compactGlassMode = compactGlassMode,
+                textTintOverride = textTintOverride,
                 onTapLine = {
                     userScrollPauseUntilMs = 0L
                     forceResumeCounter++
@@ -2789,6 +3198,7 @@ private fun SyncedLyricLineItem(
     lyricGlow: Boolean,
     glowColor: Color,
     compactGlassMode: Boolean = false,
+    textTintOverride: Color? = null,
     onTapLine: () -> Unit
 ) {
     val ext = LocalAuralisColors.current
@@ -2880,7 +3290,11 @@ private fun SyncedLyricLineItem(
             letterSpacing = (if (compactGlassMode) (-0.02).em else (-0.04).em),
             shadow = activeShadow
         ),
-        color = if (compactGlassMode) Color.White else ext.playerOnSurface,
+        color = when {
+            compactGlassMode -> Color.White
+            textTintOverride != null -> textTintOverride
+            else -> ext.playerOnSurface
+        },
         textAlign = if (isCentered) TextAlign.Center else TextAlign.Start,
         modifier = Modifier
             .fillMaxWidth()

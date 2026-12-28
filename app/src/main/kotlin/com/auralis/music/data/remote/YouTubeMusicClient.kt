@@ -184,6 +184,32 @@ class YouTubeMusicClient(
             else -> 0L
         }
 
+        internal data class MotionVideoCandidate(
+            val url: String?,
+            val sigCipher: String?,
+            val contentLength: Long?,
+            val width: Int,
+            val height: Int,
+            val bitrate: Int,
+            val isH264: Boolean
+        )
+
+        /**
+         * Selects the sharpest hardware-friendly MV stream:
+         * prioritizes Full HD 1080p (1000..1440p) H.264 with highest bitrate first, then 720p HD
+         * highest bitrate, so MVs stay razor-sharp on high-DPI OLED phone displays even when cropped.
+         */
+        internal fun pickBestMotionVideoCandidate(candidates: List<MotionVideoCandidate>): MotionVideoCandidate? {
+            if (candidates.isEmpty()) return null
+            val h264Pool = candidates.filter { it.isH264 }.ifEmpty { candidates }
+            return h264Pool.sortedWith(
+                compareByDescending<MotionVideoCandidate> { it.height in 1000..1440 }
+                    .thenByDescending { it.height in 720..999 }
+                    .thenByDescending { it.height }
+                    .thenByDescending { it.bitrate }
+            ).first()
+        }
+
         private val SEARCH_NON_ALNUM_REGEX = Regex("[^a-z0-9\\s]")
         private val SEARCH_MULTI_SPACE_REGEX = Regex("\\s+")
         private val SEARCH_NOISE_REGEX = Regex(
@@ -1540,44 +1566,29 @@ class YouTubeMusicClient(
 
         val streamingData = root["streamingData"]?.jsonObject ?: return null
         val adaptive = streamingData["adaptiveFormats"]?.jsonArray.orEmpty()
+        val muxed = streamingData["formats"]?.jsonArray.orEmpty()
 
-        data class VideoCandidate(
-            val url: String?,
-            val sigCipher: String?,
-            val contentLength: Long?,
-            val width: Int,
-            val height: Int,
-            val bitrate: Int,
-            val isH264: Boolean
-        )
+        fun parseCandidates(arr: List<kotlinx.serialization.json.JsonElement>): List<MotionVideoCandidate> =
+            arr.mapNotNull { elem ->
+                val obj = elem.jsonObject
+                val mime = obj["mimeType"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                if (!mime.startsWith("video/mp4", ignoreCase = true)) return@mapNotNull null
+                val url = obj["url"]?.jsonPrimitive?.contentOrNull
+                val sigCipher = obj["signatureCipher"]?.jsonPrimitive?.contentOrNull
+                    ?: obj["cipher"]?.jsonPrimitive?.contentOrNull
+                if (url.isNullOrBlank() && sigCipher.isNullOrBlank()) return@mapNotNull null
+                val contentLen = obj["contentLength"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+                    ?: obj["contentLength"]?.jsonPrimitive?.longOrNull
+                val width = obj["width"]?.jsonPrimitive?.intOrNull ?: 0
+                val height = obj["height"]?.jsonPrimitive?.intOrNull ?: 0
+                if (height < 360 || height > 1440) return@mapNotNull null
+                val bitrate = obj["bitrate"]?.jsonPrimitive?.intOrNull ?: 0
+                val isH264 = mime.contains("avc1", ignoreCase = true)
+                MotionVideoCandidate(url, sigCipher, contentLen, width, height, bitrate, isH264)
+            }
 
-        val candidates = adaptive.mapNotNull { elem ->
-            val obj = elem.jsonObject
-            val mime = obj["mimeType"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-            if (!mime.startsWith("video/mp4", ignoreCase = true)) return@mapNotNull null
-            val url = obj["url"]?.jsonPrimitive?.contentOrNull
-            val sigCipher = obj["signatureCipher"]?.jsonPrimitive?.contentOrNull
-                ?: obj["cipher"]?.jsonPrimitive?.contentOrNull
-            if (url.isNullOrBlank() && sigCipher.isNullOrBlank()) return@mapNotNull null
-            val contentLen = obj["contentLength"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
-                ?: obj["contentLength"]?.jsonPrimitive?.longOrNull
-            val width = obj["width"]?.jsonPrimitive?.intOrNull ?: 0
-            val height = obj["height"]?.jsonPrimitive?.intOrNull ?: 0
-            if (height < 240 || height > 1080) return@mapNotNull null
-            val bitrate = obj["bitrate"]?.jsonPrimitive?.intOrNull ?: 0
-            val isH264 = mime.contains("avc1", ignoreCase = true)
-            VideoCandidate(url, sigCipher, contentLen, width, height, bitrate, isH264)
-        }
-        if (candidates.isEmpty()) return null
-
-        // Prefer hardware-decoded H.264 (avc1) 480p-720p for crisp, low-battery playback
-        val h264Pool = candidates.filter { it.isH264 }.ifEmpty { candidates }
-        val chosen = h264Pool.sortedWith(
-            compareByDescending<VideoCandidate> { it.height in 480..720 }
-                .thenByDescending { it.height <= 720 }
-                .thenBy { kotlin.math.abs(it.height - 720) }
-                .thenBy { it.bitrate }
-        ).first()
+        val candidates = parseCandidates(adaptive).ifEmpty { parseCandidates(muxed) }
+        val chosen = pickBestMotionVideoCandidate(candidates) ?: return null
 
         val rawUrl = chosen.url?.takeIf { it.isNotBlank() }
             ?: chosen.sigCipher?.let { ejsCipherSolver?.deobfuscateSignatureCipher(it) }

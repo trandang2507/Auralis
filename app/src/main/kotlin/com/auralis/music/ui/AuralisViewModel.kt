@@ -794,6 +794,10 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
         viewModelScope.launch { container.preferences.setLyricGlow(enabled) }
     }
 
+    fun setLyricsBackdropBlur(enabled: Boolean) {
+        viewModelScope.launch { container.preferences.setLyricsBackdropBlur(enabled) }
+    }
+
     fun setDataSaverEnabled(enabled: Boolean) {
         viewModelScope.launch {
             container.preferences.setDataSaverEnabled(enabled)
