@@ -1,14 +1,14 @@
 {
-  "latestVersion": "1.0.19",
-  "minSupportedVersion": "1.0.19",
+  "latestVersion": "1.0.20",
+  "minSupportedVersion": "1.0.20",
   "forceUpdateWhenOnline": false,
-  "releaseTag": "desktop-v1.0.19",
-  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.19/Auralis-Desktop-v1.0.19-Setup.exe",
-  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.19/Auralis-Desktop-v1.0.19-Setup.exe",
-  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.19/Auralis-Desktop-v1.0.19-Portable.exe",
-  "sha256Setup": "b5b7ba7c1ef98686cdd614f1317d01ee04bb57e62cec2b39239874e7386e331c",
-  "sha256Portable": "f12bdb9a526fb5a4290b292964f94542ec5a66afc3c65890a0492d82e3e05e0b",
-  "sizeBytesSetup": 98494438,
-  "sizeBytesPortable": 87167896,
-  "changelog": "• Nâng cấp trình đóng gói electron-builder lên 26.18.0 để sửa triệt để lỗi bộ cài Setup.exe bị crash 0xC0000005 (System.dll) trên Windows 11 26H2 (Build 26300), đảm bảo cài đặt và tự cập nhật ngầm (/S) đăng ký đầy đủ vào Windows Installed Apps & Start Menu.\r\n• Bao gồm trọn vẹn bản sửa tìm kiếm hợp nhất (Video / VEVO / Raw / Live + Bài hát) từ v1.0.18."
+  "releaseTag": "desktop-v1.0.20",
+  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.20/Auralis-Desktop-v1.0.20-Setup.exe",
+  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.20/Auralis-Desktop-v1.0.20-Setup.exe",
+  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.20/Auralis-Desktop-v1.0.20-Portable.exe",
+  "sha256Setup": "ad0dd76437e4a0694d915fcffcb57973b57485eee77a56461c6c8c940b50dab0",
+  "sha256Portable": "921303f9127358b3a213dc4c9ef206eac63541f820434a7f033b6566ee9d2c17",
+  "sizeBytesSetup": 98495125,
+  "sizeBytesPortable": 87169858,
+  "changelog": "• Nâng cấp tìm kiếm lên 3 luồng YouTube Music song song (Tổng hợp + tab Bài hát + full tab Video) kèm tự động dự phòng sang YouTube thường (youtube.com) khi bài underground/demo chưa được gắn mục Âm nhạc.\r\n• Bắt trọn 100% nhạc đăng dạng Video, VEVO, Raw, Demo, Live, Visualizer (như EM GHÉT CÔ ĐƠN, các bản demo/live nằm sâu), tự động lấy đủ thời lượng phút:giây (không còn 0:00) và đẩy nhạc karaoke/beat xuống sau khi không gõ từ khóa đó.\r\n• Đóng gói bằng electron-builder 26.18.0 sửa triệt để lỗi Setup.exe trên Windows 11 26H2, đồng bộ 1:1 với Auralis Android v2.5.6."
 }
