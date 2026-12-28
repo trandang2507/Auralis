@@ -1,23 +1,23 @@
 {
-  "latestVersionCode": 263,
-  "latestVersionName": "2.5.13",
-  "minRequiredVersionCode": 263,
+  "latestVersionCode": 264,
+  "latestVersionName": "2.5.14",
+  "minRequiredVersionCode": 264,
   "forceUpdateWhenOnline": true,
-  "changelog": "• Tự động nhận diện và cắt sạch khung viền đen + dòng chữ watermark \"uploaded in HD @ TunesToTube.com\" bám trên ảnh bìa các bản YouTube reup, giữ nguyên ảnh bìa vuông sắc nét đầy khung.\n• Chặn video ảnh tĩnh bitrate thấp (dưới 160 kbps / TunesToTube) giả làm MV động để không hiện khung đen kèm chữ watermark khi phát nhạc.",
-  "apkUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.13/Auralis-v2.5.13.apk",
-  "sha256": "99bd1ca2f771d5a7eceddbba58baa43d593d76019f27365143ec940a797341a3",
+  "changelog": "• Thẻ Kính nổi MV (Kính nổi MV) hiển thị đủ 3 câu lời đồng thời (Câu trước · Câu đang hát · Câu sau), căn giữa mượt bằng lò xo giống luồng lời toàn màn hình.\n• Giữ MV 16:9 sắc nét phía sau khung kính mờ trong suốt, bỏ tự động làm mờ nền MV và tự mở ngay tầng lời/MV khi chọn chế độ Kính nổi MV.",
+  "apkUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.14/Auralis-v2.5.14.apk",
+  "sha256": "c7fe3c61318992eeb68f1944be39f80b18b4587eee02e728df96a51b56175759",
   "sizeBytes": 18725997,
   "apk": {
     "originos": {
       "sizeBytes": 18725997,
-      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.13/Auralis-v2.5.13.apk",
-      "sha256": "99bd1ca2f771d5a7eceddbba58baa43d593d76019f27365143ec940a797341a3"
+      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.14/Auralis-v2.5.14.apk",
+      "sha256": "c7fe3c61318992eeb68f1944be39f80b18b4587eee02e728df96a51b56175759"
     },
     "standard": {
       "sizeBytes": 18725997,
-      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.13/Auralis-v2.5.13.apk",
-      "sha256": "99bd1ca2f771d5a7eceddbba58baa43d593d76019f27365143ec940a797341a3"
+      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.14/Auralis-v2.5.14.apk",
+      "sha256": "c7fe3c61318992eeb68f1944be39f80b18b4587eee02e728df96a51b56175759"
     }
   },
-  "fallbackUrl": "https://github.com/trandang2507/Auralis/releases/tag/v2.5.13"
+  "fallbackUrl": "https://github.com/trandang2507/Auralis/releases/tag/v2.5.14"
 }
