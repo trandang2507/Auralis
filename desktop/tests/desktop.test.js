@@ -1006,11 +1006,14 @@ test('Desktop Floating Glass MV Lyrics Card (glass_mv) renders full-screen cover
   assert.match(html, /id="cinemaGlassLyrics"/);
   assert.match(html, /id="cinemaGlassVizCanvas"/);
   assert.match(html, /id="cinemaGlassBar" class="cinema-glass-footer"/);
+  assert.match(html, /id="cinHideUiBtn"/);
 
   // Edge-to-edge full-screen MV (object-fit: cover, zero black bars) + crystal-clear sheer glass + flex-shrink: 0 lyrics
   assert.match(css, /\.cinema-overlay\[data-style='glass_mv'\]\s+\.cinema-bg\.cinema-video\s*\{[^}]*object-fit:\s*cover/);
   assert.match(css, /\.cinema-glass-lyrics-list\s+\.lyric-line\s*\{[^}]*flex-shrink:\s*0/);
   assert.match(css, /\.cinema-glass-lyrics-list\s+\.lyric-line\.near\s*\{[^}]*opacity:\s*0\.72/);
+  assert.match(css, /\.cinema-overlay\.chrome-hidden\s+\.cinema-glass-footer\s*\{[^}]*max-height:\s*0/);
+  assert.match(css, /\.cinema-overlay\.chrome-hidden\s+\.cinema-corner-br/);
   // Must NOT use contain: strict on glass lyrics flex child (causes 0px height collapse in Chromium)
   const glassListBlock = css.match(/\.cinema-glass-lyrics-list\s*\{[^}]*\}/)?.[0] || '';
   assert.equal(/contain:\s*strict/.test(glassListBlock), false, 'Must not put contain: strict on flex child .cinema-glass-lyrics-list');
@@ -1019,4 +1022,6 @@ test('Desktop Floating Glass MV Lyrics Card (glass_mv) renders full-screen cover
   assert.match(appJs, /const order = \['card', 'cinema', 'glass_mv'\]/);
   assert.match(appJs, /this\.el\.id === 'cinemaGlassLyrics' \? 0\.50 : 0\.43/);
   assert.match(appJs, /#cinemaGlassLyrics/);
+  assert.match(appJs, /function toggleCinemaChromeHidden\(/);
+  assert.match(appJs, /e\.key\.toLowerCase\(\)\s*===\s*'h'/);
 });

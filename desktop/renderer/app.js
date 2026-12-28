@@ -396,7 +396,6 @@
     const pStyle = ['card', 'cinema', 'glass_mv'].includes(s.playerStyle) ? s.playerStyle : 'cinema';
     const cinOverlay = $('#cinemaOverlay');
     cinOverlay.setAttribute('data-style', pStyle);
-    if (pStyle !== 'glass_mv') cinOverlay.classList.remove('chrome-hidden');
     const styleBtn = $('#cinemaStyleSwitch');
     if (styleBtn) {
       styleBtn.classList.toggle('active', pStyle !== 'card');
@@ -4224,18 +4223,41 @@
       });
     }
 
-    // 1-click on empty sharp 16:9 MV stage hides/shows controls while keeping the floating glass card visible
+    function toggleCinemaChromeHidden(showHint = false) {
+      const ov = $('#cinemaOverlay');
+      if (!ov || ov.classList.contains('hidden')) return;
+      $('#cinVolPopover')?.classList.add('hidden');
+      $('#cinVolWrap')?.classList.remove('popover-open');
+      const nowHidden = ov.classList.toggle('chrome-hidden');
+      if (nowHidden && showHint) {
+        showToast('Đã ẩn tất cả nút — nhấn H hoặc click nền để hiện lại');
+      }
+      if (ov.getAttribute('data-style') === 'glass_mv') {
+        setTimeout(() => {
+          if (!ov.classList.contains('hidden')) {
+            const cur = state.activeLyricIdx >= 0 ? state.activeLyricIdx : 0;
+            highlightLyricIndex(cur, { instant: false, forceResume: true });
+          }
+        }, 160);
+      }
+    }
+
+    if ($('#cinHideUiBtn')) {
+      $('#cinHideUiBtn').onclick = () => toggleCinemaChromeHidden(true);
+    }
+
+    // 1-click on empty Cinema/MV background hides/shows ALL buttons cleanly across all styles
     $('#cinemaOverlay').addEventListener('click', (e) => {
       const ov = $('#cinemaOverlay');
-      if (ov.getAttribute('data-style') !== 'glass_mv') return;
+      if (ov.classList.contains('hidden')) return;
       if (
         e.target.closest(
-          '.cinema-glass-card, .cinema-glass-bar, .cinema-corner-tl, .cinema-corner-tr, .cinema-corner-br, .cinema-right-stage, .cinema-left-deck'
+          '.cinema-glass-card, .cinema-glass-footer, .cinema-corner-tl, .cinema-corner-tr, .cinema-corner-br, .cinema-art-card, .cinema-inline-seek, .cinema-inline-transport, .cinema-right-stage, .cin-vol-popover'
         )
       ) {
         return;
       }
-      ov.classList.toggle('chrome-hidden');
+      toggleCinemaChromeHidden(false);
     });
 
     const artCard = $('#cinemaArtCard');
@@ -4355,6 +4377,10 @@
       } else if (e.key.toLowerCase() === 'f') {
         if ($('#cinemaOverlay').classList.contains('hidden')) openCinemaMode();
         else closeCinemaMode();
+      } else if (e.key.toLowerCase() === 'h') {
+        if (!$('#cinemaOverlay').classList.contains('hidden')) {
+          toggleCinemaChromeHidden(true);
+        }
       } else if (e.key.toLowerCase() === 'm') {
         $('#btnMute').click();
       } else if (e.key === 'ArrowRight') {
