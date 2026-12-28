@@ -1,14 +1,14 @@
 {
-  "latestVersion": "1.0.29",
-  "minSupportedVersion": "1.0.29",
+  "latestVersion": "1.0.30",
+  "minSupportedVersion": "1.0.30",
   "forceUpdateWhenOnline": false,
   "releaseTag": "v2.5.16",
-  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.16/Auralis-Desktop-v1.0.29-Setup.exe",
-  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.16/Auralis-Desktop-v1.0.29-Setup.exe",
-  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.16/Auralis-Desktop-v1.0.29-Portable.exe",
-  "sha256Setup": "3422a312d4315212b8e0ad31a5910820158f92c36e31d3f409b5a2f7483ed7f9",
-  "sha256Portable": "fb63506718573b379591905b99dc1647d9e94a2c4f8a405b8c2f8dcc6b0d5507",
-  "sizeBytesSetup": 98503806,
-  "sizeBytesPortable": 87180275,
-  "changelog": "- Nâng cấp độ nét MV bản PC lên chuẩn 2K QHD / 4K VP9 (video/webm, ví dụ 2160x1440 / 2560x1070 ~7.3 Mbps thay cho 1080p H.264 nén thấp bị mờ trước đây), hỗ trợ trọn vẹn cả MV tỉ lệ rộng 2.39:1 và 3:2.\r\n- Cập nhật StreamProxy hỗ trợ đúng MIME video/webm & video/mp4, khóa Apple Motion HLS ở mức chất lượng cao nhất ngay từ khung hình đầu, và chỉ tải 1 luồng video duy nhất cho khung hình đang hiển thị (bỏ tải trùng 3 luồng nền song song) giúp MV 2K/4K sắc nét và mượt hơn hẳn."
+  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.16/Auralis-Desktop-v1.0.30-Setup.exe",
+  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.16/Auralis-Desktop-v1.0.30-Setup.exe",
+  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.16/Auralis-Desktop-v1.0.30-Portable.exe",
+  "sha256Setup": "845442e511fe06e3c0b26d760c08b89f8012391eeedce9cd807419733a3d3960",
+  "sha256Portable": "89e9837e295419e5b193dea850512c0a88b8f2cd836f380a42c085d55d9e9648",
+  "sizeBytesSetup": 98504327,
+  "sizeBytesPortable": 87180940,
+  "changelog": "- Sửa dứt điểm lỗi ảnh bìa bài hát YouTube bị vỡ/mờ (như EM GHÉT CÔ ĐƠN): tự động nâng cấp mọi đường dẫn thumbnail nhỏ hqdefault?sqp (~400x225, 7 KB) lên bản HD maxresdefault 1280x720 (~83 KB, nét hơn gấp 11 lần, có fallback tự động sang sddefault nếu video không có maxres) cho cả tìm kiếm mới lẫn bài đã lưu trong lịch sử/playlist.\r\n- Xuất ảnh bìa sau khi cắt viền đen & watermark bằng định dạng PNG không nén mất dữ liệu (thay cho nén lại JPEG) và nâng ngưỡng lọc ảnh tĩnh TunesToTube lên 28 KB/s để tương thích cả luồng AV1/VP9."
 }
