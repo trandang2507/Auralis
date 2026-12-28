@@ -1,23 +1,23 @@
 {
-  "latestVersionCode": 265,
-  "latestVersionName": "2.5.15",
-  "minRequiredVersionCode": 265,
+  "latestVersionCode": 266,
+  "latestVersionName": "2.5.16",
+  "minRequiredVersionCode": 266,
   "forceUpdateWhenOnline": true,
-  "changelog": "• Sửa dứt điểm lỗi chữ đen khó nhìn trên Hero trang chủ ở Light Mode (thay lớp tối đè sau chữ bằng lớp chuyển trắng ngọc trai sáng mịn kèm viền sáng nhẹ, giữ ảnh bìa sắc nét ở trên và chữ nổi bật kể cả với bìa tối).\n• Tăng độ tương phản toàn diện Light Mode trên Now Playing, lời bài hát, hàng chờ, ô Speed Dial, viền/bóng Mini-Player & thanh điều hướng, đồng bộ màu icon thanh trạng thái theo từng tab.",
-  "apkUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.15/Auralis-v2.5.15.apk",
-  "sha256": "369f97a8949d15799437174343f1beccc498dcebdc9f1b3524bbc7d39aaaebec",
+  "changelog": "• Tắt hoàn toàn phát MV YouTube trên điện thoại: chỉ ưu tiên ảnh bìa động Apple Motion khi có sẵn và dùng ảnh bìa tĩnh độ nét cao nếu không có.\n• Đưa màn hình Lời bài hát về giao diện gọn sạch như phiên bản trước (gỡ lớp làm mờ video nền khi kéo xem lời và các nút bật/tắt mờ nền thừa, vẫn giữ chuyển nhanh Lời ↔ Phổ âm thanh).",
+  "apkUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.16/Auralis-v2.5.16.apk",
+  "sha256": "90f6ccd2b86ee1a417da4ea2b5d0b1ac4b7ee0e90e7ea431b69589c8c3a0ed0f",
   "sizeBytes": 18725997,
   "apk": {
     "originos": {
       "sizeBytes": 18725997,
-      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.15/Auralis-v2.5.15.apk",
-      "sha256": "369f97a8949d15799437174343f1beccc498dcebdc9f1b3524bbc7d39aaaebec"
+      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.16/Auralis-v2.5.16.apk",
+      "sha256": "90f6ccd2b86ee1a417da4ea2b5d0b1ac4b7ee0e90e7ea431b69589c8c3a0ed0f"
     },
     "standard": {
       "sizeBytes": 18725997,
-      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.15/Auralis-v2.5.15.apk",
-      "sha256": "369f97a8949d15799437174343f1beccc498dcebdc9f1b3524bbc7d39aaaebec"
+      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.16/Auralis-v2.5.16.apk",
+      "sha256": "90f6ccd2b86ee1a417da4ea2b5d0b1ac4b7ee0e90e7ea431b69589c8c3a0ed0f"
     }
   },
-  "fallbackUrl": "https://github.com/trandang2507/Auralis/releases/tag/v2.5.15"
+  "fallbackUrl": "https://github.com/trandang2507/Auralis/releases/tag/v2.5.16"
 }
