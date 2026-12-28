@@ -103,7 +103,7 @@ fun AuralisRoot(
     hasAudioPermission: Boolean,
     initialLibrarySubTab: Int = 0,
     onRequestAudioPermission: () -> Unit,
-    onThemeChanged: (Boolean) -> Unit
+    onThemeChanged: (isDark: Boolean, lightStatusIcons: Boolean) -> Unit
 ) {
     val prefs by viewModel.preferences.collectAsState()
     val playback by viewModel.playbackState.collectAsState()
@@ -221,7 +221,12 @@ fun AuralisRoot(
         dynamicPrimarySeed = dynamicSeed
     ) {
         val ext = LocalAuralisColors.current
-        LaunchedEffect(ext.isDark) { onThemeChanged(ext.isDark) }
+        val useLightStatusIcons = ext.isDark ||
+            (prefs.onboardingCompleted && !isPlayerExpanded && selectedTab == MainTab.HOME && homeSections.isNotEmpty()) ||
+            (isPlayerExpanded && playback.currentTrack != null && prefs.lyricStyle == com.auralis.music.data.model.LyricStyle.GLASS_MV_CARD)
+        LaunchedEffect(ext.isDark, useLightStatusIcons) {
+            onThemeChanged(ext.isDark, useLightStatusIcons)
+        }
 
         if (!prefs.isLoaded) {
             Box(

@@ -19,6 +19,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.view.WindowInsetsControllerCompat
 import com.auralis.music.ui.AuralisRoot
 import com.auralis.music.ui.AuralisViewModel
 import com.auralis.music.ui.MainTab
@@ -70,9 +71,9 @@ class MainActivity : ComponentActivity() {
                     }
                     audioPermissionLauncher.launch(perm)
                 },
-                onThemeChanged = { isDark ->
+                onThemeChanged = { isDark, lightStatusIcons ->
                     enableEdgeToEdge(
-                        statusBarStyle = if (isDark) {
+                        statusBarStyle = if (lightStatusIcons) {
                             SystemBarStyle.dark(Color.TRANSPARENT)
                         } else {
                             SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
@@ -83,6 +84,10 @@ class MainActivity : ComponentActivity() {
                             SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
                         }
                     )
+                    WindowInsetsControllerCompat(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = !lightStatusIcons
+                        isAppearanceLightNavigationBars = !isDark
+                    }
                 }
             )
         }

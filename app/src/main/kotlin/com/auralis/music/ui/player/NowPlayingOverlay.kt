@@ -558,11 +558,11 @@ fun FullNowPlayingScreen(
         label = "favBounce"
     )
 
-    val pillFill = if (ext.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.09f)
-    val pillActiveFill = if (ext.isDark) Color.White.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.18f)
-    val peekCardBg = if (ext.isDark) Color(0xFF141418).copy(alpha = 0.72f) else Color(0xFFFFFFFF).copy(alpha = 0.72f)
-    val peekCardBorder = if (ext.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.10f)
-    val queueSheetBg = if (ext.isDark) Color(0xFF0E0E13).copy(alpha = 0.88f) else Color(0xFFF6F6FA).copy(alpha = 0.92f)
+    val pillFill = if (ext.isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.11f)
+    val pillActiveFill = if (ext.isDark) Color.White.copy(alpha = 0.28f) else Color.Black.copy(alpha = 0.20f)
+    val peekCardBg = if (ext.isDark) Color(0xFF141418).copy(alpha = 0.72f) else Color(0xFFFFFFFF).copy(alpha = 0.88f)
+    val peekCardBorder = if (ext.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.14f)
+    val queueSheetBg = if (ext.isDark) Color(0xFF0E0E13).copy(alpha = 0.88f) else Color(0xFFF6F6FA).copy(alpha = 0.96f)
 
     val nextTrack = remember(state.queue, state.currentIndex) {
         if (state.queue.isEmpty()) null else state.queue.getOrNull(state.currentIndex + 1)
@@ -1157,17 +1157,31 @@ fun FullNowPlayingScreen(
                                 drawContent()
                                 if (artEdgeSolid < 0.99f) {
                                     // True bottom alpha dissolve at t=0 -> smoothly solidifies into crisp rounded card as t rises!
-                                    val midA = lerpFloat(0.42f, 1f, artEdgeSolid)
-                                    val endA = artEdgeSolid
-                                    drawRect(
-                                        brush = Brush.verticalGradient(
-                                            0.00f to Color.Black,
-                                            0.58f to Color.Black,
-                                            0.82f to Color.Black.copy(alpha = midA),
-                                            1.00f to Color.Black.copy(alpha = endA)
-                                        ),
-                                        blendMode = BlendMode.DstIn
-                                    )
+                                    // In Light Mode dissolve higher so dark covers never bleed behind dark title & [♡][^] pills.
+                                    if (ext.isDark) {
+                                        val midA = lerpFloat(0.42f, 1f, artEdgeSolid)
+                                        drawRect(
+                                            brush = Brush.verticalGradient(
+                                                0.00f to Color.Black,
+                                                0.58f to Color.Black,
+                                                0.82f to Color.Black.copy(alpha = midA),
+                                                1.00f to Color.Black.copy(alpha = artEdgeSolid)
+                                            ),
+                                            blendMode = BlendMode.DstIn
+                                        )
+                                    } else {
+                                        val midA = lerpFloat(0.18f, 1f, artEdgeSolid)
+                                        drawRect(
+                                            brush = Brush.verticalGradient(
+                                                0.00f to Color.Black,
+                                                0.48f to Color.Black,
+                                                0.72f to Color.Black.copy(alpha = midA),
+                                                0.88f to Color.Black.copy(alpha = artEdgeSolid),
+                                                1.00f to Color.Black.copy(alpha = artEdgeSolid)
+                                            ),
+                                            blendMode = BlendMode.DstIn
+                                        )
+                                    }
                                 }
                             }
                     ) { (artUrl, artTrackId) ->
@@ -1729,7 +1743,11 @@ fun FullNowPlayingScreen(
                             scaleY = sc
                         }
                         .clip(RoundedCornerShape(topStart = queueCorner, topEnd = queueCorner))
-                        .background(queueSheetBg.copy(alpha = queueSheetBg.alpha * (1f - qEase * 0.45f)))
+                        .background(
+                            queueSheetBg.copy(
+                                alpha = queueSheetBg.alpha * (1f - qEase * (if (ext.isDark) 0.45f else 0.12f))
+                            )
+                        )
                         .navigationBarsPadding()
                         .padding(horizontal = 24.dp)
                         .padding(bottom = statusBarTop + 34.dp)
@@ -3258,6 +3276,7 @@ private fun SyncedLyricLineItem(
     val localDensity = LocalDensity.current
     val staggerMs = if (isCurrent) 0 else (distance.coerceAtMost(4) * 26)
 
+    val isPorcelainInk = !ext.isDark && !compactGlassMode && textTintOverride == null
     val alphaState = animateFloatAsState(
         targetValue = when {
             isCurrent -> 1.0f
@@ -3266,7 +3285,12 @@ private fun SyncedLyricLineItem(
                 2 -> 0.28f
                 else -> 0.12f
             }
-            !lyricDistanceBlur -> 0.56f
+            !lyricDistanceBlur -> if (isPorcelainInk) 0.66f else 0.56f
+            isPorcelainInk -> when (distance) {
+                1 -> 0.54f
+                2 -> 0.36f
+                else -> 0.24f
+            }
             distance == 1 -> 0.42f
             distance == 2 -> 0.26f
             else -> 0.15f

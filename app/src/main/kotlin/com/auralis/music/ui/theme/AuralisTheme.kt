@@ -102,25 +102,25 @@ private fun darkExtendedColors() = AuralisExtendedColors(
 
 private fun lightExtendedColors() = AuralisExtendedColors(
     isDark = false,
-    glassFillStart = Color(0xE6FFFFFF),
-    glassFillEnd = Color(0xCCFAFAFD),
-    glassBorderTop = Color(0x18000000),
-    glassBorderBottom = Color(0x10000000),
-    chromeFill = Color(0xD9FFFFFF),     // Pure porcelain frosted glass @ 85%
-    chromeHairline = Color(0x14000000), // Subtle 2px hairline @ 8%
+    glassFillStart = Color(0xEEFFFFFF),
+    glassFillEnd = Color(0xD9FAFAFD),
+    glassBorderTop = Color(0x22000000),
+    glassBorderBottom = Color(0x14000000),
+    chromeFill = Color(0xE8FFFFFF),     // Pure porcelain frosted glass @ 91%
+    chromeHairline = Color(0x1F000000), // Crisp 12% hairline border on Porcelain Light
     cardSurface = Color(0xFFFFFFFF),
-    chipFill = Color(0x0D000000),
+    chipFill = Color(0x12000000),
     chipSelectedBg = Color(0xFF111114),
     chipSelectedFg = Color(0xFFFFFFFF),
-    subtleText = Color(0xFF6B6B76),
+    subtleText = Color(0xFF525260),
     accentCyan = AuroraCyanDark,
     accentViolet = AuroraVioletDeep,
     accentRose = Color(0xFFE11D5A),
-    playerScrimTop = Color(0x99F7F7FA),
-    playerScrimMid = Color(0x73F6F6FA),
-    playerScrimBottom = Color(0xE6F4F4F8),
+    playerScrimTop = Color(0xCCF7F7FA),
+    playerScrimMid = Color(0xC7F5F5F9),
+    playerScrimBottom = Color(0xF5F4F4F8),
     playerOnSurface = Color(0xFF0E0E12),
-    playerOnSurfaceSubtle = Color(0xFF555562)
+    playerOnSurfaceSubtle = Color(0xFF42424F)
 )
 
 val AuralisTypography = Typography(

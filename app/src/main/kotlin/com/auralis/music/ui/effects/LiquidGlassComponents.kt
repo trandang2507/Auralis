@@ -150,7 +150,7 @@ fun AuralisAmbientBlurBackdrop(
                                 scaleX = driftScale
                                 scaleY = driftScale
                                 rotationZ = 4.5f * cos(phase * 0.5f)
-                                alpha = if (ext.isDark) 0.72f else 0.34f
+                                alpha = if (ext.isDark) 0.72f else 0.24f
                             }
                     )
                 }
@@ -318,8 +318,8 @@ fun LiquidGlassSurface(
                     Modifier.shadow(
                         elevation = elevation,
                         shape = shape,
-                        ambientColor = Color.Black.copy(alpha = if (ext.isDark) 0.35f else 0.08f),
-                        spotColor = Color.Black.copy(alpha = if (ext.isDark) 0.45f else 0.12f)
+                        ambientColor = Color.Black.copy(alpha = if (ext.isDark) 0.35f else 0.12f),
+                        spotColor = Color.Black.copy(alpha = if (ext.isDark) 0.45f else 0.18f)
                     )
                 } else Modifier
             )

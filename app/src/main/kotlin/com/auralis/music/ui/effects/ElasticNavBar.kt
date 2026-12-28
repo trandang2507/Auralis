@@ -97,7 +97,7 @@ fun ElasticFloatingNavBar(
         pill.glideTo(selectedIndex.toFloat())
     }
 
-    val pillColor = if (ext.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
+    val pillColor = if (ext.isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.10f)
 
     LiquidGlassSurface(
         shape = RoundedCornerShape(50),
@@ -198,7 +198,7 @@ fun ElasticFloatingNavBar(
                     label = "navItemScale"
                 )
                 val litAlpha by animateFloatAsState(
-                    targetValue = if (selected) 1f else 0.56f,
+                    targetValue = if (selected) 1f else if (ext.isDark) 0.56f else 0.64f,
                     animationSpec = tween(200),
                     label = "navItemAlpha"
                 )

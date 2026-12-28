@@ -55,9 +55,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -685,8 +687,9 @@ fun SpeedDialSquareTile(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            0.40f to Color.Transparent,
-                            1f to Color.Black.copy(alpha = 0.86f)
+                            0.34f to Color.Transparent,
+                            0.68f to Color.Black.copy(alpha = 0.58f),
+                            1.00f to Color.Black.copy(alpha = 0.92f)
                         )
                     )
             )
@@ -708,7 +711,12 @@ fun SpeedDialSquareTile(
                     fontSize = 12.sp,
                     lineHeight = 14.sp,
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.02).em
+                    letterSpacing = (-0.02).em,
+                    shadow = Shadow(
+                        color = Color.Black.copy(alpha = 0.72f),
+                        offset = Offset(0f, 1f),
+                        blurRadius = 6f
+                    )
                 ),
                 color = Color.White,
                 maxLines = 2,

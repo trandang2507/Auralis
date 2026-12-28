@@ -51,9 +51,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -434,8 +436,8 @@ private fun HomeTopActionRow(
     onToggleTheme: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val pillBg = if (onHero) Color.Black.copy(alpha = 0.34f)
-    else if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.06f)
+    val pillBg = if (onHero) Color.Black.copy(alpha = if (isDark) 0.36f else 0.44f)
+    else if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.08f)
     val iconTint = if (onHero) Color.White else MaterialTheme.colorScheme.onBackground
 
     Row(
@@ -556,20 +558,42 @@ private fun EditorialHeroHeader(
         )
     )
 
-    val topScrimBrush = remember {
+    val topScrimBrush = remember(isDark) {
         Brush.verticalGradient(
-            0f to Color.Black.copy(alpha = 0.62f),
+            0f to Color.Black.copy(alpha = if (isDark) 0.62f else 0.56f),
+            0.65f to Color.Black.copy(alpha = if (isDark) 0.24f else 0.20f),
             1f to Color.Transparent
         )
     }
     val bottomDissolveBrush = remember(bg, isDark) {
-        Brush.verticalGradient(
-            0.28f to Color.Transparent,
-            0.66f to Color.Black.copy(alpha = if (isDark) 0.56f else 0.42f),
-            0.86f to bg.copy(alpha = 0.90f),
-            0.96f to bg,
-            1.00f to bg
-        )
+        if (isDark) {
+            Brush.verticalGradient(
+                0.28f to Color.Transparent,
+                0.62f to Color.Black.copy(alpha = 0.58f),
+                0.86f to bg.copy(alpha = 0.90f),
+                0.96f to bg,
+                1.00f to bg
+            )
+        } else {
+            // Porcelain Light dissolve: never paint a dark band behind dark ink!
+            // Starts lifting smoothly into pure luminous Pearl right behind the greeting & title
+            // while keeping the upper 40% album artwork vivid and untouched.
+            Brush.verticalGradient(
+                0.18f to Color.Transparent,
+                0.38f to bg.copy(alpha = 0.42f),
+                0.50f to bg.copy(alpha = 0.84f),
+                0.64f to bg.copy(alpha = 0.96f),
+                0.78f to bg,
+                1.00f to bg
+            )
+        }
+    }
+    val heroTextHalo = remember(bg, isDark) {
+        if (isDark) {
+            Shadow(color = Color.Black.copy(alpha = 0.45f), offset = Offset(0f, 1.5f), blurRadius = 8f)
+        } else {
+            Shadow(color = bg.copy(alpha = 0.92f), offset = Offset(0f, 1f), blurRadius = 10f)
+        }
     }
 
     Box(
@@ -657,9 +681,10 @@ private fun EditorialHeroHeader(
                         text = greeting.uppercase(),
                         style = MaterialTheme.typography.labelSmall.copy(
                             letterSpacing = 0.09.em,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            shadow = heroTextHalo
                         ),
-                        color = if (isDark) Color.White.copy(alpha = 0.72f) else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.72f)
+                        color = if (isDark) Color.White.copy(alpha = 0.78f) else Color(0xFF1A1A22).copy(alpha = 0.86f)
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -667,9 +692,10 @@ private fun EditorialHeroHeader(
                         style = MaterialTheme.typography.headlineMedium.copy(
                             fontSize = 26.sp,
                             lineHeight = 30.sp,
-                            fontWeight = FontWeight.ExtraBold
+                            fontWeight = FontWeight.ExtraBold,
+                            shadow = heroTextHalo
                         ),
-                        color = if (isDark) Color.White else MaterialTheme.colorScheme.onBackground,
+                        color = if (isDark) Color.White else Color(0xFF0A0A0F),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -681,8 +707,12 @@ private fun EditorialHeroHeader(
                     }
                     Text(
                         text = heroSubtitle,
-                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                        color = if (isDark) Color.White.copy(alpha = 0.74f) else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.70f),
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            shadow = heroTextHalo
+                        ),
+                        color = if (isDark) Color.White.copy(alpha = 0.78f) else Color(0xFF343442),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -744,7 +774,7 @@ private fun EditorialHeroHeader(
                             .clip(CircleShape)
                             .background(
                                 (if (isDark) Color.White else Color(0xFF111114))
-                                    .copy(alpha = if (active) 0.92f else 0.28f)
+                                    .copy(alpha = if (active) 0.94f else if (isDark) 0.28f else 0.34f)
                             )
                     )
                 }
