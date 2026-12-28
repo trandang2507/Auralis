@@ -1947,8 +1947,13 @@ html[data-theme='light'] .eq-canvas-wrap { background: rgba(15, 22, 42, 0.05); }
 /* Transition & Player Style Visual Cards */
 .visual-choice-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
+}
+@media (max-width: 860px) {
+  .visual-choice-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .visual-choice {
   min-width: 0;
@@ -2548,6 +2553,373 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
 }
 .cinema-overlay[data-style='cinema'] .cinema-bg.cinema-video.ready {
   opacity: 1;
+}
+
+/* Sharp Un-Cropped 16:9 Floating Glass MV Mode (data-style="glass_mv") */
+.cinema-overlay[data-style='glass_mv'] {
+  background: #000000;
+}
+.cinema-overlay[data-style='glass_mv'] .cinema-bg.cinema-video {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: none;
+  opacity: 0;
+  transition: opacity 0.45s ease;
+}
+.cinema-overlay[data-style='glass_mv'] .cinema-bg.cinema-video.ready {
+  opacity: 1;
+}
+.cinema-overlay[data-style='glass_mv'].has-mv-ready .cinema-bg-base,
+.cinema-overlay[data-style='glass_mv'].has-mv-ready .cinema-bg-drift,
+.cinema-overlay[data-style='glass_mv'].has-mv-ready .cinema-fluid-mesh,
+.cinema-overlay[data-style='glass_mv'].has-mv-ready .cinema-vignette {
+  opacity: 0;
+  transition: opacity 0.45s ease;
+}
+.cinema-overlay[data-style='glass_mv'] .cinema-left-deck {
+  display: none;
+}
+.cinema-overlay[data-style='glass_mv'] .cinema-stage-grid {
+  pointer-events: none;
+  grid-template-columns: 1fr;
+  justify-items: end;
+  padding: 0 84px 0 24px;
+}
+.cinema-overlay[data-style='glass_mv'] .cinema-right-stage {
+  display: none;
+}
+.cinema-overlay[data-style='glass_mv'][data-right-mode='queue'] .cinema-right-stage {
+  display: flex;
+  pointer-events: auto;
+  width: min(400px, 36vw);
+  height: min(72vh, 580px);
+  padding: 20px 18px 14px;
+  border-radius: 24px;
+  background: rgba(14, 16, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(26px) saturate(1.3);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.52);
+}
+.cinema-overlay[data-style='glass_mv'][data-right-mode='queue'] .cinema-queue-stage {
+  height: 100%;
+}
+
+/* Floating Draggable Translucent Frosted Liquid-Glass 3-Line Lyrics Card */
+.cinema-glass-card {
+  display: none;
+  position: absolute;
+  left: clamp(28px, 4.8vw, 76px);
+  top: 50%;
+  transform: translate3d(0, -50%, 0);
+  width: clamp(336px, 31vw, 436px);
+  height: 256px;
+  z-index: 9;
+  flex-direction: column;
+  border-radius: 24px;
+  overflow: hidden;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.28) 0%,
+    rgba(255, 255, 255, 0.14) 52%,
+    rgba(255, 255, 255, 0.22) 100%
+  );
+  backdrop-filter: blur(18px) saturate(1.35);
+  -webkit-backdrop-filter: blur(18px) saturate(1.35);
+  border: 1px solid rgba(255, 255, 255, 0.56);
+  box-shadow:
+    0 24px 58px rgba(0, 0, 0, 0.44),
+    0 8px 22px rgba(0, 0, 0, 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 0.62);
+  transition: box-shadow 0.26s ease, border-color 0.26s ease;
+  -webkit-app-region: no-drag;
+}
+.cinema-overlay[data-style='glass_mv'] .cinema-glass-card {
+  display: flex;
+}
+.cinema-glass-card.is-custom-pos {
+  transform: none;
+}
+.cinema-glass-card.is-dragging {
+  box-shadow:
+    0 34px 76px rgba(0, 0, 0, 0.58),
+    0 12px 28px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.78);
+  border-color: rgba(255, 255, 255, 0.76);
+  user-select: none;
+}
+.cinema-glass-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px 6px;
+  cursor: grab;
+  flex-shrink: 0;
+  user-select: none;
+}
+.cinema-glass-card.is-dragging .cinema-glass-header {
+  cursor: grabbing;
+}
+.cinema-glass-art {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.52);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.36);
+}
+.cinema-glass-meta {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.cinema-glass-meta strong {
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.22;
+  color: #ffffff;
+  text-shadow: 0 1.5px 10px rgba(0, 0, 0, 0.78);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cinema-glass-meta span {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: rgba(255, 255, 255, 0.90);
+  text-shadow: 0 1.5px 10px rgba(0, 0, 0, 0.76);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cinema-glass-grip {
+  width: 16px;
+  height: 16px;
+  color: rgba(255, 255, 255, 0.62);
+  flex-shrink: 0;
+  filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.6));
+}
+.cinema-glass-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  padding: 2px 14px 8px;
+  display: flex;
+  flex-direction: column;
+}
+.cinema-glass-lyrics-list {
+  position: relative;
+  height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 74px 6px 78px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: center;
+  contain: strict;
+  overscroll-behavior: contain;
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 9%, #000 91%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 9%, #000 91%, transparent 100%);
+}
+.cinema-glass-lyrics-list::-webkit-scrollbar {
+  display: none;
+}
+.cinema-glass-lyrics-list .lyric-line {
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  font-size: clamp(16px, calc(18.5px * var(--lyric-scale)), 21.5px);
+  line-height: 1.28;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  text-align: center;
+  text-shadow:
+    0 2px 12px rgba(0, 0, 0, 0.82),
+    0 0 3px rgba(0, 0, 0, 0.60);
+  opacity: 0.30;
+  transform-origin: center center;
+  transform: translate3d(0, 3px, 0) scale(0.84);
+  cursor: pointer;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  padding: 1px 4px;
+  transition:
+    transform 0.56s var(--spring),
+    opacity 0.46s var(--ease-fluid),
+    filter 0.46s var(--ease-fluid);
+}
+.cinema-glass-lyrics-list .lyric-line.past {
+  transform: translate3d(0, -3px, 0) scale(0.86);
+}
+.cinema-glass-lyrics-list .lyric-line.near {
+  opacity: 0.68;
+  transform: translate3d(0, 2px, 0) scale(0.87);
+}
+.cinema-glass-lyrics-list .lyric-line.past.near {
+  opacity: 0.64;
+  transform: translate3d(0, -2px, 0) scale(0.87);
+}
+.cinema-glass-lyrics-list .lyric-line.blur-near {
+  opacity: 0.68;
+  filter: blur(0.45px);
+}
+.cinema-glass-lyrics-list .lyric-line.blur-mid {
+  opacity: 0.30;
+  filter: blur(1.0px);
+  transform: scale(0.82);
+}
+.cinema-glass-lyrics-list .lyric-line.blur-far,
+.cinema-glass-lyrics-list .lyric-line.blur-deep {
+  opacity: 0.14;
+  filter: blur(1.4px);
+  transform: scale(0.80);
+}
+.cinema-glass-lyrics-list .lyric-line:hover {
+  opacity: 0.95 !important;
+  filter: none !important;
+}
+.cinema-glass-lyrics-list .lyric-line.active {
+  opacity: 1;
+  filter: none;
+  color: #ffffff;
+  transform: translate3d(0, 0, 0) scale(1);
+  text-shadow:
+    0 2px 14px rgba(0, 0, 0, 0.88),
+    0 0 4px rgba(0, 0, 0, 0.68);
+}
+.cinema-glass-lyrics-list .lyric-line.plain-glass-line {
+  opacity: 0.92;
+  filter: none;
+  transform: none;
+  cursor: default;
+  -webkit-line-clamp: 3;
+}
+.cinema-glass-viz-stage {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 6px;
+}
+.cinema-glass-viz-stage canvas {
+  width: 100%;
+  height: 118px;
+  display: block;
+}
+.cinema-glass-viz-caption {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.86);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.78);
+}
+
+/* Compact Floating Bottom Transport Pill in Glass MV Mode */
+.cinema-glass-bar {
+  display: none;
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 11;
+  align-items: center;
+  gap: 12px;
+  width: min(520px, calc(100vw - 180px));
+  padding: 8px 16px;
+  border-radius: 99px;
+  background: rgba(14, 16, 22, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(22px) saturate(1.25);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.44);
+  transition: opacity 0.28s ease, transform 0.3s var(--spring);
+  -webkit-app-region: no-drag;
+}
+.cinema-overlay[data-style='glass_mv'] .cinema-glass-bar {
+  display: flex;
+}
+.cinema-glass-bar-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.cin-glass-btn,
+.cin-glass-play {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.92);
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 0.18s ease, transform 0.18s var(--spring);
+}
+.cin-glass-play {
+  width: 36px;
+  height: 36px;
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+.cin-glass-btn:hover,
+.cin-glass-play:hover {
+  background: rgba(255, 255, 255, 0.24);
+  transform: scale(1.06);
+}
+.cinema-glass-bar .time-mono {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.82);
+  flex-shrink: 0;
+  min-width: 34px;
+  text-align: center;
+}
+.cinema-glass-seek-wrap {
+  position: relative;
+  flex: 1;
+  height: 22px;
+  display: flex;
+  align-items: center;
+}
+.cinema-glass-seek-wrap canvas {
+  width: 100%;
+  height: 22px;
+  display: block;
+  pointer-events: none;
+}
+.cinema-glass-seek-wrap input[type='range'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+  margin: 0;
+}
+
+/* 1-Click Immersive Chrome Hide in Glass MV Mode (card remains visible & draggable!) */
+.cinema-overlay[data-style='glass_mv'].chrome-hidden .cinema-corner-tl,
+.cinema-overlay[data-style='glass_mv'].chrome-hidden .cinema-corner-tr,
+.cinema-overlay[data-style='glass_mv'].chrome-hidden .cinema-corner-br,
+.cinema-overlay[data-style='glass_mv'].chrome-hidden .cinema-glass-bar {
+  opacity: 0;
+  pointer-events: none;
+}
+.cinema-corner-tl,
+.cinema-corner-tr,
+.cinema-corner-br {
+  transition: opacity 0.28s ease;
 }
 .cinema-fluid-mesh {
   position: absolute;

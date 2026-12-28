@@ -995,3 +995,23 @@ test('Static TunesToTube video rejection and YouTube black-border + watermark au
   assert.match(appJs, /function detectYouTubeLetterboxCrop\(/);
   assert.match(appJs, /cleanedArtCache/);
 });
+
+test('Desktop Floating Glass MV Lyrics Card (glass_mv) renders sharp 16:9 MV + centered 3-line lyrics + drag', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'styles.css'), 'utf8');
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
+
+  assert.match(html, /id="cinemaGlassCard"/);
+  assert.match(html, /id="cinemaGlassHeader"/);
+  assert.match(html, /id="cinemaGlassLyrics"/);
+  assert.match(html, /id="cinemaGlassVizCanvas"/);
+  assert.match(html, /id="cinemaGlassBar"/);
+
+  assert.match(css, /\.cinema-overlay\[data-style='glass_mv'\]\s+\.cinema-bg\.cinema-video\s*\{[^}]*object-fit:\s*contain/);
+  assert.match(css, /\.cinema-glass-lyrics-list\s+\.lyric-line\.blur-near\s*\{[^}]*opacity:\s*0\.68/);
+
+  assert.match(appJs, /data-pstyle="glass_mv"/);
+  assert.match(appJs, /const order = \['card', 'cinema', 'glass_mv'\]/);
+  assert.match(appJs, /this\.el\.id === 'cinemaGlassLyrics' \? 0\.50 : 0\.43/);
+  assert.match(appJs, /#cinemaGlassLyrics/);
+});

@@ -89,9 +89,10 @@
       if (!instant && performance.now() < this.userPauseUntil) return;
 
       const maxScroll = Math.max(0, this.el.scrollHeight - ch);
+      const focalRatio = this.el.id === 'cinemaGlassLyrics' ? 0.50 : 0.43;
       const desired = Math.max(
         0,
-        Math.min(maxScroll, node.offsetTop - ch * 0.43 + node.offsetHeight * 0.5)
+        Math.min(maxScroll, node.offsetTop - ch * focalRatio + node.offsetHeight * 0.5)
       );
 
       if (instant || !state.store?.settings?.motionSprings) {
@@ -392,12 +393,24 @@
     $('#ambientBackdrop').classList.toggle('off', !s.ambientBackdrop);
     setLeftRailCollapsed(Boolean(s.leftSidebarCollapsed), false);
     setRightPanelCollapsed(Boolean(s.rightPanelCollapsed), false);
-    $('#cinemaOverlay').setAttribute('data-style', s.playerStyle === 'card' ? 'card' : 'cinema');
+    const pStyle = ['card', 'cinema', 'glass_mv'].includes(s.playerStyle) ? s.playerStyle : 'cinema';
+    const cinOverlay = $('#cinemaOverlay');
+    cinOverlay.setAttribute('data-style', pStyle);
+    if (pStyle !== 'glass_mv') cinOverlay.classList.remove('chrome-hidden');
     const styleBtn = $('#cinemaStyleSwitch');
     if (styleBtn) {
-      styleBtn.classList.toggle('active', s.playerStyle === 'cinema');
+      styleBtn.classList.toggle('active', pStyle !== 'card');
       const lbl = $('#cinStyleLabel');
-      if (lbl) lbl.textContent = s.playerStyle === 'cinema' ? 'Nền MV' : 'Thẻ nổi';
+      if (lbl) {
+        lbl.textContent = pStyle === 'glass_mv' ? 'Kính nổi MV' : pStyle === 'cinema' ? 'Nền MV' : 'Thẻ nổi';
+      }
+    }
+    if (pStyle === 'glass_mv' && !cinOverlay.classList.contains('hidden')) {
+      requestAnimationFrame(() => {
+        if (state.activeLyricIdx >= 0) {
+          highlightLyricIndex(state.activeLyricIdx, { instant: true, forceResume: true });
+        }
+      });
     }
     $('#dockEqBadge').classList.toggle('active', Boolean(s.eqEnabled));
 
@@ -508,6 +521,7 @@
     $('#cinemaBgDrift').src = artUrl;
     $('#cinemaCardPoster').src = artUrl;
     $('#cinemaFloorReflect').src = artUrl;
+    if ($('#cinemaGlassArt')) $('#cinemaGlassArt').src = artUrl;
   }
 
   function extractDominantRgb(artworkUrl, trackId = null) {
@@ -617,6 +631,9 @@
     videoEl._mvOffsetMs = 0;
     videoEl._lastSyncSeekMs = 0;
     videoEl.classList.remove('ready');
+    if (videoEl.id === 'cinemaBgVideo') {
+      $('#cinemaOverlay')?.classList.remove('has-mv-ready');
+    }
     videoEl.pause();
     videoEl.removeAttribute('src');
     videoEl.load();
@@ -692,6 +709,9 @@
         }
         videoEl.classList.add('ready');
         videoEl.play().catch(() => {});
+      }
+      if (videoEl.id === 'cinemaBgVideo') {
+        $('#cinemaOverlay')?.classList.add('has-mv-ready');
       }
     };
 
@@ -1006,6 +1026,8 @@
 
     $('#cinemaTitle').textContent = track.title;
     $('#cinemaArtist').textContent = track.album ? `${track.artist} — ${track.album}` : track.artist;
+    if ($('#cinemaGlassTitle')) $('#cinemaGlassTitle').textContent = track.title;
+    if ($('#cinemaGlassArtist')) $('#cinemaGlassArtist').textContent = track.artist;
 
     extractDominantRgb(track.artworkUrl, track.id);
     updateHeartButtons();
@@ -1083,15 +1105,19 @@
       : '<path d="M8 5.5v13l11-6.5z" fill="currentColor"/>';
     $('#playGlyph').innerHTML = glyph;
     $('#cinPlayGlyph').innerHTML = glyph;
+    if ($('#cinGlassPlayGlyph')) $('#cinGlassPlayGlyph').innerHTML = glyph;
 
     $('#timeCurrent').textContent = fmtTime(snap.positionMs);
     $('#timeTotal').textContent = fmtTime(snap.durationMs);
     $('#cinCur').textContent = fmtTime(snap.positionMs);
     $('#cinTot').textContent = fmtTime(snap.durationMs);
+    if ($('#cinGlassCur')) $('#cinGlassCur').textContent = fmtTime(snap.positionMs);
+    if ($('#cinGlassTot')) $('#cinGlassTot').textContent = fmtTime(snap.durationMs);
 
     const ratio = snap.durationMs > 0 ? Math.min(1, snap.positionMs / snap.durationMs) : 0;
     $('#seekRange').value = String(Math.round(ratio * 1000));
     $('#cinSeek').value = String(Math.round(ratio * 1000));
+    if ($('#cinGlassSeek')) $('#cinGlassSeek').value = String(Math.round(ratio * 1000));
 
     // Sync active lyric line with user time offset
     syncActiveLyricAt(snap.positionMs, Boolean(snap.primed));
@@ -1141,7 +1167,7 @@
   }
 
   function renderLyrics() {
-    const containers = [$('#stageLyricsList'), $('#cinemaLyrics')];
+    const containers = [$('#stageLyricsList'), $('#cinemaLyrics'), $('#cinemaGlassLyrics')];
     const s = state.store.settings;
 
     containers.forEach((el) => {
@@ -1165,12 +1191,13 @@
           });
         });
       } else if (state.lyrics.plainLyrics) {
+        const plainCls = el.id === 'cinemaGlassLyrics' ? 'lyric-line plain-glass-line' : 'lyric-line';
         el.innerHTML = state.lyrics.plainLyrics
           .split(/\r?\n/)
           .filter(Boolean)
-          .map((t) => `<div class="lyric-line" style="opacity:0.8;cursor:default">${escapeHtml(t)}</div>`)
+          .map((t) => `<div class="${plainCls}" style="opacity:0.86;cursor:default">${escapeHtml(t)}</div>`)
           .join('');
-      } else if (el.id === 'cinemaLyrics') {
+      } else if (el.id === 'cinemaLyrics' || el.id === 'cinemaGlassLyrics') {
         el.innerHTML = '';
       } else {
         el.innerHTML = `<div class="empty-state">Chưa có lời bài hát cho bản nhạc này.</div>`;
@@ -1197,7 +1224,7 @@
     const useGlow = Boolean(state.store.settings.lyricGlow);
     const useSprings = Boolean(state.store.settings.motionSprings);
 
-    [$('#stageLyricsList'), $('#cinemaLyrics')].forEach((container) => {
+    [$('#stageLyricsList'), $('#cinemaLyrics'), $('#cinemaGlassLyrics')].forEach((container) => {
       if (!container) return;
       const nodes = container.querySelectorAll('.lyric-line');
       if (!nodes.length) return;
@@ -1217,6 +1244,7 @@
 
         node.classList.toggle('active', isActive);
         node.classList.toggle('past', i < activeIdx);
+        node.classList.toggle('near', dist === 1 || (activeIdx < 0 && i <= 1));
         node.classList.toggle('glow', isActive && useGlow);
 
         // Continuous progressive depth blur across ALL distant lines (never leave lines at dist >= 6 sharp!)
@@ -2790,6 +2818,19 @@
               <strong>Tràn viền Điện ảnh</strong>
               <span>Video MV / Apple Motion phủ toàn màn hình</span>
             </button>
+            <button class="visual-choice ${s.playerStyle === 'glass_mv' ? 'active' : ''}" data-pstyle="glass_mv">
+              <div class="visual-choice-preview" style="background:#050608;position:relative;padding:6px 0;">
+                <div style="width:100%;height:78%;background:linear-gradient(120deg, rgba(var(--accent-r),var(--accent-g),var(--accent-b),.55), rgba(30,42,58,.75));position:relative;display:flex;align-items:center;padding-left:10px;">
+                  <div style="width:54%;height:76%;border-radius:7px;background:rgba(255,255,255,.24);border:1px solid rgba(255,255,255,.58);backdrop-filter:blur(6px);padding:4px 5px;display:flex;flex-direction:column;justify-content:center;gap:2px;">
+                    <div style="width:65%;height:2.5px;border-radius:2px;background:rgba(255,255,255,.5);margin:0 auto;"></div>
+                    <div style="width:88%;height:3.5px;border-radius:2px;background:#fff;margin:0 auto;"></div>
+                    <div style="width:65%;height:2.5px;border-radius:2px;background:rgba(255,255,255,.5);margin:0 auto;"></div>
+                  </div>
+                </div>
+              </div>
+              <strong>Kính nổi MV</strong>
+              <span>MV 16:9 sắc nét + thẻ kính mờ kéo thả 3 câu lời</span>
+            </button>
           </div>
         </div>
 
@@ -2823,6 +2864,9 @@
           applyVisualSettings();
           scheduleSave({ settings: s });
           renderSettingsTab('now-playing');
+          if (s.playerStyle === 'glass_mv') {
+            showToast('Đã chọn Kính nổi MV — nhấn F hoặc bấm ảnh bìa để xem toàn màn hình');
+          }
         };
       });
       $('#setLyricBlur').onchange = (e) => { s.lyricDistanceBlur = e.target.checked; scheduleSave({ settings: s }); highlightLyricIndex(state.activeLyricIdx); };
@@ -3462,8 +3506,11 @@
     const artCard = $('#cinemaArtCard');
     const halo = $('#cinemaBassHalo');
     const cinWave = $('#cinWaveCanvas');
+    const cinGlassWave = $('#cinGlassWaveCanvas');
     const vizStage = $('#cinemaVizStage');
     const vizCanvas = $('#cinemaVizCanvas');
+    const glassVizStage = $('#cinemaGlassVizStage');
+    const glassVizCanvas = $('#cinemaGlassVizCanvas');
 
     let prevTs = performance.now();
 
@@ -3566,10 +3613,12 @@
 
       // 4. Breakthrough Cinema Living Spectrum Seekbar, Smoothed Bass Halo, Liquid 3D Tilt & Mirror Spectrum
       if (cinemaOpen) {
-        // 4a. Inline Cinema Audio-Reactive Frequency Bar Seekbar
-        if (cinWave) {
-          const { w: cw, h: ch, dpr: cdpr } = syncCanvasSize(cinWave);
-          const cctx = cinWave.getContext('2d');
+        // 4a. Inline Cinema Audio-Reactive Frequency Bar Seekbar (Card/Cinema + Floating Glass MV bar)
+        const isGlassMv = cinemaOverlay.getAttribute('data-style') === 'glass_mv';
+        const activeCinWave = isGlassMv ? cinGlassWave : cinWave;
+        if (activeCinWave) {
+          const { w: cw, h: ch, dpr: cdpr } = syncCanvasSize(activeCinWave);
+          const cctx = activeCinWave.getContext('2d');
           cctx.setTransform(cdpr, 0, 0, cdpr, 0, 0);
           drawAudioSpectrumSeekbar(cctx, {
             w: cw,
@@ -3583,10 +3632,10 @@
             activeColor: '#ffffff',
             trackColor: 'rgba(255,255,255,0.24)',
             thumbColor: '#ffffff',
-            barW: 3.0,
-            gap: 2.5,
+            barW: isGlassMv ? 2.6 : 3.0,
+            gap: isGlassMv ? 2.2 : 2.5,
             padX: 5,
-            thumbRadius: 4.8
+            thumbRadius: isGlassMv ? 4.4 : 4.8
           });
         }
 
@@ -3618,28 +3667,35 @@
           }
         }
 
-        // 4d. Liquid-Smoothed Mirror-Wave Acoustic Spectrum
-        if (vizCanvas && vizStage && !vizStage.classList.contains('hidden')) {
-          const { w: vw, h: vh, dpr: vdpr } = syncCanvasSize(vizCanvas);
-          const vctx = vizCanvas.getContext('2d');
+        // 4d. Liquid-Smoothed Mirror-Wave Acoustic Spectrum (Right Stage OR Compact Floating Glass Card)
+        const activeVizCanvas =
+          isGlassMv && glassVizCanvas && glassVizStage && !glassVizStage.classList.contains('hidden')
+            ? glassVizCanvas
+            : !isGlassMv && vizCanvas && vizStage && !vizStage.classList.contains('hidden')
+              ? vizCanvas
+              : null;
+        if (activeVizCanvas) {
+          const { w: vw, h: vh, dpr: vdpr } = syncCanvasSize(activeVizCanvas);
+          const vctx = activeVizCanvas.getContext('2d');
           vctx.setTransform(vdpr, 0, 0, vdpr, 0, 0);
           vctx.clearRect(0, 0, vw, vh);
-          const vBins = engine ? engine.getSpectrumBins(44) : new Array(44).fill(0);
+          const barCount = isGlassMv ? 28 : 44;
+          const vBins = engine ? engine.getSpectrumBins(barCount) : new Array(barCount).fill(0);
           const step = vw / vBins.length;
           const midY = vh / 2;
           for (let idx = 0; idx < vBins.length; idx++) {
             const idleWave = 0.08 + 0.06 * Math.sin(state.wavePhase * 0.5 + idx * 0.35);
             const target = snap.isPlaying ? Math.max(0.05, vBins[idx] || 0) : idleWave;
-            const prev = smoothState.vizBins[idx];
+            const prev = smoothState.vizBins[idx] || 0;
             const mag = prev + (target - prev) * (target > prev ? attack : release);
             smoothState.vizBins[idx] = mag;
-            const halfH = Math.max(4, mag * (vh * 0.44));
-            const x = idx * step + 3;
-            const wBar = Math.max(4, step - 6);
+            const halfH = Math.max(3.5, mag * (vh * 0.44));
+            const x = idx * step + (isGlassMv ? 2.5 : 3);
+            const wBar = Math.max(3, step - (isGlassMv ? 5 : 6));
             const g = vctx.createLinearGradient(0, midY - halfH, 0, midY + halfH);
-            g.addColorStop(0, 'rgba(255,255,255,0.92)');
+            g.addColorStop(0, 'rgba(255,255,255,0.94)');
             g.addColorStop(0.5, accent);
-            g.addColorStop(1, 'rgba(255,255,255,0.22)');
+            g.addColorStop(1, 'rgba(255,255,255,0.24)');
             vctx.fillStyle = g;
             vctx.beginPath();
             vctx.roundRect(x, midY - halfH, wBar, halfH * 2, 99);
@@ -3665,6 +3721,10 @@
     $('#cinemaLyrics').classList.toggle('hidden', effectiveMode !== 'lyrics');
     $('#cinemaVizStage').classList.toggle('hidden', effectiveMode !== 'viz');
     $('#cinemaQueueStage').classList.toggle('hidden', effectiveMode !== 'queue');
+    // Inside Floating Glass MV Card: show 3-line lyrics (or auto/manual spectrum visualizer)
+    const glassShowViz = effectiveMode === 'viz' || (!hasLyrics && effectiveMode === 'queue');
+    $('#cinemaGlassLyrics')?.classList.toggle('hidden', glassShowViz);
+    $('#cinemaGlassVizStage')?.classList.toggle('hidden', !glassShowViz);
 
     $('#cinModeLyricsBtn')?.classList.toggle('active', state.cinemaRightMode === 'lyrics');
     $('#cinModeVizBtn')?.classList.toggle('active', state.cinemaRightMode === 'viz');
@@ -3693,6 +3753,9 @@
           : activeTrack.artist;
         extractDominantRgb(activeTrack.artworkUrl, activeTrack.id);
       }
+      if ($('#cinemaGlassArt')) $('#cinemaGlassArt').src = art;
+      if ($('#cinemaGlassTitle')) $('#cinemaGlassTitle').textContent = activeTrack.title;
+      if ($('#cinemaGlassArtist')) $('#cinemaGlassArtist').textContent = activeTrack.artist;
       if (engine) syncPlaybackUI(engine.getSnapshot());
     }
     const overlay = $('#cinemaOverlay');
@@ -3700,7 +3763,7 @@
       clearTimeout(cinemaCloseTimer);
       cinemaCloseTimer = null;
     }
-    overlay.classList.remove('hidden', 'is-closing');
+    overlay.classList.remove('hidden', 'is-closing', 'chrome-hidden');
     syncCinemaRightPanel();
     requestAnimationFrame(() => {
       overlay.classList.add('is-open');
@@ -4030,6 +4093,16 @@
         persistSessionSnapshot(false);
       }
     };
+    if ($('#cinGlassSeek')) {
+      $('#cinGlassSeek').oninput = (e) => {
+        const snap = engine.getSnapshot();
+        if (snap.durationMs > 0) {
+          engine.seekToSec((Number(e.target.value) / 1000) * (snap.durationMs / 1000));
+          syncAllActiveMvVideos(true);
+          persistSessionSnapshot(false);
+        }
+      };
+    }
 
     $('#volumeSlider').oninput = (e) => {
       const v = Number(e.target.value) / 100;
@@ -4062,6 +4135,9 @@
     $('#cinPlay').onclick = () => engine.togglePlay();
     $('#cinPrev').onclick = playPrev;
     $('#cinNext').onclick = () => playNext(false);
+    if ($('#cinGlassPlay')) $('#cinGlassPlay').onclick = () => engine.togglePlay();
+    if ($('#cinGlassPrev')) $('#cinGlassPrev').onclick = playPrev;
+    if ($('#cinGlassNext')) $('#cinGlassNext').onclick = () => playNext(false);
     $('#cinShuffle').onclick = () => $('#btnShuffle').click();
     $('#cinRepeat').onclick = () => $('#btnRepeat').click();
     $('#cinHeartBtn').onclick = () => toggleFavorite(engine.currentTrack);
@@ -4084,11 +4160,79 @@
     };
     $('#cinemaStyleSwitch').onclick = () => {
       const s = state.store.settings;
-      s.playerStyle = s.playerStyle === 'cinema' ? 'card' : 'cinema';
+      const order = ['card', 'cinema', 'glass_mv'];
+      const curIdx = order.indexOf(s.playerStyle);
+      s.playerStyle = order[(curIdx + 1) % order.length];
       applyVisualSettings();
       scheduleSave({ settings: s });
-      showToast(s.playerStyle === 'cinema' ? 'Chế độ nền MV tràn viền' : 'Chế độ Thẻ nổi Studio');
+      const toastMsg =
+        s.playerStyle === 'glass_mv'
+          ? 'Chế độ Kính nổi MV (kéo thả thẻ lời 3 câu)'
+          : s.playerStyle === 'cinema'
+            ? 'Chế độ nền MV tràn viền'
+            : 'Chế độ Thẻ nổi Studio';
+      showToast(toastMsg);
     };
+
+    // Draggable Floating Liquid-Glass MV Lyrics Card (drag header to reposition, double-click to reset)
+    const glassCard = $('#cinemaGlassCard');
+    const glassHeader = $('#cinemaGlassHeader');
+    if (glassCard && glassHeader) {
+      let dragState = null;
+      glassHeader.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        const rect = glassCard.getBoundingClientRect();
+        dragState = {
+          pointerId: e.pointerId,
+          offsetX: e.clientX - rect.left,
+          offsetY: e.clientY - rect.top,
+          width: rect.width,
+          height: rect.height
+        };
+        glassCard.classList.add('is-custom-pos', 'is-dragging');
+        glassCard.style.left = `${rect.left}px`;
+        glassCard.style.top = `${rect.top}px`;
+        try { glassHeader.setPointerCapture(e.pointerId); } catch {}
+      });
+      glassHeader.addEventListener('pointermove', (e) => {
+        if (!dragState || e.pointerId !== dragState.pointerId) return;
+        const minX = 16;
+        const maxX = Math.max(minX, window.innerWidth - dragState.width - 16);
+        const minY = 52;
+        const maxY = Math.max(minY, window.innerHeight - dragState.height - 86);
+        const nx = Math.max(minX, Math.min(maxX, e.clientX - dragState.offsetX));
+        const ny = Math.max(minY, Math.min(maxY, e.clientY - dragState.offsetY));
+        glassCard.style.left = `${nx}px`;
+        glassCard.style.top = `${ny}px`;
+      });
+      const finishGlassDrag = (e) => {
+        if (!dragState || e.pointerId !== dragState.pointerId) return;
+        glassCard.classList.remove('is-dragging');
+        try { glassHeader.releasePointerCapture(e.pointerId); } catch {}
+        dragState = null;
+      };
+      glassHeader.addEventListener('pointerup', finishGlassDrag);
+      glassHeader.addEventListener('pointercancel', finishGlassDrag);
+      glassHeader.addEventListener('dblclick', () => {
+        glassCard.classList.remove('is-custom-pos', 'is-dragging');
+        glassCard.style.left = '';
+        glassCard.style.top = '';
+      });
+    }
+
+    // 1-click on empty sharp 16:9 MV stage hides/shows controls while keeping the floating glass card visible
+    $('#cinemaOverlay').addEventListener('click', (e) => {
+      const ov = $('#cinemaOverlay');
+      if (ov.getAttribute('data-style') !== 'glass_mv') return;
+      if (
+        e.target.closest(
+          '.cinema-glass-card, .cinema-glass-bar, .cinema-corner-tl, .cinema-corner-tr, .cinema-corner-br, .cinema-right-stage, .cinema-left-deck'
+        )
+      ) {
+        return;
+      }
+      ov.classList.toggle('chrome-hidden');
+    });
 
     const artCard = $('#cinemaArtCard');
     if (artCard) {
