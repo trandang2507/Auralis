@@ -1,23 +1,23 @@
 {
-  "latestVersionCode": 260,
-  "latestVersionName": "2.5.10",
-  "minRequiredVersionCode": 260,
+  "latestVersionCode": 261,
+  "latestVersionName": "2.5.11",
+  "minRequiredVersionCode": 261,
   "forceUpdateWhenOnline": true,
-  "changelog": "• Bỏ hoàn toàn cụm 3 chấm (• • •) tự hiện dưới các câu hát dài trong màn hình Lời bài hát và thanh Mini-Player, không còn hiện tượng nhảy bố cục khi câu hát kéo dài.\n• Thay toàn bộ cơ chế cuộn mặc định sang cuộn lò xo tới hạn mượt như Apple Music (animateScrollBy với damping 0.94, stiffness 128), tự nhường tay khi người dùng chủ động vuốt xem trước lời.\n• Tách toàn bộ hiệu ứng alpha, thu phóng, sóng nâng, nghiêng 3D và làm mờ chiều sâu (Android 12+ RenderEffect BlurEffect) vào GPU graphicsLayer 0-recomposition với độ trễ sóng tự nhiên theo khoảng cách dòng, chuyển câu hát mượt 120fps không khựng.",
-  "apkUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.10/Auralis-v2.5.10.apk",
-  "sha256": "cfde4a403a4b4915c36dd1df8f2c020601019c9aed4146cedea82e3e082df6d9",
-  "sizeBytes": 18693229,
+  "changelog": "• Thêm lựa chọn hiển thị mới \"Kính nổi MV\" (chọn trong Cài đặt → Phong cách sân khấu Lời bài hát hoặc chạm nút ^ ngay trong Trình phát → Kiểu lời).\n• Giữ nguyên tỷ lệ rạp 16:9 của MV gốc trên nền OLED đen (không cắt khung hình, chuyển mượt liền mạch từ màn bìa sang màn lời bằng cùng 1 luồng phát không bị tải lại).\n• Khung kính mờ Liquid-Glass nổi trên MV gồm ảnh bìa nhỏ, tên bài hát, nghệ sĩ và lời đồng bộ nhiều câu cuộn lò xo 120fps mượt mà (có thể kéo thả khung tự do khắp màn hình, chạm đúp thanh tiêu đề khung để đưa về vị trí chuẩn).\n• Chạm 1 lần vào vùng MV để ẩn/hiện toàn bộ nút điều khiển cho chế độ xem MV thuần khiết, tương thích tốt cả Dark Mode lẫn Light Mode.",
+  "apkUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.11/Auralis-v2.5.11.apk",
+  "sha256": "d5e13ce511ea80f0c1939f383bc54c721fce4e8c17a376fe677d60bb3000e25e",
+  "sizeBytes": 18709613,
   "apk": {
     "originos": {
-      "sizeBytes": 18693229,
-      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.10/Auralis-v2.5.10.apk",
-      "sha256": "cfde4a403a4b4915c36dd1df8f2c020601019c9aed4146cedea82e3e082df6d9"
+      "sizeBytes": 18709613,
+      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.11/Auralis-v2.5.11.apk",
+      "sha256": "d5e13ce511ea80f0c1939f383bc54c721fce4e8c17a376fe677d60bb3000e25e"
     },
     "standard": {
-      "sizeBytes": 18693229,
-      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.10/Auralis-v2.5.10.apk",
-      "sha256": "cfde4a403a4b4915c36dd1df8f2c020601019c9aed4146cedea82e3e082df6d9"
+      "sizeBytes": 18709613,
+      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.11/Auralis-v2.5.11.apk",
+      "sha256": "d5e13ce511ea80f0c1939f383bc54c721fce4e8c17a376fe677d60bb3000e25e"
     }
   },
-  "fallbackUrl": "https://github.com/trandang2507/Auralis/releases/tag/v2.5.10"
+  "fallbackUrl": "https://github.com/trandang2507/Auralis/releases/tag/v2.5.11"
 }
