@@ -2212,8 +2212,9 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
 /* Synced Lyrics (Right Panel & Cinema — GPU Composited + Spring Scrolled) */
 .lyrics-scroll {
   flex: 1;
+  overflow-x: hidden;
   overflow-y: auto;
-  padding: 36% 6px 46%;
+  padding: 36% 12px 46% 6px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -2223,16 +2224,20 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
   -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 12%, #000 86%, transparent 100%);
 }
 .lyric-line {
-  font-size: calc(15px * var(--lyric-scale));
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  font-size: calc(15.5px * var(--lyric-scale));
   line-height: 1.48;
   font-weight: 600;
   color: var(--ink-secondary);
   opacity: 0.34;
   cursor: pointer;
-  padding: 3px 4px;
+  padding: 3px 6px;
   border-radius: 8px;
   transform-origin: left center;
-  transform: translate3d(0, 4px, 0) scale(0.975);
+  transform: translate3d(0, 4px, 0) scale(0.945);
   will-change: transform, opacity;
   contain: layout style;
   transition:
@@ -2244,7 +2249,7 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
 }
 .lyric-line.past {
   opacity: 0.24;
-  transform: translate3d(0, -3px, 0) scale(0.968);
+  transform: translate3d(0, -3px, 0) scale(0.935);
 }
 .lyric-line:hover {
   opacity: 0.88 !important;
@@ -2255,11 +2260,12 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
 .lyric-line.blur-near { filter: blur(0.8px); opacity: 0.44; }
 .lyric-line.blur-mid { filter: blur(1.5px); opacity: 0.30; }
 .lyric-line.blur-far { filter: blur(2.1px); opacity: 0.22; }
+.lyric-line.blur-deep { filter: blur(2.6px); opacity: 0.16; }
 .lyric-line.active {
   color: var(--ink-primary);
   opacity: 1;
   filter: none;
-  transform: translate3d(0, 0, 0) scale(1.035);
+  transform: translate3d(0, 0, 0) scale(1);
 }
 .lyric-line.active.glow {
   text-shadow: 0 0 22px var(--accent-glow);
@@ -2840,28 +2846,34 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
 }
 .cinema-lyrics-list {
   height: 100%;
+  overflow-x: hidden;
   overflow-y: auto;
   scrollbar-width: none;
-  padding: 34vh 10px 44vh;
+  padding: 34vh 28px 44vh 14px;
   display: flex;
   flex-direction: column;
   gap: 28px;
   contain: strict;
   overscroll-behavior: contain;
-  mask-image: linear-gradient(to bottom, transparent 0%, #000 17%, #000 83%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 17%, #000 83%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 14%, #000 86%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 14%, #000 86%, transparent 100%);
   animation: paneGlideIn 0.38s var(--spring);
 }
 .cinema-lyrics-list::-webkit-scrollbar { display: none; }
 .cinema-lyrics-list .lyric-line {
-  font-size: calc(35px * var(--lyric-scale));
-  line-height: 1.24;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  padding: 4px 2px;
+  font-size: calc(36.5px * var(--lyric-scale));
+  line-height: 1.26;
   font-weight: 700;
   letter-spacing: -0.03em;
   color: rgba(255, 255, 255, 0.92);
   opacity: 0.30;
   transform-origin: left center;
-  transform: translate3d(0, 7px, 0) scale(0.968);
+  transform: translate3d(0, 7px, 0) scale(0.935);
   will-change: transform, opacity;
   contain: layout style;
   transition:
@@ -2873,7 +2885,7 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
 }
 .cinema-lyrics-list .lyric-line.past {
   opacity: 0.22;
-  transform: translate3d(0, -5px, 0) scale(0.958);
+  transform: translate3d(0, -5px, 0) scale(0.925);
 }
 .cinema-lyrics-list .lyric-line.blur-near {
   filter: blur(1.0px);
@@ -2885,7 +2897,11 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
 }
 .cinema-lyrics-list .lyric-line.blur-far {
   filter: blur(2.6px);
-  opacity: 0.20;
+  opacity: 0.21;
+}
+.cinema-lyrics-list .lyric-line.blur-deep {
+  filter: blur(3.2px);
+  opacity: 0.16;
 }
 .cinema-lyrics-list .lyric-line:hover {
   filter: none !important;
@@ -2896,7 +2912,7 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
   opacity: 1;
   filter: none;
   color: #ffffff;
-  transform: translate3d(0, 0, 0) scale(1.04);
+  transform: translate3d(0, 0, 0) scale(1);
 }
 .cinema-lyrics-list .lyric-line.active.glow {
   text-shadow:

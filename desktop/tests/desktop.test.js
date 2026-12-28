@@ -967,3 +967,22 @@ test('Instant Home cold-start architecture: zero /search calls on Home/NewReleas
   assert.match(mainJs, /storeData\.homeCache\s*=/, 'main.js must persist homeCache to disk');
   assert.match(appJs, /state\.store\?\.homeCache\?\.sections/, 'app.js must hydrate cached Home immediately at 0ms');
 });
+
+test('Cinema & Stage lyrics blur all distant lines (dist >= 4) and never clip active line horizontally', () => {
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'styles.css'), 'utf8');
+
+  // Never drop depth blur for distant visible lines (no dist <= 5 cutoff)
+  assert.equal(/dist\s*>=\s*3\s*&&\s*dist\s*<=\s*5/.test(appJs), false, 'Must not strip blur at dist >= 6');
+  assert.match(appJs, /classList\.toggle\(\s*'blur-deep'\s*,\s*useBlur\s*&&\s*dist\s*>=\s*4\s*\)/);
+  assert.match(css, /\.cinema-lyrics-list\s+\.lyric-line\.blur-deep\s*\{[^}]*filter:\s*blur\(/);
+  assert.match(css, /\.lyric-line\.blur-deep\s*\{[^}]*filter:\s*blur\(/);
+
+  // Active lyric lines must stay at scale(1) (never > 1.0) so wrapped long lines never clip on the right edge
+  const activeBlocks = css.match(/\.lyric-line\.active\s*\{[^}]*\}/g) || [];
+  assert.ok(activeBlocks.length >= 2, 'Expected both stage and cinema .lyric-line.active blocks');
+  for (const blk of activeBlocks) {
+    assert.match(blk, /scale\(1\)/, `Active lyric line must use scale(1) to prevent clipping: ${blk}`);
+    assert.equal(/scale\(1\.[0-9]/.test(blk), false, `Active lyric line must not upscale > 1.0: ${blk}`);
+  }
+});

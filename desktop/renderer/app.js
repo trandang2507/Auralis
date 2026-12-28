@@ -1070,9 +1070,9 @@
         const dist = Math.abs(delta);
         const isActive = i === activeIdx;
 
-        // Apple-Music wave ripple delay only on nearby visible lines
-        if (!instant && useSprings && dist <= 5) {
-          const delayMs = isActive ? 0 : delta > 0 ? Math.min(165, delta * 34) : Math.min(110, dist * 24);
+        // Apple-Music wave ripple delay across all visible nearby lines
+        if (!instant && useSprings && dist <= 8) {
+          const delayMs = isActive ? 0 : delta > 0 ? Math.min(220, delta * 30) : Math.min(130, dist * 24);
           node.style.transitionDelay = `${delayMs}ms`;
         } else {
           node.style.transitionDelay = '0ms';
@@ -1082,10 +1082,11 @@
         node.classList.toggle('past', i < activeIdx);
         node.classList.toggle('glow', isActive && useGlow);
 
-        // Viewport-culled depth blur: never force GPU blur on off-screen lines (|dist| > 5)
+        // Continuous progressive depth blur across ALL distant lines (never leave lines at dist >= 6 sharp!)
         node.classList.toggle('blur-near', useBlur && dist === 1);
         node.classList.toggle('blur-mid', useBlur && dist === 2);
-        node.classList.toggle('blur-far', useBlur && dist >= 3 && dist <= 5);
+        node.classList.toggle('blur-far', useBlur && dist === 3);
+        node.classList.toggle('blur-deep', useBlur && dist >= 4);
       }
 
       const activeNode = nodes[activeIdx];
