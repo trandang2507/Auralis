@@ -1,14 +1,14 @@
 {
-  "latestVersion": "1.0.25",
-  "minSupportedVersion": "1.0.25",
+  "latestVersion": "1.0.26",
+  "minSupportedVersion": "1.0.26",
   "forceUpdateWhenOnline": false,
   "releaseTag": "v2.5.15",
-  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.15/Auralis-Desktop-v1.0.25-Setup.exe",
-  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.15/Auralis-Desktop-v1.0.25-Setup.exe",
-  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.15/Auralis-Desktop-v1.0.25-Portable.exe",
-  "sha256Setup": "5d0a0e124d9490532f5347b41fa3a32f265038055b0c25985ca68a10c5372d67",
-  "sha256Portable": "fc61792501bb26b35f692d11fd79aec791315fe1f4d0c1782c822e3d02b8d792",
-  "sizeBytesSetup": 98499235,
-  "sizeBytesPortable": 87185006,
-  "changelog": "• Tự động nhận diện và cắt sạch khung viền đen + dòng chữ watermark \"uploaded in HD @ TunesToTube.com\" bám trên ảnh bìa YouTube (chế độ Rạp phim, Thanh bên và Dock phát nhạc).\r\n• Chặn video ảnh tĩnh bitrate thấp (dưới 160 kbps / TunesToTube) giả làm MV động và ưu tiên chất lượng MV Full HD 1080p bitrate cao nhất."
+  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.15/Auralis-Desktop-v1.0.26-Setup.exe",
+  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.15/Auralis-Desktop-v1.0.26-Setup.exe",
+  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.15/Auralis-Desktop-v1.0.26-Portable.exe",
+  "sha256Setup": "7dff62916060337cc1e126fe845bfa04b0902c411509ffd726054eeeb296f15b",
+  "sha256Portable": "71f5ea7eab490a9f75249d6a48cadef71b8fb7e55693d98e2b97f12b54c49589",
+  "sizeBytesSetup": 98502066,
+  "sizeBytesPortable": 87181001,
+  "changelog": "- Thêm chế độ Kính nổi MV (glass_mv) đồng bộ 1:1 với bản Android: phát MV 16:9 sắc nét toàn màn hình trên nền đen OLED không bị cắt khung.\r\n- Thẻ kính mờ trong suốt kéo thả tự do (nhấp đúp tiêu đề để đặt lại vị trí) hiển thị đồng thời 3 câu lời (Câu trước · Câu đang hát · Câu sau) căn giữa mượt bằng vật lý lò xo, tự chuyển sang phổ sóng âm khi bài chưa có lời.\r\n- Chọn trực tiếp trong Cài đặt -> Không gian Đang phát -> Kính nổi MV hoặc chuyển nhanh bằng nút màn hình ở cụm công cụ góc dưới phải khi mở toàn màn hình (phím F), nhấn vào nền MV để ẩn/hiện thanh điều khiển."
 }
