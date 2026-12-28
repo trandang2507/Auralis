@@ -1,14 +1,14 @@
 {
-  "latestVersion": "1.0.23",
-  "minSupportedVersion": "1.0.23",
+  "latestVersion": "1.0.24",
+  "minSupportedVersion": "1.0.24",
   "forceUpdateWhenOnline": false,
   "releaseTag": "v2.5.11",
-  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.11/Auralis-Desktop-v1.0.23-Setup.exe",
-  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.11/Auralis-Desktop-v1.0.23-Setup.exe",
-  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.11/Auralis-Desktop-v1.0.23-Portable.exe",
-  "sha256Setup": "50c05ba30d75a3f27bc4f742de10a7b92114d8d17e971ab93dcb69f609237f44",
-  "sha256Portable": "c7b9c726e37405cb826e5520d16f89a3d15a4b4851b4fb63a61904066b8b95da",
-  "sizeBytesSetup": 98497751,
-  "sizeBytesPortable": 87167064,
-  "changelog": "• Tăng tốc mở app gấp 16 lần (từ ~19 giây xuống ~1.1 giây tải lạnh, và hiện ngay 0 ms từ lần mở thứ 2 trở đi nhờ bộ nhớ đệm đĩa homeCache stale-while-revalidate).\r\n• Loại bỏ hoàn toàn 35–45 request /search bắn đồng loạt khi mở Trang chủ & Nhạc mới (chuyển 100% sang luồng /browse siêu nhanh FEmusic_home + FEmusic_explore + playlist Nhạc mới và gộp phiên visitorData duy nhất), chấm dứt tình trạng YouTube bóp tốc độ IP.\r\n• Bổ sung luồng dự phòng tự động GET youtube.com/results (ytInitialData) trong 3.5 giây khi POST /youtubei/v1/search bị nghẽn và đồng bộ 1:1 với Android v2.5.8."
+  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.11/Auralis-Desktop-v1.0.24-Setup.exe",
+  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.11/Auralis-Desktop-v1.0.24-Setup.exe",
+  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.11/Auralis-Desktop-v1.0.24-Portable.exe",
+  "sha256Setup": "8c9d0a17aef6cd85a888484e993135d238aa13b0435347727eff2b5ad058b472",
+  "sha256Portable": "963d7f3443da6940401803ebd4fab1b8657d0462412b4b39dc209cd77a80277a",
+  "sizeBytesSetup": 98497577,
+  "sizeBytesPortable": 87168133,
+  "changelog": "• Sửa triệt để lỗi mấy dòng lời ở phía dưới (từ dòng thứ 6 trở đi) bị mất làm mờ trên chế độ Rạp phim (bổ sung lớp làm mờ sâu blur-deep cho toàn bộ dòng xa dist >= 4).\r\n• Khóa câu lời đang hát (.lyric-line.active) ở đúng scale(1) và mở rộng vùng đệm ngang kèm overflow-wrap để các câu dài không bao giờ bị cắt chữ ở mép phải hay mép dưới."
 }
