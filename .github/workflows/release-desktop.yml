@@ -49,12 +49,17 @@ jobs:
         run: |
           $pkg = Get-Content package.json -Raw | ConvertFrom-Json
           $ver = $pkg.version
-          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $srcTag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
           $manifest = Get-Content ..\desktop-version.json -Raw | ConvertFrom-Json
-          git fetch origin "refs/tags/${tag}:refs/tags/${tag}" --force 2>$null
-          $tagType = (git cat-file -t "refs/tags/$tag" 2>$null | Out-String).Trim()
-          $tagNotes = if ($tagType -eq "tag") { (git for-each-ref "refs/tags/$tag" --format="%(contents)" | Out-String).Trim() } else { "" }
-          $notes = if ($tagNotes.Length -gt 5) { $tagNotes } else { $manifest.changelog -replace '\\n', "`n" }
+          $androidManifest = Get-Content ..\version.json -Raw | ConvertFrom-Json
+          $androidVer = $androidManifest.latestVersionName
+          $androidNotes = ($androidManifest.changelog -replace '\\n', "`n").Trim()
+          $unifiedTag = "v$androidVer"
+
+          git fetch origin "refs/tags/${srcTag}:refs/tags/${srcTag}" --force 2>$null
+          $tagType = (git cat-file -t "refs/tags/$srcTag" 2>$null | Out-String).Trim()
+          $tagNotes = if ($tagType -eq "tag") { (git for-each-ref "refs/tags/$srcTag" --format="%(contents)" | Out-String).Trim() } else { "" }
+          $desktopNotes = if ($tagNotes.Length -gt 5) { $tagNotes } else { ($manifest.changelog -replace '\\n', "`n").Trim() }
 
           $setupFile = Get-Item "dist\Auralis-Desktop-v$ver-Setup.exe"
           $portFile  = Get-Item "dist\Auralis-Desktop-v$ver-Portable.exe"
@@ -62,33 +67,76 @@ jobs:
           $shaPort   = (Get-FileHash $portFile.FullName  -Algorithm SHA256).Hash.ToLower()
 
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "android_version=$androidVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "target_tag=$unifiedTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "sha_setup=$shaSetup" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "sha_port=$shaPort" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "size_setup=$($setupFile.Length)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "size_port=$($portFile.Length)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          $notesPath = [System.IO.Path]::GetFullPath((Join-Path (Get-Location) "..\release-notes-desktop.md"))
-          [System.IO.File]::WriteAllText($notesPath, $notes, (New-Object System.Text.UTF8Encoding($false)))
 
-      - name: Publish GitHub Release with Windows .exe assets
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          name: Auralis Desktop v${{ steps.meta.outputs.version }} (Windows x64)
-          body_path: release-notes-desktop.md
-          draft: false
-          prerelease: false
-          make_latest: false
-          files: |
-            desktop/dist/Auralis-Desktop-v*-Setup.exe
-            desktop/dist/Auralis-Desktop-v*-Portable.exe
+          $desktopNotesPath = [System.IO.Path]::GetFullPath((Join-Path (Get-Location) "..\release-notes-desktop.md"))
+          [System.IO.File]::WriteAllText($desktopNotesPath, $desktopNotes, (New-Object System.Text.UTF8Encoding($false)))
+
+          $unifiedLines = @(
+            'Tải trực tiếp cả bản **Android (.apk)** và **Windows (.exe)** ngay tại mục **Assets** bên dưới:',
+            '',
+            "- **Android (Universal APK):** ``Auralis-v$androidVer.apk`` (v$androidVer)",
+            "- **Windows (Bộ cài chuẩn — khuyến nghị):** ``Auralis-Desktop-v$ver-Setup.exe`` (v$ver)",
+            "- **Windows (Bản chạy ngay không cần cài):** ``Auralis-Desktop-v$ver-Portable.exe`` (v$ver)",
+            '',
+            '---',
+            '',
+            "### Android v$androidVer",
+            $androidNotes,
+            '',
+            "### Windows Desktop v$ver",
+            $desktopNotes
+          )
+          $unifiedBody = $unifiedLines -join "`n"
+          $unifiedNotesPath = [System.IO.Path]::GetFullPath((Join-Path (Get-Location) "..\release-notes-unified.md"))
+          [System.IO.File]::WriteAllText($unifiedNotesPath, $unifiedBody, (New-Object System.Text.UTF8Encoding($false)))
+
+      - name: Attach Windows .exe assets directly into Unified Latest Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $targetTag = "${{ steps.meta.outputs.target_tag }}"
+          $ver = "${{ steps.meta.outputs.version }}"
+          $androidVer = "${{ steps.meta.outputs.android_version }}"
+          $setupName = "Auralis-Desktop-v$ver-Setup.exe"
+          $portName  = "Auralis-Desktop-v$ver-Portable.exe"
+          $setupPath = "dist\$setupName"
+          $portPath  = "dist\$portName"
+
+          # Check if unified Android release exists; if so, replace old Windows .exe assets & keep APK intact
+          $relJson = gh release view $targetTag --json assets 2>$null
+          if ($LASTEXITCODE -eq 0 -and $relJson) {
+            $rel = $relJson | ConvertFrom-Json
+            foreach ($asset in $rel.assets) {
+              if ($asset.name -like 'Auralis-Desktop-v*.exe' -and $asset.name -ne $setupName -and $asset.name -ne $portName) {
+                gh release delete-asset $targetTag $asset.name --yes
+              }
+            }
+            gh release upload $targetTag $setupPath $portPath --clobber
+            gh release edit $targetTag `
+              --title "Auralis — Android v$androidVer & Windows Desktop v$ver" `
+              --notes-file ..\release-notes-unified.md `
+              --latest
+          } else {
+            # Fallback if no Android release exists yet for that tag
+            gh release create $targetTag $setupPath $portPath `
+              --title "Auralis — Android v$androidVer & Windows Desktop v$ver" `
+              --notes-file ..\release-notes-unified.md `
+              --latest
+          }
 
       - name: Sync desktop-version.json on main for instant in-app OTA
         shell: pwsh
         working-directory: .
         run: |
           $ver = "${{ steps.meta.outputs.version }}"
-          $tag = "${{ steps.meta.outputs.tag }}"
+          $tag = "${{ steps.meta.outputs.target_tag }}"
           $setupUrl = "https://github.com/trandang2507/Auralis/releases/download/$tag/Auralis-Desktop-v$ver-Setup.exe"
           $portUrl  = "https://github.com/trandang2507/Auralis/releases/download/$tag/Auralis-Desktop-v$ver-Portable.exe"
           git fetch origin main
@@ -111,6 +159,6 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           if ((git status --porcelain desktop-version.json)) {
             git add desktop-version.json
-            git commit -m "chore(release): publish OTA manifest for desktop-v$ver"
+            git commit -m "chore(release): publish OTA manifest for desktop-v$ver (unified in $tag)"
             git push origin main
           }

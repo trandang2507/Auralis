@@ -1,0 +1,156 @@
+name: Unify Latest Release (Android APK + Windows EXE)
+
+on:
+  push:
+    tags:
+      - 'unify-*'
+  workflow_dispatch:
+    inputs:
+      cleanup_releases:
+        description: 'Space-separated redundant desktop release tags to delete after merge (optional)'
+        required: false
+        default: 'desktop-v1.0.21 desktop-v1.0.20'
+
+permissions:
+  contents: write
+
+jobs:
+  unify:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Merge latest Windows EXE assets into Latest Android Release
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ANDROID_VER=$(jq -r '.latestVersionName' version.json)
+          ANDROID_NOTES=$(jq -r '.changelog' version.json)
+          TARGET_TAG="v${ANDROID_VER}"
+
+          DESKTOP_VER=$(jq -r '.latestVersion' desktop-version.json)
+          DESKTOP_NOTES=$(jq -r '.changelog' desktop-version.json)
+          SETUP_URL=$(jq -r '.setupUrl // .downloadUrl' desktop-version.json)
+          PORTABLE_URL=$(jq -r '.portableUrl' desktop-version.json)
+          SHA_SETUP=$(jq -r '.sha256Setup' desktop-version.json)
+          SHA_PORTABLE=$(jq -r '.sha256Portable' desktop-version.json)
+          OLD_DESKTOP_TAG=$(jq -r '.releaseTag' desktop-version.json)
+
+          SETUP_NAME="Auralis-Desktop-v${DESKTOP_VER}-Setup.exe"
+          PORTABLE_NAME="Auralis-Desktop-v${DESKTOP_VER}-Portable.exe"
+          APK_NAME="Auralis-v${ANDROID_VER}.apk"
+
+          echo "Target unified release: ${TARGET_TAG} (Android v${ANDROID_VER} + Windows Desktop v${DESKTOP_VER})"
+
+          # Ensure target Android release exists and already contains its APK
+          gh release view "${TARGET_TAG}" --json assets > /tmp/target_release.json
+          if ! jq -e --arg apk "${APK_NAME}" '.assets[] | select(.name == $apk)' /tmp/target_release.json >/dev/null; then
+            echo "ERROR: ${APK_NAME} not found on release ${TARGET_TAG}" >&2
+            exit 1
+          fi
+
+          # Download Windows EXE assets and verify exact SHA-256 before re-attaching
+          mkdir -p /tmp/unify_assets
+          curl -fL --retry 3 -o "/tmp/unify_assets/${SETUP_NAME}" "${SETUP_URL}"
+          curl -fL --retry 3 -o "/tmp/unify_assets/${PORTABLE_NAME}" "${PORTABLE_URL}"
+
+          ACTUAL_SETUP=$(sha256sum "/tmp/unify_assets/${SETUP_NAME}" | awk '{print $1}')
+          ACTUAL_PORTABLE=$(sha256sum "/tmp/unify_assets/${PORTABLE_NAME}" | awk '{print $1}')
+          if [ "${ACTUAL_SETUP}" != "${SHA_SETUP}" ]; then
+            echo "ERROR: Setup SHA-256 mismatch (${ACTUAL_SETUP} != ${SHA_SETUP})" >&2
+            exit 1
+          fi
+          if [ "${ACTUAL_PORTABLE}" != "${SHA_PORTABLE}" ]; then
+            echo "ERROR: Portable SHA-256 mismatch (${ACTUAL_PORTABLE} != ${SHA_PORTABLE})" >&2
+            exit 1
+          fi
+
+          # Remove any stale older Auralis-Desktop-v*.exe from target release (never touch APK)
+          for old_asset in $(jq -r '.assets[].name' /tmp/target_release.json); do
+            if [[ "${old_asset}" == Auralis-Desktop-v*.exe && "${old_asset}" != "${SETUP_NAME}" && "${old_asset}" != "${PORTABLE_NAME}" ]]; then
+              echo "Deleting stale asset ${old_asset} from ${TARGET_TAG}"
+              gh release delete-asset "${TARGET_TAG}" "${old_asset}" --yes
+            fi
+          done
+
+          # Attach both verified Windows EXE installers directly into the unified release
+          gh release upload "${TARGET_TAG}" \
+            "/tmp/unify_assets/${SETUP_NAME}" \
+            "/tmp/unify_assets/${PORTABLE_NAME}" \
+            --clobber
+
+          # Build combined unified release notes (Android + Windows Desktop)
+          printf '%s\n' \
+            "Tải trực tiếp cả bản **Android (.apk)** và **Windows (.exe)** ngay tại mục **Assets** bên dưới:" \
+            "" \
+            "- **Android (Universal APK):** \`${APK_NAME}\` (v${ANDROID_VER})" \
+            "- **Windows (Bộ cài chuẩn — khuyến nghị):** \`${SETUP_NAME}\` (v${DESKTOP_VER})" \
+            "- **Windows (Bản chạy ngay không cần cài):** \`${PORTABLE_NAME}\` (v${DESKTOP_VER})" \
+            "" \
+            "---" \
+            "" \
+            "### Android v${ANDROID_VER}" \
+            "${ANDROID_NOTES}" \
+            "" \
+            "### Windows Desktop v${DESKTOP_VER}" \
+            "${DESKTOP_NOTES}" > /tmp/unified_notes.md
+
+          gh release edit "${TARGET_TAG}" \
+            --title "Auralis — Android v${ANDROID_VER} & Windows Desktop v${DESKTOP_VER}" \
+            --notes-file /tmp/unified_notes.md \
+            --latest
+
+          # Verify all 3 assets live on the unified release before touching desktop-version.json
+          gh release view "${TARGET_TAG}" --json assets > /tmp/verify_release.json
+          for req_asset in "${APK_NAME}" "${SETUP_NAME}" "${PORTABLE_NAME}"; do
+            if ! jq -e --arg f "${req_asset}" '.assets[] | select(.name == $f)' /tmp/verify_release.json >/dev/null; then
+              echo "ERROR: Missing expected unified asset ${req_asset} on ${TARGET_TAG}" >&2
+              exit 1
+            fi
+          done
+          echo "Verified all 3 assets on ${TARGET_TAG}!"
+
+          # Update desktop-version.json on main to point straight to the unified release tag
+          NEW_SETUP_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TARGET_TAG}/${SETUP_NAME}"
+          NEW_PORTABLE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TARGET_TAG}/${PORTABLE_NAME}"
+          jq \
+            --arg tag "${TARGET_TAG}" \
+            --arg setupUrl "${NEW_SETUP_URL}" \
+            --arg portableUrl "${NEW_PORTABLE_URL}" \
+            '.releaseTag = $tag | .downloadUrl = $setupUrl | .setupUrl = $setupUrl | .portableUrl = $portableUrl' \
+            desktop-version.json > desktop-version.json.tmp
+          mv desktop-version.json.tmp desktop-version.json
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -n "$(git status --porcelain desktop-version.json)" ]; then
+            git add desktop-version.json
+            git commit -m "chore(release): point desktop OTA to unified release ${TARGET_TAG}"
+            git push origin main
+          fi
+
+          # Remove redundant standalone desktop releases now merged into Latest
+          CLEANUP_LIST="${{ github.event.inputs.cleanup_releases || 'desktop-v1.0.21 desktop-v1.0.20' }}"
+          if [ "${OLD_DESKTOP_TAG}" != "${TARGET_TAG}" ] && [[ "${OLD_DESKTOP_TAG}" == desktop-v* ]]; then
+            CLEANUP_LIST="${CLEANUP_LIST} ${OLD_DESKTOP_TAG}"
+          fi
+          for del_tag in $(echo "${CLEANUP_LIST}" | tr ' ' '\n' | sort -u); do
+            if [ -n "${del_tag}" ] && [ "${del_tag}" != "${TARGET_TAG}" ]; then
+              if gh release view "${del_tag}" >/dev/null 2>&1; then
+                echo "Deleting redundant standalone release: ${del_tag}"
+                gh release delete "${del_tag}" --yes || true
+              fi
+            fi
+          done
+
+          # Clean up temporary unify-* trigger tag so tags stay clean
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == unify-* ]]; then
+            git push origin ":refs/tags/${GITHUB_REF_NAME}" || true
+          fi
