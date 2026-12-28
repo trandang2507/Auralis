@@ -1,7 +1,7 @@
 {
   "name": "auralis-desktop",
   "productName": "Auralis",
-  "version": "1.0.18",
+  "version": "1.0.19",
   "description": "Auralis Music Desktop — Spatial Acoustic Studio for Windows",
   "main": "main.js",
   "author": "trandang2507",
@@ -16,7 +16,7 @@
   },
   "devDependencies": {
     "electron": "^35.2.1",
-    "electron-builder": "^25.1.8"
+    "electron-builder": "^26.18.0"
   },
   "build": {
     "appId": "com.auralis.desktop",
@@ -37,11 +37,15 @@
       "target": [
         {
           "target": "portable",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         },
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "icon": "assets/auralis.ico",
