@@ -1,14 +1,14 @@
 {
-  "latestVersion": "1.0.24",
-  "minSupportedVersion": "1.0.24",
+  "latestVersion": "1.0.25",
+  "minSupportedVersion": "1.0.25",
   "forceUpdateWhenOnline": false,
-  "releaseTag": "v2.5.12",
-  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.12/Auralis-Desktop-v1.0.24-Setup.exe",
-  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.12/Auralis-Desktop-v1.0.24-Setup.exe",
-  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.12/Auralis-Desktop-v1.0.24-Portable.exe",
-  "sha256Setup": "8c9d0a17aef6cd85a888484e993135d238aa13b0435347727eff2b5ad058b472",
-  "sha256Portable": "963d7f3443da6940401803ebd4fab1b8657d0462412b4b39dc209cd77a80277a",
-  "sizeBytesSetup": 98497577,
-  "sizeBytesPortable": 87168133,
-  "changelog": "• Sửa triệt để lỗi mấy dòng lời ở phía dưới (từ dòng thứ 6 trở đi) bị mất làm mờ trên chế độ Rạp phim (bổ sung lớp làm mờ sâu blur-deep cho toàn bộ dòng xa dist >= 4).\r\n• Khóa câu lời đang hát (.lyric-line.active) ở đúng scale(1) và mở rộng vùng đệm ngang kèm overflow-wrap để các câu dài không bao giờ bị cắt chữ ở mép phải hay mép dưới."
+  "releaseTag": "v2.5.13",
+  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.13/Auralis-Desktop-v1.0.25-Setup.exe",
+  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.13/Auralis-Desktop-v1.0.25-Setup.exe",
+  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.13/Auralis-Desktop-v1.0.25-Portable.exe",
+  "sha256Setup": "5d0a0e124d9490532f5347b41fa3a32f265038055b0c25985ca68a10c5372d67",
+  "sha256Portable": "fc61792501bb26b35f692d11fd79aec791315fe1f4d0c1782c822e3d02b8d792",
+  "sizeBytesSetup": 98499235,
+  "sizeBytesPortable": 87185006,
+  "changelog": "• Tự động nhận diện và cắt sạch khung viền đen + dòng chữ watermark \"uploaded in HD @ TunesToTube.com\" bám trên ảnh bìa YouTube (chế độ Rạp phim, Thanh bên và Dock phát nhạc).\r\n• Chặn video ảnh tĩnh bitrate thấp (dưới 160 kbps / TunesToTube) giả làm MV động và ưu tiên chất lượng MV Full HD 1080p bitrate cao nhất."
 }
