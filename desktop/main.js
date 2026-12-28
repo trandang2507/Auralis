@@ -309,6 +309,7 @@ async function createMainWindow() {
   await mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
   if (screenshotPath && !app.isPackaged) {
+    const captureDelayMs = Math.max(1000, Math.min(35000, Number(process.env.AURALIS_SCREENSHOT_DELAY_MS) || 3600));
     setTimeout(async () => {
       try {
         const img = await mainWindow.webContents.capturePage();
@@ -321,7 +322,7 @@ async function createMainWindow() {
         isQuitting = true;
         app.quit();
       }
-    }, 3600);
+    }, captureDelayMs);
   }
 }
 
