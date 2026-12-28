@@ -4,11 +4,7 @@ import android.graphics.Matrix
 import android.view.TextureView
 import androidx.annotation.OptIn
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,10 +12,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
@@ -43,16 +41,39 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.auralis.music.data.remote.AnimatedBannerMedia
 import com.auralis.music.playback.ChunkedRangeDataSource
 import com.auralis.music.ui.components.HighResBannerImage
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+
+internal data class KenBurnsTransform(
+    val scale: Float,
+    val panFraction: Float
+)
 
 /**
- * Full-bleed Now Playing visual banner with 3-tier motion priority:
+ * C1-continuous Ken Burns transform anchored at neutral (scale = 1.0, pan = 0.0) when phase = 0
+ * OR weight = 0. Prevents single-frame scale/position jumps when swipes start or settle.
+ */
+internal fun computeKenBurnsTransform(phaseRad: Float, weight: Float): KenBurnsTransform {
+    val w = weight.coerceIn(0f, 1f)
+    if (w <= 0.0001f) return KenBurnsTransform(scale = 1f, panFraction = 0f)
+    val zoomFrac = 0.5f - 0.5f * cos(phaseRad)
+    val panFrac = sin(phaseRad)
+    return KenBurnsTransform(
+        scale = 1f + 0.055f * zoomFrac * w,
+        panFraction = panFrac * 0.016f * w
+    )
+}
+
+/**
+ * Full-bleed Now Playing & Hero visual banner with 3-tier motion priority:
  *  1) Apple Music Animated Motion Cover (3:4 portrait HLS `.m3u8`) or YouTube Official MV (`video/mp4`)
  *     decoded on hardware GPU into a Compose-friendly [TextureView] (obeys rounded corners,
  *     alpha dissolve [BlendMode.DstIn], and smooth shared-element Cover <-> Lyrics morph).
- *  2) Always renders crisp 1200px [HighResBannerImage] underneath with a subtle, living Ken Burns
- *     cinema drift when static-only — zero black flashes, zero audio-focus stealing, auto-pauses
- *     whenever app backgrounds, screen locks, or Lyrics/Queue covers the artwork.
+ *  2) Always renders crisp 1200px [HighResBannerImage] underneath with a zero-recomposition,
+ *     C1-continuous Ken Burns cinema drift when static-only — zero black flashes, zero post-swipe
+ *     image jump, zero audio-focus stealing, auto-pauses whenever app backgrounds or scrolls away.
  */
 @OptIn(UnstableApi::class)
 @Composable
@@ -64,6 +85,8 @@ fun AnimatedCoverBanner(
     playbackPositionMs: Long,
     isVisible: Boolean,
     enabled: Boolean,
+    enableKenBurns: Boolean = true,
+    crossfadeMs: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -85,39 +108,58 @@ fun AnimatedCoverBanner(
     val activeMedia = if (enabled && isVisible) animatedBanner else null
     var firstFrameRendered by remember(activeMedia?.videoUrl) { mutableStateOf(false) }
     var videoFailed by remember(activeMedia?.videoUrl) { mutableStateOf(false) }
+    val videoShowing = activeMedia != null && firstFrameRendered && !videoFailed
 
-    val videoAlpha by animateFloatAsState(
-        targetValue = if (activeMedia != null && firstFrameRendered && !videoFailed) 1f else 0f,
+    val videoAlphaState = animateFloatAsState(
+        targetValue = if (videoShowing) 1f else 0f,
         animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
         label = "mvBannerCrossfade"
     )
 
-    // Subtle Ken Burns living cinema drift when static artwork is visible & song is playing
-    val kenBurnsActive = enabled && isPlaying && isVisible && isAppForeground && videoAlpha < 0.95f
-    val infinite = rememberInfiniteTransition(label = "coverCinemaDrift")
-    val driftProgress by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 12_000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
+    // Smooth, zero-jump Ken Burns drift: blends weight 0 <-> 1 and advances phase strictly in GPU draw phase
+    val kenBurnsActive = enabled && enableKenBurns && isPlaying && isVisible && isAppForeground && !videoShowing
+    val kenBurnsWeightState = animateFloatAsState(
+        targetValue = if (kenBurnsActive) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (kenBurnsActive) 950 else 380,
+            easing = FastOutSlowInEasing
         ),
-        label = "coverDriftFrac"
+        label = "coverKenBurnsWeight"
     )
-    val driftScale = if (kenBurnsActive) 1.0f + 0.065f * driftProgress else 1.0f
-    val driftPanFraction = if (kenBurnsActive) (driftProgress - 0.5f) * 0.032f else 0f
+    val driftPhaseState = remember(artworkUrl) { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(kenBurnsActive, artworkUrl) {
+        if (!kenBurnsActive) return@LaunchedEffect
+        var lastNanos = 0L
+        val twoPi = (2.0 * PI).toFloat()
+        val radPerSec = twoPi / 24f // gentle 24-second full cinema breath
+        while (true) {
+            withFrameNanos { frameNanos ->
+                if (lastNanos != 0L) {
+                    val dt = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                    driftPhaseState.floatValue = (driftPhaseState.floatValue + dt * radPerSec) % twoPi
+                }
+                lastNanos = frameNanos
+            }
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize().clipToBounds()) {
-        // Layer 0: Always-ready crisp 1200px HD artwork (0ms instant paint, zero black frame!)
+        // Layer 0: Always-ready crisp 1200px HD artwork (0ms instant paint, zero black frame, zero recomposition!)
         HighResBannerImage(
             artworkUrl = artworkUrl,
             contentDescription = contentDescription,
+            crossfadeMs = crossfadeMs,
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleX = driftScale
-                    scaleY = driftScale
-                    translationX = size.width * driftPanFraction
+                    val transform = computeKenBurnsTransform(
+                        phaseRad = driftPhaseState.floatValue,
+                        weight = kenBurnsWeightState.value
+                    )
+                    scaleX = transform.scale
+                    scaleY = transform.scale
+                    translationX = size.width * transform.panFraction
                 }
         )
 
@@ -240,7 +282,7 @@ fun AnimatedCoverBanner(
                 },
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = videoAlpha }
+                    .graphicsLayer { alpha = videoAlphaState.value }
             )
         }
     }

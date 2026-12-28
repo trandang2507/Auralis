@@ -14,6 +14,7 @@ import com.auralis.music.data.remote.YouTubeMusicClient
 import com.auralis.music.playback.StreamRangeReader
 import com.auralis.music.ui.components.highResArtworkUrl
 import com.auralis.music.ui.effects.HapticCue
+import com.auralis.music.ui.effects.computeKenBurnsTransform
 import com.auralis.music.ui.effects.detectInterludeGap
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -325,5 +326,31 @@ class AuralisUnitTests {
         assertEquals(2, plainTracks.size)
         assertEquals("Kẻ Say Tình 3", plainTracks[0].title)
         assertEquals("Quốc Thiên", plainTracks[0].artist)
+    }
+
+    @Test
+    fun kenBurnsTransform_isContinuousWithZeroPostSwipeJump() {
+        // Weight = 0 (during swipe or right when swipe settles) MUST be exact neutral (1.0f, 0.0f)
+        val atZeroWeight = computeKenBurnsTransform(phaseRad = 1.75f, weight = 0f)
+        assertEquals(1.0f, atZeroWeight.scale, 1e-5f)
+        assertEquals(0.0f, atZeroWeight.panFraction, 1e-5f)
+
+        // Phase = 0 (fresh page activating Ken Burns) MUST ALSO start at exact neutral (1.0f, 0.0f)
+        val atZeroPhase = computeKenBurnsTransform(phaseRad = 0f, weight = 1f)
+        assertEquals(1.0f, atZeroPhase.scale, 1e-5f)
+        assertEquals(0.0f, atZeroPhase.panFraction, 1e-5f)
+
+        // Smoothness across tiny phase/weight increments: no single-frame jump anywhere in cycle
+        var prev = computeKenBurnsTransform(0f, 0f)
+        for (step in 1..120) {
+            val w = (step / 40f).coerceAtMost(1f)
+            val phase = step * (2f * Math.PI.toFloat() / 120f)
+            val cur = computeKenBurnsTransform(phase, w)
+            assertTrue("Scale must remain within [1.0, 1.06], got ${cur.scale}", cur.scale in 1.0f..1.06f)
+            assertTrue("Pan must remain within [-0.02, 0.02], got ${cur.panFraction}", cur.panFraction in -0.02f..0.02f)
+            assertTrue("Scale delta jumped: ${kotlin.math.abs(cur.scale - prev.scale)}", kotlin.math.abs(cur.scale - prev.scale) < 0.004f)
+            assertTrue("Pan delta jumped: ${kotlin.math.abs(cur.panFraction - prev.panFraction)}", kotlin.math.abs(cur.panFraction - prev.panFraction) < 0.002f)
+            prev = cur
+        }
     }
 }

@@ -68,10 +68,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import android.content.Context
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import coil3.size.Precision
 import coil3.size.Size as CoilSize
+import java.util.Collections
 import com.auralis.music.data.model.PlaylistSummary
 import com.auralis.music.data.model.Track
 import com.auralis.music.data.model.TrackSource
@@ -120,6 +125,69 @@ fun highResArtworkUrl(url: String?, targetPx: Int = 1200, fallbackLevel: Int = 0
     return url
 }
 
+private val HERO_BANNER_DECODE_SIZE = CoilSize(1280, 1280)
+
+private val resolvedArtworkFallbackCache: MutableMap<String, Int> = Collections.synchronizedMap(
+    object : LinkedHashMap<String, Int>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean = size > 192
+    }
+)
+
+private fun maxFallbackForArtwork(url: String?): Int =
+    if (url?.contains("ytimg.com", true) == true || url?.contains("img.youtube.com", true) == true) 4 else 1
+
+private fun buildHighResBannerRequest(
+    context: Context,
+    resolvedUrl: String,
+    crossfadeMs: Int
+): ImageRequest = ImageRequest.Builder(context)
+    .data(resolvedUrl)
+    .memoryCacheKey(resolvedUrl)
+    .diskCacheKey(resolvedUrl)
+    .memoryCachePolicy(CachePolicy.ENABLED)
+    .diskCachePolicy(CachePolicy.ENABLED)
+    .size(HERO_BANNER_DECODE_SIZE)
+    .precision(Precision.INEXACT)
+    .apply {
+        if (crossfadeMs > 0) crossfade(crossfadeMs) else crossfade(false)
+    }
+    .build()
+
+/**
+ * Pre-warms a 1200px hero / cover artwork directly into Coil's RAM & disk cache ahead of swipes.
+ * Automatically resolves and caches working ytimg fallback resolutions (maxresdefault -> hq720 -> ...)
+ * so swiping onto the slide paints on Frame 0 with zero decode hitch and zero 404 pop.
+ */
+fun preloadHighResArtwork(context: Context, artworkUrl: String?, fallbackLevel: Int = -1) {
+    if (artworkUrl.isNullOrBlank()) return
+    val startLevel = if (fallbackLevel >= 0) fallbackLevel else (resolvedArtworkFallbackCache[artworkUrl] ?: 0)
+    val maxFallback = maxFallbackForArtwork(artworkUrl)
+    val resolvedUrl = highResArtworkUrl(artworkUrl, targetPx = 1200, fallbackLevel = startLevel) ?: return
+    val loader = SingletonImageLoader.get(context)
+    val request = ImageRequest.Builder(context)
+        .data(resolvedUrl)
+        .memoryCacheKey(resolvedUrl)
+        .diskCacheKey(resolvedUrl)
+        .memoryCachePolicy(CachePolicy.ENABLED)
+        .diskCachePolicy(CachePolicy.ENABLED)
+        .size(HERO_BANNER_DECODE_SIZE)
+        .precision(Precision.INEXACT)
+        .listener(
+            onSuccess = { _, _ ->
+                resolvedArtworkFallbackCache[artworkUrl] = startLevel
+            },
+            onError = { _, _ ->
+                if (startLevel < maxFallback) {
+                    val nextLevel = startLevel + 1
+                    resolvedArtworkFallbackCache[artworkUrl] = nextLevel
+                    preloadHighResArtwork(context, artworkUrl, nextLevel)
+                }
+            }
+        )
+        .build()
+    loader.enqueue(request)
+}
+
 /**
  * Full-bleed HD banner artwork image with automatic progressive HD fallback
  * (1200px Google CDN -> original; maxresdefault -> hq720 -> sddefault -> hqdefault -> original)
@@ -129,32 +197,38 @@ fun highResArtworkUrl(url: String?, targetPx: Int = 1200, fallbackLevel: Int = 0
 fun HighResBannerImage(
     artworkUrl: String?,
     contentDescription: String?,
+    crossfadeMs: Int = 180,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var fallbackLevel by remember(artworkUrl) { mutableStateOf(0) }
+    var fallbackLevel by remember(artworkUrl) {
+        mutableStateOf(artworkUrl?.let { resolvedArtworkFallbackCache[it] } ?: 0)
+    }
     val resolvedUrl = remember(artworkUrl, fallbackLevel) {
         highResArtworkUrl(artworkUrl, targetPx = 1200, fallbackLevel = fallbackLevel)
     }
-    val maxFallback = remember(artworkUrl) {
-        if (artworkUrl?.contains("ytimg.com", true) == true || artworkUrl?.contains("img.youtube.com", true) == true) 4 else 1
-    }
+    val maxFallback = remember(artworkUrl) { maxFallbackForArtwork(artworkUrl) }
     if (!resolvedUrl.isNullOrBlank()) {
-        val request = remember(resolvedUrl) {
-            ImageRequest.Builder(context)
-                .data(resolvedUrl)
-                .crossfade(240)
-                .size(CoilSize.ORIGINAL)
-                .build()
+        val request = remember(resolvedUrl, crossfadeMs) {
+            buildHighResBannerRequest(context, resolvedUrl, crossfadeMs)
         }
         AsyncImage(
             model = request,
             contentDescription = contentDescription,
             contentScale = ContentScale.Crop,
             filterQuality = FilterQuality.High,
+            onSuccess = {
+                if (!artworkUrl.isNullOrBlank()) {
+                    resolvedArtworkFallbackCache[artworkUrl] = fallbackLevel
+                }
+            },
             onError = {
                 if (fallbackLevel < maxFallback) {
-                    fallbackLevel++
+                    val nextLevel = fallbackLevel + 1
+                    if (!artworkUrl.isNullOrBlank()) {
+                        resolvedArtworkFallbackCache[artworkUrl] = nextLevel
+                    }
+                    fallbackLevel = nextLevel
                 }
             },
             modifier = modifier

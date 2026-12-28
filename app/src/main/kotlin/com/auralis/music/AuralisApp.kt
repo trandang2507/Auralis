@@ -12,7 +12,10 @@ import androidx.media3.datasource.cache.SimpleCache
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import okio.Path.Companion.toOkioPath
 import com.auralis.music.data.local.AuralisBackupManager
 import com.auralis.music.data.local.AuralisDatabase
 import com.auralis.music.data.local.LocalAudioScanner
@@ -122,6 +125,17 @@ class AuralisApp : Application(), SingletonImageLoader.Factory {
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
         return ImageLoader.Builder(context)
+            .memoryCache {
+                MemoryCache.Builder()
+                    .maxSizePercent(context, 0.28)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(File(cacheDir, "auralis_image_cache").toOkioPath())
+                    .maxSizeBytes(96L * 1024L * 1024L)
+                    .build()
+            }
             .components {
                 add(OkHttpNetworkFetcherFactory(callFactory = { container.okHttpClient }))
             }

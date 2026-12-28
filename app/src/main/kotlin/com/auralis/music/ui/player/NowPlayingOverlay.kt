@@ -118,6 +118,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -167,6 +168,7 @@ import com.auralis.music.data.remote.AnimatedBannerMedia
 import com.auralis.music.playback.PlaybackUiState
 import com.auralis.music.ui.components.HighResBannerImage
 import com.auralis.music.ui.components.TrackArtwork
+import com.auralis.music.ui.components.preloadHighResArtwork
 import com.auralis.music.ui.effects.AnimatedCoverBanner
 import com.auralis.music.ui.effects.ArtworkVisuals
 import com.auralis.music.ui.effects.AuralisAmbientBlurBackdrop
@@ -290,11 +292,11 @@ fun FloatingMiniPlayer(
                         if (dx < -64f) onSkipNext()
                         else if (dx > 64f) onSkipPrevious()
                         scope.launch {
-                            swipeOffsetX.animateTo(0f, spring(dampingRatio = 0.64f, stiffness = 480f))
+                            swipeOffsetX.animateTo(0f, spring(dampingRatio = 0.90f, stiffness = 480f))
                         }
                     },
                     onDragCancel = {
-                        scope.launch { swipeOffsetX.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 480f)) }
+                        scope.launch { swipeOffsetX.animateTo(0f, spring(dampingRatio = 0.90f, stiffness = 480f)) }
                     },
                     onHorizontalDrag = { _, dragAmount ->
                         scope.launch {
@@ -527,6 +529,18 @@ fun FullNowPlayingScreen(
         if (state.queue.isEmpty()) null else state.queue.getOrNull(state.currentIndex + 1)
     }
 
+    // Pre-warm previous and next queue artworks into Coil RAM cache for instant 0ms track swipes
+    LaunchedEffect(state.currentIndex, state.queue) {
+        val neighbors = listOf(
+            state.queue.getOrNull(state.currentIndex - 1),
+            state.queue.getOrNull(state.currentIndex + 1),
+            state.queue.getOrNull(state.currentIndex + 2)
+        )
+        neighbors.forEach { neighbor ->
+            preloadHighResArtwork(context, neighbor?.artworkUrl)
+        }
+    }
+
     val currentLyricPreview = remember(lyrics, displayPosMs, lyricOffsetMs, isLoadingLyrics) {
         val adjMs = (displayPosMs + lyricOffsetMs).coerceAtLeast(0L)
         when {
@@ -588,6 +602,9 @@ fun FullNowPlayingScreen(
         }
         onSkipPrevious()
     }
+
+    val latestSkipNext by rememberUpdatedState(::triggerSkipNext)
+    val latestSkipPrevious by rememberUpdatedState(::triggerSkipPrevious)
 
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -930,25 +947,38 @@ fun FullNowPlayingScreen(
                                 }
                             )
                         }
-                        .pointerInput(track.id) {
+                        .pointerInput(Unit) {
                             detectHorizontalDragGestures(
                                 onDragEnd = {
+                                    var triggeredSkip = false
                                     if (stage.value < 0.25f) {
                                         val dx = artSwipeX.value
-                                        if (dx < -85f) triggerSkipNext()
-                                        else if (dx > 85f) triggerSkipPrevious()
+                                        if (dx < -80f) {
+                                            triggeredSkip = true
+                                            latestSkipNext()
+                                        } else if (dx > 80f) {
+                                            triggeredSkip = true
+                                            latestSkipPrevious()
+                                        }
                                     }
                                     coroutineScope.launch {
-                                        artSwipeX.animateTo(0f, spring(dampingRatio = 0.68f, stiffness = 420f))
+                                        if (triggeredSkip) {
+                                            // Critically damped decay avoids double-kick jolt while incoming cover slides in
+                                            artSwipeX.animateTo(0f, tween(durationMillis = 160, easing = FastOutSlowInEasing))
+                                        } else {
+                                            artSwipeX.animateTo(0f, spring(dampingRatio = 0.92f, stiffness = 420f))
+                                        }
                                     }
                                 },
                                 onDragCancel = {
-                                    coroutineScope.launch { artSwipeX.animateTo(0f, spring(stiffness = 420f)) }
+                                    coroutineScope.launch {
+                                        artSwipeX.animateTo(0f, spring(dampingRatio = 0.92f, stiffness = 420f))
+                                    }
                                 },
                                 onHorizontalDrag = { _, amt ->
                                     if (stage.value < 0.25f) {
                                         coroutineScope.launch {
-                                            artSwipeX.snapTo((artSwipeX.value + amt).coerceIn(-220f, 220f))
+                                            artSwipeX.snapTo((artSwipeX.value + amt).coerceIn(-200f, 200f))
                                         }
                                     }
                                 }
@@ -959,15 +989,19 @@ fun FullNowPlayingScreen(
                         targetState = track.artworkUrl to track.id,
                         transitionSpec = {
                             val dir = slideDirection
-                            (slideInHorizontally(spring(dampingRatio = 0.84f, stiffness = 350f)) { w -> dir * (w / 3) } +
-                                fadeIn(tween(240))) togetherWith
-                                (slideOutHorizontally(tween(190)) { w -> -dir * (w / 3) } + fadeOut(tween(170)))
+                            (slideInHorizontally(spring(dampingRatio = 0.92f, stiffness = 360f)) { w -> dir * (w / 4) } +
+                                fadeIn(tween(220, easing = FastOutSlowInEasing))) togetherWith
+                                (slideOutHorizontally(tween(190, easing = FastOutSlowInEasing)) { w -> -dir * (w / 4) } + fadeOut(tween(170)))
                         },
                         label = "sharedMorphCover",
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                translationX = artSwipeX.value * 0.45f * (1f - t)
+                                val dragPx = artSwipeX.value * 0.35f * (1f - t)
+                                translationX = dragPx
+                                val dragShrink = (abs(artSwipeX.value) / 200f).coerceIn(0f, 1f) * 0.025f * (1f - t)
+                                scaleX = 1f - dragShrink
+                                scaleY = 1f - dragShrink
                                 compositingStrategy = if (artEdgeSolid < 0.99f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
                             }
                             .drawWithContent {
@@ -996,6 +1030,7 @@ fun FullNowPlayingScreen(
                             playbackPositionMs = displayPosMs,
                             isVisible = t < 0.72f && q < 0.12f,
                             enabled = animatedBannerEnabled,
+                            crossfadeMs = 0,
                             modifier = Modifier.fillMaxSize()
                         )
                     }

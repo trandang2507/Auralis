@@ -1,6 +1,9 @@
 package com.auralis.music.ui.screens
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,10 +40,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,11 +73,11 @@ import com.auralis.music.data.remote.AnimatedBannerMedia
 import com.auralis.music.playback.SmartRecommendationEngine
 import com.auralis.music.ui.DefaultMoodFilters
 import com.auralis.music.ui.MoodFilter
-import com.auralis.music.ui.components.HighResBannerImage
 import com.auralis.music.ui.components.ShimmerTrackRow
 import com.auralis.music.ui.components.SpeedDialSquareTile
 import com.auralis.music.ui.components.TrackRowItem
 import com.auralis.music.ui.components.TrackSquareCard
+import com.auralis.music.ui.components.preloadHighResArtwork
 import kotlin.math.abs
 import com.auralis.music.ui.effects.AnimatedCoverBanner
 import com.auralis.music.ui.effects.AuralisBrandHeader
@@ -81,6 +88,8 @@ import com.auralis.music.ui.effects.SpringPressable
 import com.auralis.music.ui.effects.auralisLaunchRise
 import com.auralis.music.ui.theme.LocalAuralisColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import java.util.Calendar
 
 @Composable
@@ -484,31 +493,83 @@ private fun EditorialHeroHeader(
     onOpenSearch: () -> Unit,
     onToggleTheme: () -> Unit
 ) {
+    val context = LocalContext.current
     val bg = MaterialTheme.colorScheme.background
     val pagerState = rememberPagerState(pageCount = { heroTracks.size })
+    val heroBannerCache = remember { mutableStateMapOf<String, AnimatedBannerMedia?>() }
     var activeHeroBanner by remember { mutableStateOf<AnimatedBannerMedia?>(null) }
 
-    val activeHeroTrack = heroTracks.getOrNull(pagerState.currentPage)
-    LaunchedEffect(activeHeroTrack?.id, animatedBannerEnabled, isHeroVisible) {
-        if (!animatedBannerEnabled || !isHeroVisible || activeHeroTrack == null) {
-            activeHeroBanner = null
-            return@LaunchedEffect
-        }
-        val media = runCatching { resolveHeroBanner(activeHeroTrack) }.getOrNull()
-        if (heroTracks.getOrNull(pagerState.currentPage)?.id == activeHeroTrack.id) {
-            activeHeroBanner = media
+    // Pre-warm all Hero covers into Coil RAM cache before the first touch -> 0ms paint, zero decode hitch
+    LaunchedEffect(heroTracks) {
+        heroTracks.forEach { track ->
+            preloadHighResArtwork(context, track.artworkUrl)
         }
     }
 
-    LaunchedEffect(heroTracks.size) {
+    // Resolve motion banners strictly after pager settles (never mid-swipe) and cache per track ID
+    LaunchedEffect(heroTracks, animatedBannerEnabled, isHeroVisible) {
+        if (!animatedBannerEnabled || !isHeroVisible || heroTracks.isEmpty()) {
+            activeHeroBanner = null
+            return@LaunchedEffect
+        }
+        snapshotFlow { pagerState.settledPage to pagerState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collectLatest { (settledPage, scrolling) ->
+                if (scrolling) return@collectLatest
+                val track = heroTracks.getOrNull(settledPage) ?: return@collectLatest
+                if (heroBannerCache.containsKey(track.id)) {
+                    activeHeroBanner = heroBannerCache[track.id]
+                    return@collectLatest
+                }
+                delay(280L)
+                if (pagerState.isScrollInProgress || pagerState.settledPage != settledPage) return@collectLatest
+                val media = runCatching { resolveHeroBanner(track) }.getOrNull()
+                heroBannerCache[track.id] = media
+                if (!pagerState.isScrollInProgress && heroTracks.getOrNull(pagerState.settledPage)?.id == track.id) {
+                    activeHeroBanner = media
+                }
+            }
+    }
+
+    // Gentle auto-advance that resets cleanly after manual swipes
+    LaunchedEffect(heroTracks.size, pagerState.settledPage) {
         if (heroTracks.size <= 1) return@LaunchedEffect
-        while (true) {
-            delay(8500L)
-            if (!pagerState.isScrollInProgress) {
-                val next = (pagerState.currentPage + 1) % heroTracks.size
-                runCatching { pagerState.animateScrollToPage(next) }
+        delay(8500L)
+        if (!pagerState.isScrollInProgress) {
+            val next = (pagerState.currentPage + 1) % heroTracks.size
+            runCatching {
+                pagerState.animateScrollToPage(
+                    page = next,
+                    animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing)
+                )
             }
         }
+    }
+
+    // Critically-damped snap spring: effortless flick, zero overshoot kick at the end of a swipe
+    val heroFlingBehavior = PagerDefaults.flingBehavior(
+        state = pagerState,
+        snapPositionalThreshold = 0.24f,
+        snapAnimationSpec = spring(
+            dampingRatio = 0.90f,
+            stiffness = 380f
+        )
+    )
+
+    val topScrimBrush = remember {
+        Brush.verticalGradient(
+            0f to Color.Black.copy(alpha = 0.62f),
+            1f to Color.Transparent
+        )
+    }
+    val bottomDissolveBrush = remember(bg, isDark) {
+        Brush.verticalGradient(
+            0.28f to Color.Transparent,
+            0.66f to Color.Black.copy(alpha = if (isDark) 0.56f else 0.42f),
+            0.86f to bg.copy(alpha = 0.90f),
+            0.96f to bg,
+            1.00f to bg
+        )
     }
 
     Box(
@@ -519,79 +580,64 @@ private fun EditorialHeroHeader(
     ) {
         HorizontalPager(
             state = pagerState,
+            key = { index -> heroTracks.getOrNull(index)?.id ?: index },
+            beyondViewportPageCount = heroTracks.size.coerceAtMost(2),
+            flingBehavior = heroFlingBehavior,
             modifier = Modifier
                 .fillMaxSize()
                 .clipToBounds()
         ) { page ->
             val track = heroTracks[page]
-            val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).coerceIn(-1f, 1f)
-            val isCurrentPage = page == pagerState.currentPage
-            val matchedBanner = if (isCurrentPage) activeHeroBanner?.takeIf { it.trackId == track.id } else null
+            val isSettledPage by remember(page) {
+                derivedStateOf { page == pagerState.settledPage && !pagerState.isScrollInProgress }
+            }
+            val matchedBanner = if (isSettledPage) activeHeroBanner?.takeIf { it.trackId == track.id } else null
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .clipToBounds()
                     .clickable { onPlayHero(page) }
             ) {
-                if (isCurrentPage && animatedBannerEnabled) {
-                    AnimatedCoverBanner(
-                        artworkUrl = track.artworkUrl,
-                        contentDescription = track.title,
-                        animatedBanner = matchedBanner,
-                        isPlaying = true,
-                        playbackPositionMs = 0L,
-                        isVisible = isHeroVisible && !pagerState.isScrollInProgress,
-                        enabled = true,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                val zoom = 1.03f + 0.05f * abs(pageOffset)
-                                scaleX = zoom
-                                scaleY = zoom
-                                translationX = -pageOffset * size.width * 0.14f
-                            }
-                    )
-                } else {
-                    HighResBannerImage(
-                        artworkUrl = track.artworkUrl,
-                        contentDescription = track.title,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                val zoom = 1.04f + 0.06f * abs(pageOffset)
-                                scaleX = zoom
-                                scaleY = zoom
-                                translationX = -pageOffset * size.width * 0.14f
-                            }
-                    )
-                }
+                // Single unified banner composable across ALL pages -> NEVER tears down/remounts when page settles!
+                // Parallax & zoom are computed strictly inside graphicsLayer -> 0 recompositions per swipe frame!
+                AnimatedCoverBanner(
+                    artworkUrl = track.artworkUrl,
+                    contentDescription = track.title,
+                    animatedBanner = matchedBanner,
+                    isPlaying = true,
+                    playbackPositionMs = 0L,
+                    isVisible = isHeroVisible && isSettledPage,
+                    enabled = animatedBannerEnabled,
+                    enableKenBurns = true,
+                    crossfadeMs = 0,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+                                .coerceIn(-1f, 1f)
+                            val absOffset = abs(pageOffset)
+                            val zoom = 1.03f + 0.045f * absOffset
+                            scaleX = zoom
+                            scaleY = zoom
+                            translationX = -pageOffset * size.width * 0.16f
+                            alpha = 1f - 0.14f * absOffset
+                        }
+                )
 
                 // Top readability vignette (for status bar + floating brand header)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(120.dp)
-                        .background(
-                            Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.62f),
-                                1f to Color.Transparent
-                            )
-                        )
+                        .background(topScrimBrush)
                 )
 
                 // Bottom velvety dissolve directly into the page canvas (Obsidian Dark or Porcelain Light)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0.28f to Color.Transparent,
-                                0.66f to Color.Black.copy(alpha = if (isDark) 0.56f else 0.42f),
-                                0.86f to bg.copy(alpha = 0.90f),
-                                0.96f to bg,
-                                1.00f to bg
-                            )
-                        )
+                        .background(bottomDissolveBrush)
                 )
 
                 // Hero Content Overlay (bottom-left editorial typography + Emochy white play pill)
@@ -600,6 +646,12 @@ private fun EditorialHeroHeader(
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
                         .padding(start = 20.dp, end = 20.dp, bottom = 22.dp)
+                        .graphicsLayer {
+                            val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+                                .coerceIn(-1f, 1f)
+                            translationX = pageOffset * size.width * 0.08f
+                            alpha = (1f - abs(pageOffset) * 1.05f).coerceIn(0f, 1f)
+                        }
                 ) {
                     Text(
                         text = greeting.uppercase(),
@@ -635,65 +687,66 @@ private fun EditorialHeroHeader(
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(Modifier.height(14.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    // Iconic Mochy Hero Play Stadium Pill
+                    SpringPressable(
+                        onClick = { onPlayHero(page) },
+                        shape = RoundedCornerShape(50),
+                        pressedScale = 0.93f
                     ) {
-                        // Iconic Mochy Hero Play Stadium Pill
-                        SpringPressable(
-                            onClick = { onPlayHero(page) },
-                            shape = RoundedCornerShape(50),
-                            pressedScale = 0.93f
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .background(
-                                        if (isDark) Color.White.copy(alpha = 0.90f)
-                                        else Color(0xFF111114)
-                                    )
-                                    .padding(horizontal = 18.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = "Phát ngay",
-                                    tint = if (isDark) Color(0xFF121215) else Color.White,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                                Text(
-                                    text = "Phát ngay",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = if (isDark) Color(0xFF121215) else Color.White
-                                )
-                            }
-                        }
-
-                        // Minimal animated pager indicator dots
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier
+                                .background(
+                                    if (isDark) Color.White.copy(alpha = 0.90f)
+                                    else Color(0xFF111114)
+                                )
+                                .padding(horizontal = 18.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            repeat(heroTracks.size) { dotIdx ->
-                                val active = dotIdx == pagerState.currentPage
-                                val dotWidth by animateDpAsState(
-                                    targetValue = if (active) 18.dp else 5.dp,
-                                    label = "heroDot"
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .height(5.dp)
-                                        .width(dotWidth)
-                                        .clip(CircleShape)
-                                        .background(
-                                            (if (isDark) Color.White else Color(0xFF111114))
-                                                .copy(alpha = if (active) 0.92f else 0.28f)
-                                        )
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = "Phát ngay",
+                                tint = if (isDark) Color(0xFF121215) else Color.White,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Text(
+                                text = "Phát ngay",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = if (isDark) Color(0xFF121215) else Color.White
+                            )
                         }
                     }
+                }
+            }
+        }
+
+        // Rock-steady pinned pager indicator dots aligned cleanly with the "Phát ngay" pill
+        if (heroTracks.size > 1) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 20.dp, bottom = 22.dp)
+                    .height(38.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                repeat(heroTracks.size) { dotIdx ->
+                    val active = dotIdx == pagerState.currentPage
+                    val dotWidth by animateDpAsState(
+                        targetValue = if (active) 18.dp else 5.dp,
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                        label = "heroDot"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .height(5.dp)
+                            .width(dotWidth)
+                            .clip(CircleShape)
+                            .background(
+                                (if (isDark) Color.White else Color(0xFF111114))
+                                    .copy(alpha = if (active) 0.92f else 0.28f)
+                            )
+                    )
                 }
             }
         }
