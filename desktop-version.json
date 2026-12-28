@@ -1,14 +1,14 @@
 {
-  "latestVersion": "1.0.28",
-  "minSupportedVersion": "1.0.28",
+  "latestVersion": "1.0.29",
+  "minSupportedVersion": "1.0.29",
   "forceUpdateWhenOnline": false,
   "releaseTag": "v2.5.16",
-  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.16/Auralis-Desktop-v1.0.28-Setup.exe",
-  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.16/Auralis-Desktop-v1.0.28-Setup.exe",
-  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.16/Auralis-Desktop-v1.0.28-Portable.exe",
-  "sha256Setup": "49412c32925d833166caa730985d1c9158358c9435f62f24408e90ee3f0cf0a0",
-  "sha256Portable": "dd9d95d85b2cc8ca57f542970ae21f7e5c044ea7584064c8314d246246f9d8b3",
-  "sizeBytesSetup": 98502701,
-  "sizeBytesPortable": 87182722,
-  "changelog": "- Thêm chế độ Ẩn tất cả các nút trong màn hình toàn màn hình (Kính nổi MV / Nền MV / Thẻ nổi): bấm nút biểu tượng mắt gạch chéo \"Ẩn nút (H)\" ở góc dưới phải, nhấn phím H, hoặc click vào vùng nền trống để ẩn/hiện toàn bộ nút góc màn hình, thanh công cụ bên phải, dấu kéo và thanh điều khiển dưới chân thẻ kính.\r\n- Khi ẩn nút ở chế độ Kính nổi MV, thẻ kính pha lê tự thu gọn cân đối chỉ giữ ảnh bìa, tên bài hát và 3 câu lời trôi mượt trên nền MV tràn viền tinh khiết."
+  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.16/Auralis-Desktop-v1.0.29-Setup.exe",
+  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.16/Auralis-Desktop-v1.0.29-Setup.exe",
+  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.16/Auralis-Desktop-v1.0.29-Portable.exe",
+  "sha256Setup": "3422a312d4315212b8e0ad31a5910820158f92c36e31d3f409b5a2f7483ed7f9",
+  "sha256Portable": "fb63506718573b379591905b99dc1647d9e94a2c4f8a405b8c2f8dcc6b0d5507",
+  "sizeBytesSetup": 98503806,
+  "sizeBytesPortable": 87180275,
+  "changelog": "- Nâng cấp độ nét MV bản PC lên chuẩn 2K QHD / 4K VP9 (video/webm, ví dụ 2160x1440 / 2560x1070 ~7.3 Mbps thay cho 1080p H.264 nén thấp bị mờ trước đây), hỗ trợ trọn vẹn cả MV tỉ lệ rộng 2.39:1 và 3:2.\r\n- Cập nhật StreamProxy hỗ trợ đúng MIME video/webm & video/mp4, khóa Apple Motion HLS ở mức chất lượng cao nhất ngay từ khung hình đầu, và chỉ tải 1 luồng video duy nhất cho khung hình đang hiển thị (bỏ tải trùng 3 luồng nền song song) giúp MV 2K/4K sắc nét và mượt hơn hẳn."
 }
