@@ -1,14 +1,14 @@
 {
-  "latestVersion": "1.0.18",
-  "minSupportedVersion": "1.0.18",
+  "latestVersion": "1.0.19",
+  "minSupportedVersion": "1.0.19",
   "forceUpdateWhenOnline": false,
-  "releaseTag": "desktop-v1.0.18",
-  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.18/Auralis-Desktop-v1.0.18-Setup.exe",
-  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.18/Auralis-Desktop-v1.0.18-Setup.exe",
-  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.18/Auralis-Desktop-v1.0.18-Portable.exe",
-  "sha256Setup": "3b064baf5bfc2bd92d4ee021c2950fa5710db3b2ef63369466eff09fb414e75e",
-  "sha256Portable": "be59fc2904a9822fb90872cf7d0b4f40496c4aec158dba0460873e32c44a34b2",
-  "sizeBytesSetup": 81429141,
-  "sizeBytesPortable": 81196367,
-  "changelog": "• Sửa triệt để lỗi tìm kiếm bỏ sót nhạc đăng dạng Video / VEVO / Raw / Live trên YouTube Music (ví dụ \"EM GHÉT CÔ ĐƠN (DangrangtoVEVO)\"): bổ sung bộ đọc thẻ Kết quả hàng đầu (musicCardShelfRenderer) và chạy song song tìm kiếm tổng hợp + tab Bài hát, gộp theo độ khớp từ khóa giống hệt music.youtube.com.\r\n• Đồng bộ hoàn toàn 1:1 với Auralis Android v2.5.6."
+  "releaseTag": "desktop-v1.0.19",
+  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.19/Auralis-Desktop-v1.0.19-Setup.exe",
+  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.19/Auralis-Desktop-v1.0.19-Setup.exe",
+  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.19/Auralis-Desktop-v1.0.19-Portable.exe",
+  "sha256Setup": "b5b7ba7c1ef98686cdd614f1317d01ee04bb57e62cec2b39239874e7386e331c",
+  "sha256Portable": "f12bdb9a526fb5a4290b292964f94542ec5a66afc3c65890a0492d82e3e05e0b",
+  "sizeBytesSetup": 98494438,
+  "sizeBytesPortable": 87167896,
+  "changelog": "• Nâng cấp trình đóng gói electron-builder lên 26.18.0 để sửa triệt để lỗi bộ cài Setup.exe bị crash 0xC0000005 (System.dll) trên Windows 11 26H2 (Build 26300), đảm bảo cài đặt và tự cập nhật ngầm (/S) đăng ký đầy đủ vào Windows Installed Apps & Start Menu.\r\n• Bao gồm trọn vẹn bản sửa tìm kiếm hợp nhất (Video / VEVO / Raw / Live + Bài hát) từ v1.0.18."
 }
