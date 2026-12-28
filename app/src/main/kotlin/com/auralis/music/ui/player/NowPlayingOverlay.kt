@@ -894,41 +894,16 @@ fun FullNowPlayingScreen(
         val qEase = FastOutSlowInEasing.transform(q)
 
         val isGlassMvMode = lyricStyle == LyricStyle.GLASS_MV_CARD
-        val hasMatchedBanner = animatedBannerEnabled && animatedBanner?.trackId == track.id
-        val useFullBlurredMvInLyrics = !isGlassMvMode && lyricsBackdropBlur && hasMatchedBanner
 
         val glassMvModeWeight by animateFloatAsState(
             targetValue = if (isGlassMvMode) 1f else 0f,
             animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
             label = "glassMvModeWeight"
         )
-        val fullStageMvWeight by animateFloatAsState(
-            targetValue = if (isGlassMvMode || useFullBlurredMvInLyrics) 1f else 0f,
-            animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
-            label = "fullStageMvWeight"
-        )
-        val backdropBlurWeight by animateFloatAsState(
-            targetValue = if (lyricsBackdropBlur) 1f else 0f,
-            animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
-            label = "lyricsBackdropBlurWeight"
-        )
 
         val cinemaFactor = (tEase * glassMvModeWeight).coerceIn(0f, 1f)
-        val fullMvFactor = (tEase * fullStageMvWeight).coerceIn(0f, 1f)
-        val blurredLiveMvFactor = (tEase * (1f - glassMvModeWeight) * fullStageMvWeight * backdropBlurWeight).coerceIn(0f, 1f)
-        // Dark cinema contrast activates on GLASS_MV_CARD OR when live blurred MV fills behind standard Lyrics
-        val darkStageFactor = maxOf(cinemaFactor, blurredLiveMvFactor)
-
-        // Smooth hardware GPU blur behind standard full-screen Lyrics (Desktop Cinema parity, toggleable).
-        // In GLASS_MV_CARD ("Kính nổi MV"), keep the 16:9 MV crisp behind the translucent glass card!
-        val liveMvBlurDp = when {
-            useFullBlurredMvInLyrics -> 26f * tEase * backdropBlurWeight
-            else -> 0f
-        }
-        val liveMvDimAlpha = when {
-            useFullBlurredMvInLyrics -> 0.48f * tEase * backdropBlurWeight
-            else -> 0f
-        }
+        // Dark cinema contrast activates strictly on OLED GLASS_MV_CARD; standard Lyrics uses the classic ambient backdrop.
+        val darkStageFactor = cinemaFactor
 
         var cinemaChromeHidden by remember { mutableStateOf(false) }
         LaunchedEffect(isGlassMvMode, t < 0.35f, q > 0.1f) {
@@ -958,21 +933,21 @@ fun FullNowPlayingScreen(
         val miniHeaderTop = statusBarTop + 32.dp
         val artH0 = (controlsTop - 4.dp).coerceIn(screenH * 0.50f, screenH * 0.62f)
 
-        // 1) Shared Morphing Album Cover / Full-Screen MV Stage geometry:
-        //    - Standard mode (no MV or blur OFF): Full-Bleed -> 56dp Mini Header.
-        //    - GLASS_MV_CARD or Standard mode with live blurred MV ON: Full-Bleed -> Full-Screen MV (same ExoPlayer!)
-        val targetArtW = lerp(56.dp, screenW, fullStageMvWeight)
-        val targetArtH = lerp(56.dp, screenH, fullStageMvWeight)
-        val targetArtX = lerp(22.dp, 0.dp, fullStageMvWeight)
-        val targetArtY = lerp(miniHeaderTop, 0.dp, fullStageMvWeight)
-        val targetArtCorner = lerp(12.dp, 0.dp, fullStageMvWeight)
+        // 1) Shared Morphing Album Cover / Animated Cover geometry:
+        //    - Standard Lyrics modes: Full-Bleed -> crisp 56dp Mini Header beside Title/Artist over classic ambient backdrop.
+        //    - GLASS_MV_CARD mode: Full-Bleed -> Full-Screen stage behind floating frosted glass 3-line card.
+        val targetArtW = lerp(56.dp, screenW, glassMvModeWeight)
+        val targetArtH = lerp(56.dp, screenH, glassMvModeWeight)
+        val targetArtX = lerp(22.dp, 0.dp, glassMvModeWeight)
+        val targetArtY = lerp(miniHeaderTop, 0.dp, glassMvModeWeight)
+        val targetArtCorner = lerp(12.dp, 0.dp, glassMvModeWeight)
 
         val artW = lerp(screenW, targetArtW, tEase)
         val artH = lerp(artH0, targetArtH, tEase)
         val artX = lerp(0.dp, targetArtX, tEase)
         val artY = lerp(0.dp, targetArtY, tEase)
         val artCorner = lerp(0.dp, targetArtCorner, tEase)
-        val artEdgeSolid = ((t / 0.42f).coerceIn(0f, 1f)).coerceAtLeast(fullMvFactor)
+        val artEdgeSolid = ((t / 0.42f).coerceIn(0f, 1f)).coerceAtLeast(cinemaFactor)
 
         // 2) Shared Title + Artist geometry (glides across shrinking cover into top-left beside 56dp thumb;
         //    fades cleanly out in GLASS_MV_CARD because the floating glass card carries the cover/title header!)
@@ -1023,21 +998,12 @@ fun FullNowPlayingScreen(
                     onDragStopped = { velY -> settleVerticalGesture(velY) }
                 )
         ) {
-            // LAYER 0: Rich Saturated Velvet OLED Ambient Blur Backdrop (+ toggleable solid/cinema scrim)
+            // LAYER 0: Rich Saturated Velvet OLED Ambient Blur Backdrop (classic pre-blur Lyrics look)
             AuralisAmbientBlurBackdrop(
                 visuals = visuals,
                 blurStyle = blurStyle,
                 isPlaying = state.isPlaying
             )
-            val solidNoBlurScrimAlpha = (tEase * (1f - backdropBlurWeight) * (1f - glassMvModeWeight)).coerceIn(0f, 1f)
-            if (solidNoBlurScrimAlpha > 0.005f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { alpha = solidNoBlurScrimAlpha * 0.94f }
-                        .background(if (ext.isDark) Color(0xFF07070A) else MaterialTheme.colorScheme.background)
-                )
-            }
             if (cinemaFactor > 0.005f) {
                 Box(
                     modifier = Modifier
@@ -1058,7 +1024,7 @@ fun FullNowPlayingScreen(
                         alpha = primaryLayerAlpha
                     }
             ) {
-                // LAYER 1: SINGLE SHARED MORPHING 1200px HD ALBUM COVER / FULL-SCREEN CINEMA & BLURRED MV
+                // LAYER 1: SINGLE SHARED MORPHING 1200px HD ALBUM COVER / APPLE MOTION ANIMATED ARTWORK
                 Box(
                     modifier = Modifier
                         .offset {
@@ -1069,19 +1035,19 @@ fun FullNowPlayingScreen(
                         }
                         .size(width = artW, height = artH)
                         .graphicsLayer {
-                            shadowElevation = tEase * (1f - fullStageMvWeight) * with(density) { 16.dp.toPx() }
+                            shadowElevation = tEase * (1f - glassMvModeWeight) * with(density) { 16.dp.toPx() }
                             shape = RoundedCornerShape(artCorner)
                             clip = true
                         }
                         .onGloballyPositioned { coverTopLeftInRoot = it.boundsInRoot().topLeft }
-                        .pointerInput(track.id, isFavorite, isGlassMvMode, useFullBlurredMvInLyrics) {
+                        .pointerInput(track.id, isFavorite, isGlassMvMode) {
                             detectTapGestures(
                                 onTap = {
                                     if (stage.value > 0.65f) {
                                         haptics.trigger(HapticCue.TAP)
                                         if (isGlassMvMode) {
                                             cinemaChromeHidden = !cinemaChromeHidden
-                                        } else if (!useFullBlurredMvInLyrics) {
+                                        } else {
                                             animateToStage(0f)
                                         }
                                     }
@@ -1191,12 +1157,12 @@ fun FullNowPlayingScreen(
                             animatedBanner = if (animatedBanner?.trackId == artTrackId) animatedBanner else null,
                             isPlaying = state.isPlaying,
                             playbackPositionMs = displayPosMs,
-                            isVisible = (t < 0.72f || isGlassMvMode || useFullBlurredMvInLyrics) && q < 0.12f,
+                            isVisible = (t < 0.72f || isGlassMvMode) && q < 0.12f,
                             enabled = animatedBannerEnabled,
                             crossfadeMs = 0,
                             cinemaFitFraction = cinemaFactor,
-                            blurRadiusDp = liveMvBlurDp,
-                            dimAlpha = liveMvDimAlpha,
+                            blurRadiusDp = 0f,
+                            dimAlpha = 0f,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -1214,40 +1180,6 @@ fun FullNowPlayingScreen(
                                         1f to Color.Transparent
                                     )
                                 )
-                        )
-                    }
-                }
-
-                // LAYER 1B: Crisp 56dp Mini Album Thumbnail at top-left when Layer 1 stays full-screen blurred MV behind standard Lyrics
-                if (blurredLiveMvFactor > 0.02f) {
-                    Box(
-                        modifier = Modifier
-                            .offset {
-                                IntOffset(
-                                    with(density) { 22.dp.roundToPx() },
-                                    with(density) { miniHeaderTop.roundToPx() }
-                                )
-                            }
-                            .size(56.dp)
-                            .graphicsLayer {
-                                alpha = blurredLiveMvFactor
-                                val sc = lerpFloat(0.86f, 1f, blurredLiveMvFactor)
-                                scaleX = sc
-                                scaleY = sc
-                                shadowElevation = with(density) { 12.dp.toPx() }
-                                shape = RoundedCornerShape(12.dp)
-                                clip = true
-                            }
-                            .clickable(enabled = blurredLiveMvFactor > 0.5f) {
-                                haptics.trigger(HapticCue.TAP)
-                                animateToStage(0f)
-                            }
-                    ) {
-                        TrackArtwork(
-                            artworkUrl = track.artworkUrl,
-                            contentDescription = track.title,
-                            size = 56.dp,
-                            cornerRadius = 12.dp
                         )
                     }
                 }
@@ -1489,36 +1421,9 @@ fun FullNowPlayingScreen(
                 }
                 }
 
-                // LAYER 4: RIGHT-SIDE FLOATING GLASS ACTION RAIL (Blur toggle + Lyrics<->Spectrum toggle + ^ + ♡)
+                // LAYER 4: RIGHT-SIDE FLOATING GLASS ACTION RAIL (Lyrics<->Spectrum toggle + ^ + ♡)
                 if (chromeAlpha > 0.01f) {
                 if (stage1RailAlpha > 0.02f) {
-                    // Backdrop Blur ON/OFF button (hidden in GLASS_MV_CARD mode where 16:9 MV intentionally stays crisp)
-                    if (!isGlassMvMode) {
-                        FlagshipCircleActionButton(
-                            icon = if (lyricsBackdropBlur) Icons.Rounded.BlurOn else Icons.Rounded.BlurOff,
-                            contentDescription = if (lyricsBackdropBlur) "Tắt mờ nền khi xem lời" else "Bật mờ nền khi xem lời",
-                            tint = controlsTint.copy(alpha = if (lyricsBackdropBlur) 0.98f else 0.78f),
-                            containerColor = if (lyricsBackdropBlur) effectivePillActiveFill else effectivePillFill,
-                            onClick = {
-                                if (stage1RailAlpha < 0.35f) return@FlagshipCircleActionButton
-                                onToggleLyricsBackdropBlur()
-                            },
-                            modifier = Modifier
-                                .offset {
-                                    IntOffset(
-                                        with(density) { rightRailX.roundToPx() },
-                                        with(density) { (controlsTop - 202.dp).roundToPx() }
-                                    )
-                                }
-                                .graphicsLayer {
-                                    alpha = stage1RailAlpha
-                                    val sc = lerpFloat(0.84f, 1f, stage1RailAlpha)
-                                    scaleX = sc
-                                    scaleY = sc
-                                }
-                        )
-                    }
-
                     // Lyrics <-> Live Spectrum Visualizer toggle button (exact Desktop Cinema parity!)
                     val isVizActive = effectiveStagePane == LyricsStagePaneMode.VISUALIZER
                     FlagshipCircleActionButton(
@@ -1976,14 +1881,6 @@ fun FullNowPlayingScreen(
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuickPillChip(
-                        icon = if (lyricsBackdropBlur) Icons.Rounded.BlurOn else Icons.Rounded.BlurOff,
-                        label = if (lyricsBackdropBlur) "Mờ nền lời: Bật" else "Mờ nền lời: Tắt",
-                        bg = if (lyricsBackdropBlur) ext.chipSelectedBg else ext.chipFill,
-                        fg = if (lyricsBackdropBlur) ext.chipSelectedFg else MaterialTheme.colorScheme.onSurface,
-                        onClick = onToggleLyricsBackdropBlur,
-                        modifier = Modifier.weight(1f)
-                    )
-                    QuickPillChip(
                         icon = if (effectiveStagePane == LyricsStagePaneMode.VISUALIZER) Icons.Rounded.Lyrics else Icons.Rounded.Equalizer,
                         label = if (effectiveStagePane == LyricsStagePaneMode.VISUALIZER) "Xem Lời" else "Phổ âm thanh",
                         bg = if (effectiveStagePane == LyricsStagePaneMode.VISUALIZER) ext.chipSelectedBg else ext.chipFill,
@@ -1995,9 +1892,6 @@ fun FullNowPlayingScreen(
                         },
                         modifier = Modifier.weight(1f)
                     )
-                }
-
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuickPillChip(
                         icon = Icons.Rounded.AutoAwesome,
                         label = "Kiểu lời: ${lyricStyle.labelVi}",
@@ -2013,6 +1907,9 @@ fun FullNowPlayingScreen(
                         },
                         modifier = Modifier.weight(1f)
                     )
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuickPillChip(
                         icon = Icons.Rounded.Share,
                         label = "Chia sẻ",

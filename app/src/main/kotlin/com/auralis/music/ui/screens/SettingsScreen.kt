@@ -299,8 +299,8 @@ fun SettingsScreen(
                 HorizontalDivider(color = ext.chromeHairline, modifier = Modifier.padding(vertical = 12.dp))
 
                 SettingsSwitchRow(
-                    title = "Ưu tiên banner động & MV",
-                    subtitle = "Tự hiển thị bìa động Apple Motion hoặc MV tắt tiếng thay ảnh tĩnh (tự dừng khi tắt màn hình)",
+                    title = "Ưu tiên ảnh bìa động",
+                    subtitle = "Tự hiển thị ảnh bìa động Apple Motion thay ảnh tĩnh khi có sẵn (tự dừng khi tắt màn hình)",
                     checked = prefs.animatedBannerEnabled,
                     onCheckedChange = {
                         haptics.trigger(HapticCue.TOGGLE)
@@ -460,18 +460,6 @@ fun SettingsScreen(
                     onCheckedChange = {
                         haptics.trigger(HapticCue.TOGGLE)
                         onSetLyricGlow(it)
-                    }
-                )
-
-                HorizontalDivider(color = ext.chromeHairline, modifier = Modifier.padding(vertical = 10.dp))
-
-                SettingsSwitchRow(
-                    title = "Làm mờ nền khi xem lời",
-                    subtitle = "Giữ MV/ảnh nền chuyển động làm mờ chiều sâu giống bản máy tính khi vuốt lên xem lời (bật/tắt nhanh ngay trên trình phát)",
-                    checked = prefs.lyricsBackdropBlur,
-                    onCheckedChange = {
-                        haptics.trigger(HapticCue.TOGGLE)
-                        onSetLyricsBackdropBlur(it)
                     }
                 )
             }

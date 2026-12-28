@@ -37,12 +37,9 @@ data class AnimatedBannerMedia(
 )
 
 /**
- * Zero-Hallucination 3-Tier Animated Cover / Official MV Resolver:
- *  1) Direct YouTube Official MV (lip-synced 720p/480p H.264) when playing an Official MV directly
- *  2) Apple Music Animated Motion Cover (3:4 portrait / 1:1 HLS looping studio artwork)
- *  3) Strictly verified Paired Official YouTube MV (must carry Official MV cue, belong to the real
- *     credited artist's channel, match title/duration, and contain zero cover/rock/remix/lyric noise)
- *  4) Clean null fallback -> Now Playing displays crisp 1200px HD album art without inventing fake MVs.
+ * Android Animated Artwork Resolver (Apple Motion preferred, clean static cover fallback):
+ *  1) Apple Music Animated Motion Cover (3:4 tall portrait / 1:1 HLS looping studio artwork)
+ *  2) Clean null fallback -> displays crisp 1200px HD static album cover (YouTube MVs disabled on mobile).
  */
 class AnimatedBannerResolver(
     baseHttpClient: OkHttpClient,
@@ -310,35 +307,9 @@ class AnimatedBannerResolver(
     }
 
     private suspend fun resolveInternal(track: Track): AnimatedBannerMedia? = coroutineScope {
-        val isYtTrack = track.source == TrackSource.YOUTUBE && track.id.length == 11
-
-        val directBackdropDeferred = async {
-            if (!isYtTrack) null
-            else ytClient.getCachedVideoBackdrop(track.id) ?: ytClient.resolveVideoBackdrop(track.id)
-        }
-
-        val appleMotionDeferred = async {
-            runCatching { resolveAppleMusicMotionCover(track.title, track.displayArtist) }.getOrNull()
-        }
-
-        val directBackdrop = directBackdropDeferred.await()
-
-        // 1) Playing a real Official MV / VEVO / Visualizer directly -> always prefer lip-synced MV!
-        if (directBackdrop != null && isDirectMotionVideoEligible(track, directBackdrop)) {
-            appleMotionDeferred.cancel()
-            return@coroutineScope AnimatedBannerMedia(
-                trackId = track.id,
-                videoUrl = directBackdrop.url,
-                userAgent = directBackdrop.userAgent,
-                isHls = false,
-                syncToAudio = true,
-                startOffsetMs = 0L,
-                kind = AnimatedBannerKind.YOUTUBE_DIRECT_MV
-            )
-        }
-
-        // 2) Apple Music studio Animated Motion Cover (3:4 tall portrait / 1:1 looping artwork)
-        val appleUrl = appleMotionDeferred.await()
+        // Mobile prioritizes studio Apple Motion animated artwork and falls back cleanly to crisp static cover.
+        // YouTube MVs are intentionally disabled on Android.
+        val appleUrl = runCatching { resolveAppleMusicMotionCover(track.title, track.displayArtist) }.getOrNull()
         if (!appleUrl.isNullOrBlank()) {
             return@coroutineScope AnimatedBannerMedia(
                 trackId = track.id,
@@ -348,84 +319,6 @@ class AnimatedBannerResolver(
                 syncToAudio = false,
                 startOffsetMs = 0L,
                 kind = AnimatedBannerKind.APPLE_MOTION
-            )
-        }
-
-        // 3) Strict Paired Official MV lookup across YouTube Web (Official Music Video + Official MV) & YTM Videos
-        val cleanTitle = cleanTitleForSearch(track.title)
-        val primaryArtist = cleanArtistForSearch(track.displayArtist)
-        if (cleanTitle.isBlank() || primaryArtist.isBlank()) return@coroutineScope null
-
-        val webOmvDef = async {
-            runCatching { ytClient.searchYoutubeWeb("$cleanTitle $primaryArtist Official Music Video", 6) }
-                .getOrDefault(emptyList())
-        }
-        val webMvDef = async {
-            runCatching { ytClient.searchYoutubeWeb("$cleanTitle $primaryArtist Official MV", 6) }
-                .getOrDefault(emptyList())
-        }
-        val ytmVidDef = async {
-            runCatching { ytClient.searchMusicVideos("$cleanTitle $primaryArtist", 6) }
-                .getOrDefault(emptyList())
-        }
-
-        val seenIds = HashSet<String>().apply { add(track.id) }
-        val rawCandidates = ArrayList<Track>()
-        for (c in webOmvDef.await() + webMvDef.await() + ytmVidDef.await()) {
-            if (c.id.length == 11 && seenIds.add(c.id)) {
-                rawCandidates.add(c)
-            }
-        }
-
-        val credited = splitCreditedArtists(track.displayArtist)
-        val rankedCandidates = rawCandidates
-            .filter { cand ->
-                if (STATIC_AUDIO_CUE_REGEX.containsMatchIn(cand.title) && !STATIC_AUDIO_CUE_REGEX.containsMatchIn(track.title)) {
-                    return@filter false
-                }
-                if (hasDisallowedNoise(track.title, cand.title, cand.displayArtist)) return@filter false
-                titleMatchesStrict(track.title, cand.title)
-            }
-            .sortedByDescending { cand ->
-                var score = 0
-                if (channelMatchesAnyCreditedArtist(credited, cand.displayArtist)) score += 6
-                if (OFFICIAL_MV_CUE_REGEX.containsMatchIn(cand.title)) score += 4
-                if (Regex("""official\s*(music\s*)?video|official\s*mv""", RegexOption.IGNORE_CASE).containsMatchIn(cand.title)) {
-                    score += 2
-                }
-                score
-            }
-            .take(6)
-
-        for (cand in rankedCandidates) {
-            val pairedBackdrop = ytClient.resolveVideoBackdrop(cand.id) ?: continue
-            if (!pairedBackdrop.isLikelyMotionVideo) continue
-
-            val verified = isStrictOfficialMvMatch(
-                targetTitle = track.title,
-                targetArtist = track.displayArtist,
-                candidateTitle = pairedBackdrop.videoTitle.ifBlank { cand.title },
-                candidateChannel = pairedBackdrop.author.ifBlank { cand.displayArtist },
-                targetDurationMs = track.durationMs,
-                candidateDurationSec = pairedBackdrop.durationSec,
-                musicVideoType = pairedBackdrop.musicVideoType
-            )
-            if (!verified) continue
-
-            val sponsorIntroSec = fetchSponsorBlockIntroOffsetSec(cand.id)
-            val introSec = estimatePairedMvIntroOffsetSec(
-                mvDurationSec = pairedBackdrop.durationSec,
-                audioDurationMs = track.durationMs,
-                sponsorIntroSec = sponsorIntroSec
-            )
-            return@coroutineScope AnimatedBannerMedia(
-                trackId = track.id,
-                videoUrl = pairedBackdrop.url,
-                userAgent = pairedBackdrop.userAgent,
-                isHls = false,
-                syncToAudio = true,
-                startOffsetMs = (introSec * 1000.0).toLong().coerceAtLeast(0L),
-                kind = AnimatedBannerKind.YOUTUBE_PAIRED_MV
             )
         }
         null
