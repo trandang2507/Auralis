@@ -410,6 +410,7 @@
         highlightLyricIndex(targetIdx, { instant: true, forceResume: true });
       });
     }
+    syncActiveMotionVideos();
     $('#dockEqBadge').classList.toggle('active', Boolean(s.eqEnabled));
 
     // Update theme icon sun/moon
@@ -628,6 +629,7 @@
     videoEl._syncToAudio = false;
     videoEl._mvOffsetMs = 0;
     videoEl._lastSyncSeekMs = 0;
+    videoEl._bannerKey = '';
     videoEl.classList.remove('ready');
     if (videoEl.id === 'cinemaBgVideo') {
       $('#cinemaOverlay')?.classList.remove('has-mv-ready');
@@ -679,13 +681,34 @@
   }
 
   function attachMotionToVideo(videoEl, banner, opts = {}) {
-    detachVideo(videoEl);
     const s = state.store.settings;
-    if (!videoEl || !banner || !banner.videoUrl || s.dataSaver) return;
-    if (banner.badgeLabel === 'MOTION' && !s.animatedCoversEnabled) return;
-    if (banner.badgeLabel === 'MV' && !s.ytVideoEnabled) return;
+    if (!videoEl || !banner || !banner.videoUrl || s.dataSaver) {
+      detachVideo(videoEl);
+      return;
+    }
+    if (banner.badgeLabel === 'MOTION' && !s.animatedCoversEnabled) {
+      detachVideo(videoEl);
+      return;
+    }
+    if (banner.badgeLabel === 'MV' && !s.ytVideoEnabled) {
+      detachVideo(videoEl);
+      return;
+    }
 
     const previewOnly = Boolean(opts.previewOnly);
+    const nextKey = `${banner.videoUrl}|${previewOnly ? '1' : '0'}`;
+    if (videoEl._bannerKey === nextKey && (videoEl.src || state.hlsInstances.has(videoEl))) {
+      // Already attached to the exact same stream — avoid re-buffering/flicker on mode toggle!
+      if (videoEl._syncToAudio) syncMvVideoToAudio(videoEl, false);
+      if (videoEl.id === 'cinemaBgVideo' && videoEl.classList.contains('ready')) {
+        $('#cinemaOverlay')?.classList.add('has-mv-ready');
+      }
+      return;
+    }
+
+    detachVideo(videoEl);
+    videoEl._bannerKey = nextKey;
+
     const shouldSync = !previewOnly && Boolean(banner.syncToAudio);
     videoEl._syncToAudio = shouldSync;
     videoEl._mvOffsetMs = Number(banner.startOffsetMs) || 0;
@@ -714,11 +737,22 @@
     };
 
     if (banner.isHls && window.Hls && window.Hls.isSupported()) {
-      const hls = new window.Hls({ enableWorker: true, maxBufferLength: 10 });
+      const hls = new window.Hls({
+        enableWorker: true,
+        maxBufferLength: 10,
+        capLevelToPlayerSize: false
+      });
       state.hlsInstances.set(videoEl, hls);
       hls.loadSource(banner.videoUrl);
       hls.attachMedia(videoEl);
-      hls.on(window.Hls.Events.MANIFEST_PARSED, markReady);
+      hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+        if (Array.isArray(hls.levels) && hls.levels.length > 0) {
+          const bestIdx = hls.levels.length - 1;
+          hls.currentLevel = bestIdx;
+          hls.nextLevel = bestIdx;
+        }
+        markReady();
+      });
       hls.on(window.Hls.Events.ERROR, (_ev, data) => {
         if (data?.fatal) {
           detachVideo(videoEl);
@@ -727,13 +761,52 @@
     } else if (!banner.isHls) {
       const vidParam = banner.mvVideoId || banner.trackId || '';
       const clenPart = banner.contentLength ? `&clen=${encodeURIComponent(String(banner.contentLength))}` : '';
-      const proxied = `${state.proxyBaseUrl}/stream/video?url=${encodeURIComponent(banner.videoUrl)}&ua=${encodeURIComponent(banner.userAgent || '')}&vid=${encodeURIComponent(vidParam)}${clenPart}`;
+      const mimePart = banner.mimeType ? `&mime=${encodeURIComponent(String(banner.mimeType))}` : '';
+      const proxied = `${state.proxyBaseUrl}/stream/video?url=${encodeURIComponent(banner.videoUrl)}&ua=${encodeURIComponent(banner.userAgent || '')}&vid=${encodeURIComponent(vidParam)}${clenPart}${mimePart}`;
       videoEl.src = proxied;
       videoEl.addEventListener('loadedmetadata', () => {
         if (shouldSync) syncMvVideoToAudio(videoEl, true);
       }, { once: true });
       videoEl.addEventListener('canplay', markReady, { once: true });
       videoEl.load();
+    }
+  }
+
+  /**
+   * Attaches the MV/Motion video ONLY to the currently visible video surface(s) so 2K/4K streams
+   * get 100% dedicated network + GPU decode bandwidth instead of triple-fetching in hidden elements.
+   */
+  function syncActiveMotionVideos() {
+    const banner = state.currentBanner;
+    const stageVid = $('#stageArtVideo');
+    const cinBgVid = $('#cinemaBgVideo');
+    const cinCardVid = $('#cinemaCardVideo');
+    const overlay = $('#cinemaOverlay');
+    if (!banner) {
+      detachVideo(stageVid);
+      detachVideo(cinBgVid);
+      detachVideo(cinCardVid);
+      return;
+    }
+    const cinemaOpen = overlay && !overlay.classList.contains('hidden');
+    if (!cinemaOpen) {
+      detachVideo(cinBgVid);
+      detachVideo(cinCardVid);
+      attachMotionToVideo(stageVid, banner);
+      return;
+    }
+    // Cinema open: detach hidden sidebar preview so full-screen 2K/4K MV gets 100% bandwidth
+    detachVideo(stageVid);
+    const pStyle = overlay.getAttribute('data-style') || 'cinema';
+    if (pStyle === 'glass_mv') {
+      detachVideo(cinCardVid);
+      attachMotionToVideo(cinBgVid, banner);
+    } else if (pStyle === 'card') {
+      detachVideo(cinBgVid);
+      attachMotionToVideo(cinCardVid, banner);
+    } else {
+      attachMotionToVideo(cinBgVid, banner);
+      attachMotionToVideo(cinCardVid, banner);
     }
   }
 
@@ -1072,11 +1145,7 @@
       window.auralis.banner.resolve(track, false).then((banner) => {
         if (engine.currentTrack?.id !== track.id || !banner) return;
         state.currentBanner = banner;
-        attachMotionToVideo($('#stageArtVideo'), banner);
-        if (!$('#cinemaOverlay').classList.contains('hidden')) {
-          attachMotionToVideo($('#cinemaBgVideo'), banner);
-          attachMotionToVideo($('#cinemaCardVideo'), banner);
-        }
+        syncActiveMotionVideos();
       }).catch(() => {});
     }
   }
@@ -3774,10 +3843,7 @@
         }
       }, 80);
     });
-    if (state.currentBanner) {
-      attachMotionToVideo($('#cinemaBgVideo'), state.currentBanner);
-      attachMotionToVideo($('#cinemaCardVideo'), state.currentBanner);
-    }
+    syncActiveMotionVideos();
   }
 
   function closeCinemaMode() {
@@ -3791,8 +3857,7 @@
     cinemaCloseTimer = setTimeout(() => {
       overlay.classList.add('hidden');
       overlay.classList.remove('is-closing');
-      detachVideo($('#cinemaBgVideo'));
-      detachVideo($('#cinemaCardVideo'));
+      syncActiveMotionVideos();
       cinemaCloseTimer = null;
     }, 280);
   }

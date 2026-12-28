@@ -14,7 +14,8 @@ const {
   argbIntToRgb,
   computeProbeOffset,
   mergeUnifiedSearchResults,
-  isLikelyStaticStillVideo
+  isLikelyStaticStillVideo,
+  pickBestDesktopVideoFormat
 } = require('../services/ytmClient');
 const {
   AnimatedBannerService,
@@ -1024,4 +1025,35 @@ test('Desktop Floating Glass MV Lyrics Card (glass_mv) renders full-screen cover
   assert.match(appJs, /#cinemaGlassLyrics/);
   assert.match(appJs, /function toggleCinemaChromeHidden\(/);
   assert.match(appJs, /e\.key\.toLowerCase\(\)\s*===\s*'h'/);
+  assert.match(appJs, /function syncActiveMotionVideos\(/);
+});
+
+test('pickBestDesktopVideoFormat unlocks sharp 2K QHD VP9 (1440p & ultrawide 2560x1070) over blurry 1080p H.264', () => {
+  // Real Đừng Làm Trái Tim Anh Đau format table (3:2 aspect)
+  const formats3x2 = [
+    { itag: 313, url: 'https://v/313', width: 3240, height: 2160, bitrate: 15061000, mimeType: 'video/webm; codecs="vp9"' },
+    { itag: 401, url: 'https://v/401', width: 3240, height: 2160, bitrate: 11610000, mimeType: 'video/mp4; codecs="av01.0.12M.08"' },
+    { itag: 271, url: 'https://v/271', width: 2160, height: 1440, bitrate: 7325000, mimeType: 'video/webm; codecs="vp9"' },
+    { itag: 400, url: 'https://v/400', width: 2160, height: 1440, bitrate: 5611000, mimeType: 'video/mp4; codecs="av01.0.12M.08"' },
+    { itag: 137, url: 'https://v/137', width: 1620, height: 1080, bitrate: 3657000, mimeType: 'video/mp4; codecs="avc1.640028"' }
+  ];
+  const picked = pickBestDesktopVideoFormat(formats3x2);
+  assert.equal(picked.itag, 271);
+  assert.equal(picked.mimeType, 'video/webm');
+  assert.equal(picked.width, 2160);
+  assert.equal(picked.height, 1440);
+
+  // Real Chúng Ta Của Hiện Tại ultrawide 2.39:1 format table (2560x1070 2K VP9 vs 1920x804 H.264)
+  const formatsWide = [
+    { itag: 271, url: 'https://v/271w', width: 2560, height: 1070, bitrate: 6549000, mimeType: 'video/webm; codecs="vp09.00.50.08"' },
+    { itag: 137, url: 'https://v/137w', width: 1920, height: 804, bitrate: 3227000, mimeType: 'video/mp4; codecs="avc1.640028"' },
+    { itag: 248, url: 'https://v/248w', width: 1920, height: 804, bitrate: 1589000, mimeType: 'video/webm; codecs="vp09.00.40.08"' }
+  ];
+  const pickedWide = pickBestDesktopVideoFormat(formatsWide);
+  assert.equal(pickedWide.itag, 271);
+  assert.equal(pickedWide.width, 2560);
+
+  // When only 1080p exists, must pick highest bitrate (itag 137 @ 3.2 Mbps over itag 248 @ 1.5 Mbps)
+  const fhdOnly = formatsWide.filter((f) => f.width <= 1920);
+  assert.equal(pickBestDesktopVideoFormat(fhdOnly).itag, 137);
 });

@@ -129,14 +129,17 @@ class StreamProxyServer {
       const ua = urlObj.searchParams.get('ua') || 'Mozilla/5.0';
       const vid = urlObj.searchParams.get('vid') || '';
       const clenParam = Number.parseInt(urlObj.searchParams.get('clen') || '0', 10) || null;
+      const mimeParam = /^video\/(mp4|webm)/i.test(urlObj.searchParams.get('mime') || '')
+        ? urlObj.searchParams.get('mime').toLowerCase()
+        : 'video/mp4';
       if (!target || !/^https?:\/\//i.test(target)) {
         res.writeHead(400);
         res.end();
         return;
       }
       await this.pipeBoundedRemote(req, res, {
-        initialStream: { url: target, userAgent: ua, mimeType: 'video/mp4', contentLength: clenParam },
-        fallbackMime: 'video/mp4',
+        initialStream: { url: target, userAgent: ua, mimeType: mimeParam, contentLength: clenParam },
+        fallbackMime: mimeParam,
         onRecover:
           vid.length === 11 && typeof this.ytmClient?.resolveVideoBackdrop === 'function'
             ? async (failedStream) => {
