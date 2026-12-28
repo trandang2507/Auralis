@@ -13,6 +13,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -594,6 +596,9 @@ class YouTubeMusicClient(
         runCatching { resolveAudioStream(videoId, targetBitrateKbps) }
     }
 
+    private val visitorMutex = Mutex()
+    private val newReleasesMutex = Mutex()
+
     private suspend fun rotateGuestSession(): String? {
         cachedVisitorData = null
         val fresh = ensureVisitorData()
@@ -601,31 +606,36 @@ class YouTubeMusicClient(
         return fresh
     }
 
+    suspend fun warmSession(): String? = withContext(Dispatchers.IO) { ensureVisitorData() }
+
     private suspend fun ensureVisitorData(): String? {
         cachedVisitorData?.takeIf { it.isNotBlank() }?.let { return it }
-        val vdBody = buildJsonObject { put("context", webRemixContext()) }.toString()
-        val res = postJson("${YTM_API}visitor_id?prettyPrint=false", vdBody, ytmHeaders())
-        val fromApi = res?.get("responseContext")?.jsonObject?.get("visitorData")?.jsonPrimitive?.contentOrNull
-        if (!fromApi.isNullOrBlank()) {
-            cachedVisitorData = fromApi
-            healthTracker.syncSession(fromApi)
-            return fromApi
-        }
-        val fromSw = runCatching {
-            val req = Request.Builder()
-                .url("$YTM_ORIGIN/sw.js_data")
-                .header("User-Agent", USER_AGENT_WEB)
-                .build()
-            okHttpClient.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                Regex(""""(Cg[A-Za-z0-9_%-]{18,})"""").find(raw)?.groupValues?.getOrNull(1)
+        return visitorMutex.withLock {
+            cachedVisitorData?.takeIf { it.isNotBlank() }?.let { return@withLock it }
+            val vdBody = buildJsonObject { put("context", webRemixContext()) }.toString()
+            val res = postJson("${YTM_API}visitor_id?prettyPrint=false", vdBody, ytmHeaders())
+            val fromApi = res?.get("responseContext")?.jsonObject?.get("visitorData")?.jsonPrimitive?.contentOrNull
+            if (!fromApi.isNullOrBlank()) {
+                cachedVisitorData = fromApi
+                healthTracker.syncSession(fromApi)
+                return@withLock fromApi
             }
-        }.getOrNull()
-        if (!fromSw.isNullOrBlank()) {
-            cachedVisitorData = fromSw
-            healthTracker.syncSession(fromSw)
+            val fromSw = runCatching {
+                val req = Request.Builder()
+                    .url("$YTM_ORIGIN/sw.js_data")
+                    .header("User-Agent", USER_AGENT_WEB)
+                    .build()
+                okHttpClient.newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    Regex(""""(Cg[A-Za-z0-9_%-]{18,})"""").find(raw)?.groupValues?.getOrNull(1)
+                }
+            }.getOrNull()
+            if (!fromSw.isNullOrBlank()) {
+                cachedVisitorData = fromSw
+                healthTracker.syncSession(fromSw)
+            }
+            cachedVisitorData
         }
-        return cachedVisitorData
     }
 
     suspend fun getSearchSuggestions(input: String): SearchSuggestionsResult = withContext(Dispatchers.IO) {
@@ -757,6 +767,79 @@ class YouTubeMusicClient(
         if (fallbackQuery.isNotBlank()) searchSongs(fallbackQuery, limit = 25) else emptyList()
     }
 
+    private val fastSearchClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(3_500, TimeUnit.MILLISECONDS)
+            .readTimeout(3_800, TimeUnit.MILLISECONDS)
+            .build()
+    }
+
+    private fun extractYtInitialData(html: String): JsonObject? {
+        val markers = listOf("var ytInitialData = ", "window[\"ytInitialData\"] = ", "ytInitialData = ")
+        for (marker in markers) {
+            val idx = html.indexOf(marker)
+            if (idx < 0) continue
+            val start = html.indexOf('{', idx + marker.length)
+            if (start < 0) continue
+            var depth = 0
+            var inStr = false
+            var escaped = false
+            for (i in start until html.length) {
+                val ch = html[i]
+                if (inStr) {
+                    if (escaped) escaped = false
+                    else if (ch == '\\') escaped = true
+                    else if (ch == '"') inStr = false
+                } else {
+                    when (ch) {
+                        '"' -> inStr = true
+                        '{' -> depth++
+                        '}' -> {
+                            depth--
+                            if (depth == 0) {
+                                return runCatching {
+                                    json.parseToJsonElement(html.substring(start, i + 1)).jsonObject
+                                }.getOrNull()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun fetchYoutubeResultsHtml(query: String): JsonObject? {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val req = Request.Builder()
+            .url("$YT_ORIGIN/results?search_query=$encoded&hl=vi&gl=VN")
+            .get()
+            .header("User-Agent", USER_AGENT_WEB)
+            .header("Accept-Language", "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7")
+            .build()
+        return runCatching {
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val html = resp.body?.string() ?: return@use null
+                extractYtInitialData(html)
+            }
+        }.getOrNull()
+    }
+
+    private fun postJsonFastSearch(url: String, jsonBody: String, headers: Map<String, String>): JsonObject? {
+        val builder = Request.Builder()
+            .url(url)
+            .post(jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
+        headers.forEach { (k, v) -> builder.header(k, v) }
+        return runCatching {
+            fastSearchClient.newCall(builder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val raw = resp.body?.string() ?: return@use null
+                json.parseToJsonElement(raw).jsonObject
+            }
+        }.getOrNull()
+    }
+
     private fun searchYoutubeWebFallback(query: String, limit: Int = 10): List<Track> {
         val body = buildJsonObject {
             putJsonObject("context") {
@@ -775,7 +858,9 @@ class YouTubeMusicClient(
             "Origin" to YT_ORIGIN,
             "Referer" to "$YT_ORIGIN/"
         )
-        val root = postJson("$YT_ORIGIN/youtubei/v1/search?prettyPrint=false", body, headers) ?: return emptyList()
+        val root = postJsonFastSearch("$YT_ORIGIN/youtubei/v1/search?prettyPrint=false", body, headers)
+            ?: fetchYoutubeResultsHtml(query)
+            ?: return emptyList()
         val nodes = mutableListOf<JsonObject>()
         findObjectsByKey(root, "videoRenderer", nodes)
         val out = ArrayList<Track>(limit)
@@ -812,19 +897,40 @@ class YouTubeMusicClient(
         return out
     }
 
+    /**
+     * Lightweight single-call YouTube Music Songs search for Mood chips (falls back cleanly to HTML results
+     * if POST /youtubei/v1/search is rate-limited/tar-pitted).
+     */
+    suspend fun searchSongsFast(query: String, limit: Int = 12): List<Track> = withContext(Dispatchers.IO) {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isBlank()) return@withContext emptyList()
+        ensureVisitorData()
+        val songs = withTimeoutOrNull(3_800L) {
+            executeYtmSearch(cleanQuery, params = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D")
+        }.orEmpty()
+        if (songs.isNotEmpty()) return@withContext songs.distinctBy { it.id }.take(limit)
+        runCatching { searchYoutubeWebFallback(cleanQuery, limit) }.getOrDefault(emptyList())
+    }
+
     suspend fun searchSongs(query: String, limit: Int = 25): List<Track> = withContext(Dispatchers.IO) {
         val cleanQuery = query.trim()
         if (cleanQuery.isBlank()) return@withContext emptyList()
         ensureVisitorData()
 
-        // Run 3 parallel YouTube Music streams:
-        //  1) Unfiltered (Top Result card + mixed)
-        //  2) Songs tab (studio audio)
-        //  3) Full Videos tab (VEVO / Raw / Demo / Live / Visualizer with exact durations!)
+        // Run 3 parallel YouTube Music streams (capped at 3.8s so POST /search tar-pitting fails over fast!)
         coroutineScope {
-            val generalDef = async { executeYtmSearchWithTopCard(cleanQuery, params = null) }
-            val songsDef = async { executeYtmSearch(cleanQuery, params = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D") }
-            val videosDef = async { executeYtmSearch(cleanQuery, params = "EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D") }
+            val generalDef = async {
+                withTimeoutOrNull(3_800L) { executeYtmSearchWithTopCard(cleanQuery, params = null) }
+                    ?: (null to emptyList())
+            }
+            val songsDef = async {
+                withTimeoutOrNull(3_800L) { executeYtmSearch(cleanQuery, params = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D") }
+                    .orEmpty()
+            }
+            val videosDef = async {
+                withTimeoutOrNull(3_800L) { executeYtmSearch(cleanQuery, params = "EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D") }
+                    .orEmpty()
+            }
             val (topCardId, generalTracks) = generalDef.await()
             val songTracks = songsDef.await()
             val videoTracks = videosDef.await()
@@ -860,188 +966,158 @@ class YouTubeMusicClient(
         newReleasesCache?.let { (ts, cached) ->
             if (now - ts < CACHE_TTL_MS && cached.sections.isNotEmpty()) return@withContext cached
         }
-        ensureVisitorData()
+        newReleasesMutex.withLock {
+            val recheck = System.currentTimeMillis()
+            newReleasesCache?.let { (ts, cached) ->
+                if (recheck - ts < CACHE_TTL_MS && cached.sections.isNotEmpty()) return@withLock cached
+            }
+            ensureVisitorData()
 
-        fun isCleanRelease(t: Track): Boolean {
-            if (t.id.length != 11 || t.title.isBlank()) return false
-            if (t.durationMs > 8L * 60L * 1000L) return false
-            if (SPAM_RELEASE_REGEX.containsMatchIn(t.title)) return false
-            if (SmartRecommendationEngine.isUnwantedRadioVariant(t, null)) return false
-            return true
-        }
+            fun isCleanRelease(t: Track): Boolean {
+                if (t.id.length != 11 || t.title.isBlank()) return false
+                if (t.durationMs > 8L * 60L * 1000L) return false
+                if (SPAM_RELEASE_REGEX.containsMatchIn(t.title)) return false
+                if (SmartRecommendationEngine.isUnwantedRadioVariant(t, null)) return false
+                return true
+            }
 
-        coroutineScope {
-            val appleVnDef = async {
-                runCatching {
-                    val req = Request.Builder()
-                        .url(APPLE_VN_SONGS_RSS)
-                        .header("User-Agent", USER_AGENT_WEB)
-                        .build()
-                    val rawJson = okHttpClient.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) return@runCatching emptyList<Track>()
-                        resp.body?.string().orEmpty()
+            // 100% pure /browse endpoints — ZERO /search calls on startup (~500ms, immune to search rate-limits!)
+            coroutineScope {
+                val vnPlDef = async {
+                    runCatching { fetchPlaylistTracks(VN_NEW_RELEASES_PLAYLIST_ID, limit = 20).second }
+                        .getOrDefault(emptyList())
+                }
+
+                val vevoPlDef = async {
+                    runCatching { fetchPlaylistTracks(GLOBAL_NEW_MUSIC_FRIDAY_ID, limit = 20).second }
+                        .getOrDefault(emptyList())
+                }
+
+                val ytmNewVideosDef = async {
+                    withTimeoutOrNull(4_500L) {
+                        runCatching {
+                            val body = buildJsonObject {
+                                put("context", webRemixContext())
+                                put("browseId", "FEmusic_new_releases")
+                            }.toString()
+                            val root = postJson("${YTM_API}browse?prettyPrint=false", body, ytmHeaders())
+                                ?: return@runCatching emptyList<Track>()
+                            val out = mutableListOf<Track>()
+                            collectMusicRenderers(root, out)
+                            out.filter(::isCleanRelease).take(16)
+                        }.getOrDefault(emptyList())
+                    }.orEmpty()
+                }
+
+                fun dedupeClean(list: List<Track>, limit: Int): List<Track> {
+                    val out = ArrayList<Track>(limit)
+                    val seenIds = HashSet<String>()
+                    val seenKeys = HashSet<String>()
+                    for (t in list) {
+                        if (out.size >= limit) break
+                        if (!isCleanRelease(t) || t.id in seenIds) continue
+                        val k = SmartRecommendationEngine.normalizeTrackKey(t)
+                        if (k.isNotBlank() && k in seenKeys) continue
+                        seenIds.add(t.id)
+                        if (k.isNotBlank()) seenKeys.add(k)
+                        out.add(t)
                     }
-                    if (rawJson.isBlank()) return@runCatching emptyList<Track>()
-                    val root = json.parseToJsonElement(rawJson).jsonObject
-                    val results = root["feed"]?.jsonObject?.get("results")?.jsonArray.orEmpty()
-                    val newest = results.mapNotNull { elem ->
-                        val obj = elem.jsonObject
-                        val name = obj["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                        val artist = obj["artistName"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                        val relDate = obj["releaseDate"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                        if (name.isBlank() || artist.isBlank() || relDate.isBlank()) null
-                        else Triple(name, artist, relDate)
-                    }.sortedByDescending { it.third }.take(8)
+                    return out
+                }
 
-                    newest.map { (name, artist, relDate) ->
-                        async {
-                            val hits = runCatching { searchSongs("$name $artist", limit = 2) }.getOrDefault(emptyList())
-                            val chosen = hits.firstOrNull { !SmartRecommendationEngine.isUnwantedRadioVariant(it, null) }
-                                ?: hits.firstOrNull()
-                            val label = SmartRecommendationEngine.formatReleaseDateLabel(relDate)
-                            chosen?.copy(album = label.ifBlank { chosen.album })
+                val vnTracks = dedupeClean(vnPlDef.await(), 16)
+                val globalTracks = dedupeClean(vevoPlDef.await() + ytmNewVideosDef.await(), 14)
+
+                val combined = ArrayList<Track>(14)
+                val seenCombined = HashSet<String>()
+                var vi = 0
+                var gi = 0
+                while (combined.size < 14 && (vi < vnTracks.size || gi < globalTracks.size)) {
+                    var addedVn = 0
+                    while (addedVn < 2 && vi < vnTracks.size && combined.size < 14) {
+                        val t = vnTracks[vi++]
+                        if (seenCombined.add(t.id)) {
+                            combined.add(t)
+                            addedVn++
                         }
-                    }.mapNotNull { it.await() }
-                }.getOrDefault(emptyList())
-            }
-
-            val vnPlDef = async {
-                runCatching { fetchPlaylistTracks(VN_NEW_RELEASES_PLAYLIST_ID, limit = 20).second }
-                    .getOrDefault(emptyList())
-            }
-
-            val vevoPlDef = async {
-                runCatching { fetchPlaylistTracks(GLOBAL_NEW_MUSIC_FRIDAY_ID, limit = 20).second }
-                    .getOrDefault(emptyList())
-            }
-
-            val ytmNewVideosDef = async {
-                runCatching {
-                    val body = buildJsonObject {
-                        put("context", webRemixContext())
-                        put("browseId", "FEmusic_new_releases")
-                    }.toString()
-                    val root = postJson("${YTM_API}browse?prettyPrint=false", body, ytmHeaders())
-                        ?: return@runCatching emptyList<Track>()
-                    val out = mutableListOf<Track>()
-                    collectMusicRenderers(root, out)
-                    out.filter(::isCleanRelease).take(16)
-                }.getOrDefault(emptyList())
-            }
-
-            fun dedupeClean(list: List<Track>, limit: Int): List<Track> {
-                val out = ArrayList<Track>(limit)
-                val seenIds = HashSet<String>()
-                val seenKeys = HashSet<String>()
-                for (t in list) {
-                    if (out.size >= limit) break
-                    if (!isCleanRelease(t) || t.id in seenIds) continue
-                    val k = SmartRecommendationEngine.normalizeTrackKey(t)
-                    if (k.isNotBlank() && k in seenKeys) continue
-                    seenIds.add(t.id)
-                    if (k.isNotBlank()) seenKeys.add(k)
-                    out.add(t)
-                }
-                return out
-            }
-
-            val vnTracks = dedupeClean(appleVnDef.await() + vnPlDef.await(), 16)
-            val globalTracks = dedupeClean(vevoPlDef.await() + ytmNewVideosDef.await(), 14)
-
-            val combined = ArrayList<Track>(14)
-            val seenCombined = HashSet<String>()
-            var vi = 0
-            var gi = 0
-            while (combined.size < 14 && (vi < vnTracks.size || gi < globalTracks.size)) {
-                var addedVn = 0
-                while (addedVn < 2 && vi < vnTracks.size && combined.size < 14) {
-                    val t = vnTracks[vi++]
-                    if (seenCombined.add(t.id)) {
-                        combined.add(t)
-                        addedVn++
+                    }
+                    if (gi < globalTracks.size && combined.size < 14) {
+                        val t = globalTracks[gi++]
+                        if (seenCombined.add(t.id)) combined.add(t)
                     }
                 }
-                if (gi < globalTracks.size && combined.size < 14) {
-                    val t = globalTracks[gi++]
-                    if (seenCombined.add(t.id)) combined.add(t)
+
+                val sections = ArrayList<HomeSection>(2)
+                if (vnTracks.isNotEmpty()) {
+                    sections.add(
+                        HomeSection(
+                            id = "new_releases_vn",
+                            title = "Nhạc Việt mới phát hành",
+                            subtitle = "Đĩa đơn & ca khúc mới ra mắt tại thị trường Việt Nam",
+                            tracks = vnTracks
+                        )
+                    )
                 }
-            }
-
-            val sections = ArrayList<HomeSection>(2)
-            if (vnTracks.isNotEmpty()) {
-                sections.add(
-                    HomeSection(
-                        id = "new_releases_vn",
-                        title = "Nhạc Việt mới phát hành",
-                        subtitle = "Đĩa đơn & ca khúc mới ra mắt tại thị trường Việt Nam",
-                        tracks = vnTracks
+                if (globalTracks.isNotEmpty()) {
+                    sections.add(
+                        HomeSection(
+                            id = "new_releases_global",
+                            title = "Quốc tế mới phát hành",
+                            subtitle = "Cập nhật mới nhất từ Vevo New Music Friday & YouTube Music",
+                            tracks = globalTracks
+                        )
                     )
-                )
-            }
-            if (globalTracks.isNotEmpty()) {
-                sections.add(
-                    HomeSection(
-                        id = "new_releases_global",
-                        title = "Quốc tế mới phát hành",
-                        subtitle = "Cập nhật mới nhất từ Vevo New Music Friday & YouTube Music",
-                        tracks = globalTracks
-                    )
-                )
-            }
+                }
 
-            val feed = NewReleasesFeed(
-                vnTracks = vnTracks,
-                globalTracks = globalTracks,
-                combinedTracks = combined,
-                sections = sections
-            )
-            if (sections.isNotEmpty()) {
-                newReleasesCache = now to feed
+                val feed = NewReleasesFeed(
+                    vnTracks = vnTracks,
+                    globalTracks = globalTracks,
+                    combinedTracks = combined,
+                    sections = sections
+                )
+                if (sections.isNotEmpty()) {
+                    newReleasesCache = System.currentTimeMillis() to feed
+                }
+                feed
             }
-            feed
         }
     }
 
     suspend fun getHomeFeed(): List<HomeSection> = withContext(Dispatchers.IO) {
-        val sections = mutableListOf<HomeSection>()
-
-        val browseBody = buildJsonObject {
-            put("context", webRemixContext())
-            put("browseId", "FEmusic_home")
-        }.toString()
-
-        val browseRoot = postJson("${YTM_API}browse?prettyPrint=false", browseBody, ytmHeaders())
-        if (browseRoot != null) {
-            val parsed = parseBrowseSections(browseRoot)
-            sections.addAll(parsed.filter { it.tracks.size >= 3 }.take(4))
-        }
-
-        if (sections.size < 3) {
-            coroutineScope {
-                val queries = listOf(
-                    Triple("vpop_trending", "Xu hướng V-Pop", "Nhạc Việt đang được nghe nhiều nhất") to "V-Pop trending hot hits",
-                    Triple("global_hits", "Thịnh hành toàn cầu", "Bảng xếp hạng quốc tế mới nhất") to "Top global pop hits official audio",
-                    Triple("chill_lofi", "Thư giãn & Chill", "Giai điệu nhẹ nhàng tập trung") to "Chill indie acoustic lo-fi beats"
-                )
-                val fetched = queries.map { (meta, q) ->
-                    async {
-                        val tracks = runCatching { searchSongs(q, limit = 12) }.getOrDefault(emptyList())
-                        if (tracks.isNotEmpty()) {
-                            HomeSection(
-                                id = meta.first,
-                                title = meta.second,
-                                subtitle = meta.third,
-                                tracks = tracks
-                            )
-                        } else null
-                    }
-                }.mapNotNull { it.await() }
-
-                val existingTitles = sections.map { it.title.lowercase() }.toSet()
-                fetched.filter { it.title.lowercase() !in existingTitles }.forEach { sections.add(it) }
+        ensureVisitorData()
+        // Parallel FEmusic_home + FEmusic_explore (/browse only — ZERO /search calls -> <1s cold start!)
+        coroutineScope {
+            val homeDef = async {
+                runCatching {
+                    val body = buildJsonObject {
+                        put("context", webRemixContext())
+                        put("browseId", "FEmusic_home")
+                    }.toString()
+                    postJson("${YTM_API}browse?prettyPrint=false", body, ytmHeaders())
+                }.getOrNull()
             }
+            val exploreDef = async {
+                runCatching {
+                    val body = buildJsonObject {
+                        put("context", webRemixContext())
+                        put("browseId", "FEmusic_explore")
+                    }.toString()
+                    postJson("${YTM_API}browse?prettyPrint=false", body, ytmHeaders())
+                }.getOrNull()
+            }
+
+            val sections = mutableListOf<HomeSection>()
+            val seenTitles = HashSet<String>()
+            for (root in listOfNotNull(homeDef.await(), exploreDef.await())) {
+                val parsed = parseBrowseSections(root)
+                for (sec in parsed) {
+                    if (sec.tracks.size >= 3 && seenTitles.add(sec.title.lowercase())) {
+                        sections.add(sec)
+                    }
+                }
+            }
+            sections.take(6)
         }
-        sections
     }
 
     suspend fun getRelatedTracks(videoId: String, limit: Int = 15): List<Track> = withContext(Dispatchers.IO) {
@@ -1575,7 +1651,7 @@ class YouTubeMusicClient(
             put("query", query)
             if (params != null) put("params", params)
         }.toString()
-        val root = postJson("${YTM_API}search?prettyPrint=false", body, ytmHeaders()) ?: return null to emptyList()
+        val root = postJsonFastSearch("${YTM_API}search?prettyPrint=false", body, ytmHeaders()) ?: return null to emptyList()
         val topCards = mutableListOf<JsonObject>()
         findObjectsByKey(root, "musicCardShelfRenderer", topCards)
         val topTrack = topCards.firstNotNullOfOrNull { parseCardShelfItem(it) }

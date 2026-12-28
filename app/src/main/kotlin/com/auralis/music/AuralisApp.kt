@@ -36,6 +36,7 @@ import java.io.File
 
 @OptIn(UnstableApi::class)
 class AuralisContainer(app: Application) {
+    val appContext: android.content.Context = app.applicationContext
     val okHttpClient: OkHttpClient = YouTubeMusicClient.defaultHttpClient()
     val poTokenEngine: AuralisPoTokenEngine = AuralisPoTokenEngine(app, okHttpClient)
     val ejsCipherSolver: AuralisEjsCipherSolver = AuralisEjsCipherSolver(app, okHttpClient)

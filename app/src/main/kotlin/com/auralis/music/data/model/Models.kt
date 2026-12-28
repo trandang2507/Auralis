@@ -39,6 +39,7 @@ data class Track(
         }
 }
 
+@Serializable
 data class HomeSection(
     val id: String,
     val title: String,

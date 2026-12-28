@@ -927,3 +927,43 @@ test('Windows SMTC / Smooth integration: sets AUMID, never steals Media* globalS
     assert.ok(engineJs.includes(`'${action}'`), `audioEngine.js must register mediaSession action '${action}'`);
   }
 });
+
+test('Instant Home cold-start architecture: zero /search calls on Home/NewReleases + 0ms stale-while-revalidate homeCache', async () => {
+  const ytm = new YouTubeMusicClient();
+  let searchCalled = 0;
+  ytm.searchSongs = async () => { searchCalled++; return []; };
+  ytm.searchSongsFast = async () => { searchCalled++; return []; };
+  ytm.ensureVisitorData = async () => 'CgTestVisitor';
+  ytm.postJson = async (_url, body) => {
+    if (body?.browseId === 'FEmusic_home' || body?.browseId === 'FEmusic_explore' || body?.browseId === 'FEmusic_new_releases') {
+      return {
+        musicCarouselShelfRenderer: {
+          header: { musicCarouselShelfBasicHeaderRenderer: { title: { runs: [{ text: body.browseId }] } } },
+          contents: [1, 2, 3].map((i) => ({
+            musicResponsiveListItemRenderer: {
+              playlistItemData: { videoId: `vid0000000${i}` },
+              flexColumns: [
+                { musicResponsiveListItemFlexColumnRenderer: { text: { runs: [{ text: `Track ${i}` }] } } },
+                { musicResponsiveListItemFlexColumnRenderer: { text: { runs: [{ text: `Artist ${i}` }, { text: ' • ' }, { text: '3:20' }] } } }
+              ]
+            }
+          }))
+        }
+      };
+    }
+    return null;
+  };
+  ytm.fetchPlaylistTracks = async () => ({
+    tracks: [1, 2, 3].map((i) => ({ id: `pln0000000${i}`, title: `New ${i}`, artist: `Art ${i}`, durationMs: 200000 }))
+  });
+
+  const [home, nr] = await Promise.all([ytm.getHomeFeed(null), ytm.getNewReleases()]);
+  assert.equal(searchCalled, 0, 'Cold-start Home & New Releases must NEVER invoke /search endpoints');
+  assert.ok(home.length >= 2, 'Expected Home + Explore browse shelves');
+  assert.ok(nr.combinedTracks.length >= 3, 'Expected New Releases tracks from browse/playlists');
+
+  const mainJs = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
+  assert.match(mainJs, /storeData\.homeCache\s*=/, 'main.js must persist homeCache to disk');
+  assert.match(appJs, /state\.store\?\.homeCache\?\.sections/, 'app.js must hydrate cached Home immediately at 0ms');
+});

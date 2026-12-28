@@ -39,6 +39,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -48,6 +49,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import java.io.File
 
 enum class MainTab(val labelVi: String) {
     HOME("Khám phá"),
@@ -154,11 +158,15 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
     private val _connectState = MutableStateFlow(ConnectRemoteUiState())
     val connectState: StateFlow<ConnectRemoteUiState> = _connectState.asStateFlow()
 
+    private var homeJob: Job? = null
     private var importJob: Job? = null
     private var searchJob: Job? = null
     private var suggestJob: Job? = null
     private var searchPrefetchJob: Job? = null
     private var connectPollJob: Job? = null
+
+    private val homeCacheJson = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val homeCacheFile: File by lazy { File(container.appContext.cacheDir, "home_cache_v1.json") }
 
     init {
         container.playbackManager.connect()
@@ -234,17 +242,56 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
         _isPlayerExpanded.value = expanded
     }
 
+    private suspend fun readCachedHomeSections(): List<HomeSection> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!homeCacheFile.exists()) return@runCatching emptyList()
+            val raw = homeCacheFile.readText(Charsets.UTF_8)
+            if (raw.isBlank()) return@runCatching emptyList()
+            homeCacheJson.decodeFromString(ListSerializer(HomeSection.serializer()), raw)
+                .filter { it.tracks.isNotEmpty() }
+        }.getOrDefault(emptyList())
+    }
+
+    private suspend fun writeCachedHomeSections(sections: List<HomeSection>) = withContext(Dispatchers.IO) {
+        if (sections.isEmpty()) return@withContext
+        runCatching {
+            val encoded = homeCacheJson.encodeToString(
+                ListSerializer(HomeSection.serializer()),
+                sections.take(8)
+            )
+            val tmp = File(homeCacheFile.parentFile, "${homeCacheFile.name}.tmp")
+            tmp.writeText(encoded, Charsets.UTF_8)
+            tmp.renameTo(homeCacheFile)
+        }
+    }
+
     fun loadHomeFeed(forceMood: MoodFilter? = null) {
         val mood = forceMood ?: _selectedMood.value
         _selectedMood.value = mood
-        viewModelScope.launch {
-            _isHomeLoading.value = true
+        homeJob?.cancel()
+        homeJob = viewModelScope.launch {
+            var hadInstantCache = false
+            if (mood.query == null && _homeSections.value.isEmpty()) {
+                val cached = readCachedHomeSections()
+                if (cached.isNotEmpty()) {
+                    _homeSections.value = cached
+                    _isHomeLoading.value = false
+                    hadInstantCache = true
+                }
+            } else if (mood.query == null && _homeSections.value.isNotEmpty()) {
+                hadInstantCache = true
+            }
+
+            if (!hadInstantCache) {
+                _isHomeLoading.value = true
+            }
+
             val sections = runCatching {
                 when (mood.query) {
                     "__NEW_RELEASES__" -> container.ytClient.getNewReleases().sections
                     null -> buildPersonalizedHomeFeed()
                     else -> {
-                        val tracks = container.ytClient.searchSongs(mood.query, limit = 20)
+                        val tracks = container.ytClient.searchSongsFast(mood.query, limit = 20)
                         if (tracks.isNotEmpty()) {
                             listOf(
                                 HomeSection(
@@ -258,12 +305,23 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
                     }
                 }
             }.getOrDefault(emptyList())
-            _homeSections.value = sections
+
+            if (sections.isNotEmpty()) {
+                _homeSections.value = sections
+                if (mood.query == null) {
+                    writeCachedHomeSections(sections)
+                }
+            } else if (!hadInstantCache) {
+                _homeSections.value = emptyList()
+            }
             _isHomeLoading.value = false
         }
     }
 
     private suspend fun buildPersonalizedHomeFeed(): List<HomeSection> = withContext(Dispatchers.IO) {
+        // Warm visitorData ONCE up front so all parallel branches share one session
+        runCatching { container.ytClient.warmSession() }
+
         val dao = container.database.dao()
         val frequent = runCatching { dao.getFrequentlyCompletedSnapshot().map { it.toModel() } }.getOrDefault(emptyList())
         val favs = runCatching { dao.getFavoritesSnapshot().map { it.toModel() } }.getOrDefault(emptyList())
@@ -292,13 +350,14 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
             }
 
             val radioBySeedId = radioDefs.associate { it.await() }
+            val newRelTracks = withTimeoutOrNull(3_500L) { newRelDef.await() }?.combinedTracks.orEmpty()
             SmartRecommendationEngine.buildPersonalizedHomeShelves(
                 seeds = taste.seeds,
                 topArtist = taste.topArtist,
                 radioBySeedId = radioBySeedId,
                 frequentTracks = taste.frequentTracks,
                 favorites = taste.cleanFavorites,
-                newReleaseTracks = newRelDef.await()?.combinedTracks.orEmpty(),
+                newReleaseTracks = newRelTracks,
                 generalHomeSections = generalDef.await(),
                 heavilySkippedIds = taste.heavilySkippedIds
             )

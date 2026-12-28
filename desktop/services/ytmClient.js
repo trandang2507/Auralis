@@ -328,6 +328,8 @@ function argbIntToRgb(colorInt) {
 class YouTubeMusicClient {
   constructor() {
     this.visitorData = null;
+    this._visitorPromise = null;
+    this._newReleasesPromise = null;
     this.streamCache = new Map();
     this.videoBackdropCache = new Map();
     this.inFlight = new Map();
@@ -386,18 +388,26 @@ class YouTubeMusicClient {
 
   async ensureVisitorData() {
     if (this.visitorData) return this.visitorData;
-    const res = await this.postJson(
-      `${YTM_API}visitor_id?prettyPrint=false`,
-      { context: this.webRemixContext() },
-      this.ytmHeaders(),
-      6000
-    );
-    const vd = res?.responseContext?.visitorData;
-    if (vd) {
-      this.visitorData = vd;
-      return vd;
-    }
-    return this.visitorData;
+    if (this._visitorPromise) return this._visitorPromise;
+    this._visitorPromise = (async () => {
+      try {
+        const res = await this.postJson(
+          `${YTM_API}visitor_id?prettyPrint=false`,
+          { context: this.webRemixContext() },
+          this.ytmHeaders(),
+          4500
+        );
+        const vd = res?.responseContext?.visitorData;
+        if (vd) {
+          this.visitorData = vd;
+          return vd;
+        }
+        return this.visitorData;
+      } finally {
+        this._visitorPromise = null;
+      }
+    })();
+    return this._visitorPromise;
   }
 
   parseTrackFromListItem(r) {
@@ -591,10 +601,68 @@ class YouTubeMusicClient {
     return data;
   }
 
+  extractYtInitialData(html) {
+    if (!html || typeof html !== 'string') return null;
+    const markers = ['var ytInitialData = ', 'window["ytInitialData"] = ', 'ytInitialData = '];
+    for (const marker of markers) {
+      const idx = html.indexOf(marker);
+      if (idx < 0) continue;
+      const start = html.indexOf('{', idx + marker.length);
+      if (start < 0) continue;
+      let depth = 0;
+      let inStr = false;
+      let escaped = false;
+      for (let i = start; i < html.length; i++) {
+        const ch = html[i];
+        if (inStr) {
+          if (escaped) escaped = false;
+          else if (ch === '\\') escaped = true;
+          else if (ch === '"') inStr = false;
+        } else {
+          if (ch === '"') inStr = true;
+          else if (ch === '{') depth++;
+          else if (ch === '}') {
+            depth--;
+            if (depth === 0) {
+              try {
+                return JSON.parse(html.slice(start, i + 1));
+              } catch {
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  async fetchYoutubeResultsHtml(query, timeoutMs = 5500) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const resp = await fetch(`${YT_ORIGIN}/results?search_query=${encodeURIComponent(query)}&hl=vi&gl=VN`, {
+        method: 'GET',
+        headers: {
+          'User-Agent': USER_AGENT_WEB,
+          'Accept-Language': 'vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7'
+        },
+        signal: ctrl.signal
+      });
+      if (!resp.ok) return null;
+      const html = await resp.text();
+      return this.extractYtInitialData(html);
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async searchYoutubeWebFallback(query, limit = 10) {
     const clean = String(query || '').trim();
     if (!clean) return [];
-    const root = await this.postJson(
+    let root = await this.postJson(
       `${YT_ORIGIN}/youtubei/v1/search?prettyPrint=false`,
       {
         context: {
@@ -614,8 +682,11 @@ class YouTubeMusicClient {
         Origin: YT_ORIGIN,
         Referer: `${YT_ORIGIN}/`
       },
-      6500
+      3200
     );
+    if (!root) {
+      root = await this.fetchYoutubeResultsHtml(clean, 5500);
+    }
     if (!root) return [];
     const nodes = [];
     findObjectsByKey(root, 'videoRenderer', nodes);
@@ -651,19 +722,41 @@ class YouTubeMusicClient {
     return out;
   }
 
+  /**
+   * Lightweight 1-call YouTube Music Songs search used by Mood chips (falls back cleanly to HTML results
+   * if POST /youtubei/v1/search is rate-limited/tar-pitted).
+   */
+  async searchSongsFast(query, limit = 12, timeoutMs = 3500) {
+    const clean = String(query || '').trim();
+    if (!clean) return [];
+    await this.ensureVisitorData();
+    const songsRoot = await this.postJson(
+      `${YTM_API}search?prettyPrint=false`,
+      {
+        context: this.webRemixContext(),
+        query: clean,
+        params: 'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D'
+      },
+      this.ytmHeaders(),
+      timeoutMs
+    );
+    const songs = songsRoot ? this.collectTracks(songsRoot) : [];
+    if (songs.length) return songs.slice(0, limit);
+    const ytWeb = await this.searchYoutubeWebFallback(clean, limit).catch(() => []);
+    return ytWeb.slice(0, limit);
+  }
+
   async searchSongs(query, limit = 25) {
     const clean = String(query || '').trim();
     if (!clean) return [];
     await this.ensureVisitorData();
-    // Run 3 parallel YouTube Music streams:
-    //  1) Unfiltered (Top Result card + mixed)
-    //  2) Songs tab (studio audio)
-    //  3) Full Videos tab (VEVO / Raw / Demo / Live / Visualizer with exact durations!)
+    // Run 3 parallel YouTube Music streams (capped at 3.5s so POST /search tar-pitting fails over fast!)
     const [broadRoot, songsRoot, videosRoot] = await Promise.all([
       this.postJson(
         `${YTM_API}search?prettyPrint=false`,
         { context: this.webRemixContext(), query: clean },
-        this.ytmHeaders()
+        this.ytmHeaders(),
+        3500
       ),
       this.postJson(
         `${YTM_API}search?prettyPrint=false`,
@@ -672,7 +765,8 @@ class YouTubeMusicClient {
           query: clean,
           params: 'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D'
         },
-        this.ytmHeaders()
+        this.ytmHeaders(),
+        3500
       ),
       this.postJson(
         `${YTM_API}search?prettyPrint=false`,
@@ -681,7 +775,8 @@ class YouTubeMusicClient {
           query: clean,
           params: 'EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D'
         },
-        this.ytmHeaders()
+        this.ytmHeaders(),
+        3500
       )
     ]);
     const generalTracks = broadRoot ? this.collectTracks(broadRoot) : [];
@@ -846,136 +941,109 @@ class YouTubeMusicClient {
     if (this.newReleasesCache && Date.now() - this.newReleasesCache.fetchedAtMs < CACHE_TTL_MS) {
       return this.newReleasesCache.data;
     }
-    await this.ensureVisitorData();
+    if (this._newReleasesPromise) return this._newReleasesPromise;
 
-    const isCleanRelease = (t) => {
-      if (!t || !t.id || t.id.length !== 11 || !t.title) return false;
-      if (t.durationMs > 8 * 60 * 1000) return false; // drop 1-hour yule logs / compilations
-      if (/\b(yule log|full album|nonstop|tuyển tập|tuyen tap|liên khúc|lien khuc|1 hour|1 giờ)\b/i.test(t.title)) {
-        return false;
-      }
-      if (isUnwantedRadioVariant(t, null)) return false;
-      return true;
-    };
-
-    const fetchAppleVnNewest = async () => {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 6500);
+    this._newReleasesPromise = (async () => {
       try {
-        const resp = await fetch(APPLE_VN_SONGS_RSS, {
-          headers: { 'User-Agent': USER_AGENT_WEB },
-          signal: ctrl.signal
-        });
-        if (!resp.ok) return [];
-        const json = await resp.json();
-        const raw = Array.isArray(json?.feed?.results) ? json.feed.results : [];
-        const newest = raw
-          .filter((item) => item?.name && item?.artistName && item?.releaseDate)
-          .sort((a, b) => String(b.releaseDate).localeCompare(String(a.releaseDate)))
-          .slice(0, 8);
-        const resolved = await Promise.all(
-          newest.map(async (item) => {
-            const hits = await this.searchSongs(`${item.name} ${item.artistName}`, 2);
-            const match = hits.find((h) => !isUnwantedRadioVariant(h, null)) || hits[0];
-            if (!match) return null;
-            const dateLabel = formatReleaseDateLabel(item.releaseDate);
-            return {
-              ...match,
-              album: dateLabel || match.album,
-              releaseDate: item.releaseDate
-            };
-          })
-        );
-        return resolved.filter(Boolean);
-      } catch {
-        return [];
+        await this.ensureVisitorData();
+
+        const isCleanRelease = (t) => {
+          if (!t || !t.id || t.id.length !== 11 || !t.title) return false;
+          if (t.durationMs > 8 * 60 * 1000) return false; // drop 1-hour yule logs / compilations
+          if (/\b(yule log|full album|nonstop|tuyển tập|tuyen tap|liên khúc|lien khuc|1 hour|1 giờ)\b/i.test(t.title)) {
+            return false;
+          }
+          if (isUnwantedRadioVariant(t, null)) return false;
+          return true;
+        };
+
+        const fetchYtmNewVideos = async () => {
+          const root = await this.postJson(
+            `${YTM_API}browse?prettyPrint=false`,
+            { context: this.webRemixContext(), browseId: 'FEmusic_new_releases' },
+            this.ytmHeaders(),
+            4500
+          );
+          if (!root) return [];
+          return this.collectTracks(root).filter(isCleanRelease).slice(0, 16);
+        };
+
+        // 100% pure /browse endpoints — ZERO /search calls on startup (finishes in ~500ms and avoids search rate-limits!)
+        const [vnPl, vevoPl, ytmNewVideos] = await Promise.all([
+          this.fetchPlaylistTracks(VN_NEW_RELEASES_PLAYLIST_ID, 20).catch(() => ({ tracks: [] })),
+          this.fetchPlaylistTracks(GLOBAL_NEW_MUSIC_FRIDAY_ID, 20).catch(() => ({ tracks: [] })),
+          fetchYtmNewVideos().catch(() => [])
+        ]);
+
+        const dedupeClean = (list, limit) => {
+          const out = [];
+          const seenId = new Set();
+          const seenKey = new Set();
+          for (const t of list) {
+            if (out.length >= limit) break;
+            if (!isCleanRelease(t)) continue;
+            const k = normalizeTrackKey(t);
+            if (seenId.has(t.id) || (k && seenKey.has(k))) continue;
+            seenId.add(t.id);
+            if (k) seenKey.add(k);
+            out.push(t);
+          }
+          return out;
+        };
+
+        const vnTracks = dedupeClean(vnPl?.tracks || [], 16);
+        const globalTracks = dedupeClean([...(vevoPl?.tracks || []), ...ytmNewVideos], 14);
+
+        // Interleave 2 VN + 1 Global for the compact Home "Nhạc mới phát hành" shelf
+        const combinedTracks = [];
+        const seenC = new Set();
+        let vi = 0;
+        let gi = 0;
+        while (combinedTracks.length < 14 && (vi < vnTracks.length || gi < globalTracks.length)) {
+          for (let k = 0; k < 2 && vi < vnTracks.length && combinedTracks.length < 14; k++) {
+            const t = vnTracks[vi++];
+            if (!seenC.has(t.id)) {
+              seenC.add(t.id);
+              combinedTracks.push(t);
+            }
+          }
+          if (gi < globalTracks.length && combinedTracks.length < 14) {
+            const t = globalTracks[gi++];
+            if (!seenC.has(t.id)) {
+              seenC.add(t.id);
+              combinedTracks.push(t);
+            }
+          }
+        }
+
+        const sections = [];
+        if (vnTracks.length) {
+          sections.push({
+            id: 'new_releases_vn',
+            title: 'Nhạc Việt mới phát hành',
+            subtitle: 'Đĩa đơn & ca khúc mới ra mắt tại thị trường Việt Nam',
+            tracks: vnTracks
+          });
+        }
+        if (globalTracks.length) {
+          sections.push({
+            id: 'new_releases_global',
+            title: 'Quốc tế mới phát hành',
+            subtitle: 'Cập nhật mới nhất từ Vevo New Music Friday & YouTube Music',
+            tracks: globalTracks
+          });
+        }
+
+        const data = { vnTracks, globalTracks, combinedTracks, sections };
+        if (sections.length) {
+          this.newReleasesCache = { fetchedAtMs: Date.now(), data };
+        }
+        return data;
       } finally {
-        clearTimeout(timer);
+        this._newReleasesPromise = null;
       }
-    };
-
-    const fetchYtmNewVideos = async () => {
-      const root = await this.postJson(
-        `${YTM_API}browse?prettyPrint=false`,
-        { context: this.webRemixContext(), browseId: 'FEmusic_new_releases' },
-        this.ytmHeaders(),
-        7500
-      );
-      if (!root) return [];
-      return this.collectTracks(root).filter(isCleanRelease).slice(0, 16);
-    };
-
-    const [appleVn, vnPl, vevoPl, ytmNewVideos] = await Promise.all([
-      fetchAppleVnNewest(),
-      this.fetchPlaylistTracks(VN_NEW_RELEASES_PLAYLIST_ID, 20).catch(() => ({ tracks: [] })),
-      this.fetchPlaylistTracks(GLOBAL_NEW_MUSIC_FRIDAY_ID, 20).catch(() => ({ tracks: [] })),
-      fetchYtmNewVideos().catch(() => [])
-    ]);
-
-    const dedupeClean = (list, limit) => {
-      const out = [];
-      const seenId = new Set();
-      const seenKey = new Set();
-      for (const t of list) {
-        if (out.length >= limit) break;
-        if (!isCleanRelease(t)) continue;
-        const k = normalizeTrackKey(t);
-        if (seenId.has(t.id) || (k && seenKey.has(k))) continue;
-        seenId.add(t.id);
-        if (k) seenKey.add(k);
-        out.push(t);
-      }
-      return out;
-    };
-
-    const vnTracks = dedupeClean([...appleVn, ...(vnPl?.tracks || [])], 16);
-    const globalTracks = dedupeClean([...(vevoPl?.tracks || []), ...ytmNewVideos], 14);
-
-    // Interleave 2 VN + 1 Global for the compact Home "Nhạc mới phát hành" shelf
-    const combinedTracks = [];
-    const seenC = new Set();
-    let vi = 0;
-    let gi = 0;
-    while (combinedTracks.length < 14 && (vi < vnTracks.length || gi < globalTracks.length)) {
-      for (let k = 0; k < 2 && vi < vnTracks.length && combinedTracks.length < 14; k++) {
-        const t = vnTracks[vi++];
-        if (!seenC.has(t.id)) {
-          seenC.add(t.id);
-          combinedTracks.push(t);
-        }
-      }
-      if (gi < globalTracks.length && combinedTracks.length < 14) {
-        const t = globalTracks[gi++];
-        if (!seenC.has(t.id)) {
-          seenC.add(t.id);
-          combinedTracks.push(t);
-        }
-      }
-    }
-
-    const sections = [];
-    if (vnTracks.length) {
-      sections.push({
-        id: 'new_releases_vn',
-        title: 'Nhạc Việt mới phát hành',
-        subtitle: 'Đĩa đơn & ca khúc mới ra mắt tại thị trường Việt Nam',
-        tracks: vnTracks
-      });
-    }
-    if (globalTracks.length) {
-      sections.push({
-        id: 'new_releases_global',
-        title: 'Quốc tế mới phát hành',
-        subtitle: 'Cập nhật mới nhất từ Vevo New Music Friday & YouTube Music',
-        tracks: globalTracks
-      });
-    }
-
-    const data = { vnTracks, globalTracks, combinedTracks, sections };
-    if (sections.length) {
-      this.newReleasesCache = { fetchedAtMs: Date.now(), data };
-    }
-    return data;
+    })();
+    return this._newReleasesPromise;
   }
 
   async getHomeFeed(moodQuery = null) {
@@ -985,59 +1053,58 @@ class YouTubeMusicClient {
       return nr.sections;
     }
     if (moodQuery) {
-      const tracks = await this.searchSongs(moodQuery, 20);
+      const tracks = await this.searchSongsFast(moodQuery, 20, 5000);
       return tracks.length
         ? [{ id: 'mood', title: 'Tuyển chọn theo tâm trạng', subtitle: moodQuery, tracks }]
         : [];
     }
 
-    const sections = [];
-    const browseRoot = await this.postJson(
-      `${YTM_API}browse?prettyPrint=false`,
-      { context: this.webRemixContext(), browseId: 'FEmusic_home' },
-      this.ytmHeaders()
-    );
+    // Parallel FEmusic_home + FEmusic_explore (/browse only — ZERO /search calls -> <1s cold start!)
+    const [browseRoot, exploreRoot] = await Promise.all([
+      this.postJson(
+        `${YTM_API}browse?prettyPrint=false`,
+        { context: this.webRemixContext(), browseId: 'FEmusic_home' },
+        this.ytmHeaders(),
+        5000
+      ),
+      this.postJson(
+        `${YTM_API}browse?prettyPrint=false`,
+        { context: this.webRemixContext(), browseId: 'FEmusic_explore' },
+        this.ytmHeaders(),
+        5000
+      )
+    ]);
 
-    if (browseRoot) {
+    const sections = [];
+    const seenTitles = new Set();
+    const harvestBrowse = (root, prefix, defaultSub) => {
+      if (!root) return;
       const shelves = [];
-      findObjectsByKey(browseRoot, 'musicCarouselShelfRenderer', shelves);
-      findObjectsByKey(browseRoot, 'musicShelfRenderer', shelves);
+      findObjectsByKey(root, 'musicCarouselShelfRenderer', shelves);
+      findObjectsByKey(root, 'musicShelfRenderer', shelves);
       shelves.forEach((shelf, idx) => {
         const title =
           extractRunsText(shelf?.header?.musicCarouselShelfBasicHeaderRenderer?.title).trim() ||
           extractRunsText(shelf?.title).trim();
         if (!title) return;
+        const normTitle = title.toLowerCase();
+        if (seenTitles.has(normTitle)) return;
         const tracks = this.collectTracks(shelf).slice(0, 14);
         if (tracks.length >= 3) {
+          seenTitles.add(normTitle);
           sections.push({
-            id: `shelf_${idx}`,
+            id: `${prefix}_${idx}`,
             title,
-            subtitle: 'Đề xuất cho không gian nghe nhạc của bạn',
+            subtitle: defaultSub,
             tracks
           });
         }
       });
-    }
+    };
 
-    if (sections.length < 3) {
-      const queries = [
-        ['vpop_trending', 'Xu hướng V-Pop', 'Nhạc Việt đang được nghe nhiều nhất', 'V-Pop hit mới nhất 2026'],
-        ['global_hits', 'Thịnh hành toàn cầu', 'Bảng xếp hạng quốc tế mới nhất', 'Top global pop hits official audio'],
-        ['chill_lofi', 'Thư giãn & Tập trung', 'Giai điệu dịu nhẹ cho làm việc', 'Chill indie acoustic lo-fi beats']
-      ];
-      const fetched = await Promise.all(
-        queries.map(async ([id, title, subtitle, q]) => {
-          const tracks = await this.searchSongs(q, 12);
-          return tracks.length ? { id, title, subtitle, tracks } : null;
-        })
-      );
-      const existing = new Set(sections.map((s) => s.title.toLowerCase()));
-      for (const sec of fetched) {
-        if (sec && !existing.has(sec.title.toLowerCase())) {
-          sections.push(sec);
-        }
-      }
-    }
+    harvestBrowse(browseRoot, 'shelf', 'Đề xuất cho không gian nghe nhạc của bạn');
+    harvestBrowse(exploreRoot, 'explore', 'Thịnh hành & phát hành nổi bật trên YouTube Music');
+
     return sections.slice(0, 6);
   }
 

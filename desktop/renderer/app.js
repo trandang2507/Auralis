@@ -1139,124 +1139,152 @@
     });
   }
 
-  async function loadHomeFeed(moodQuery = null) {
+  let homeLoadSeq = 0;
+
+  function renderHomeSections(sections, moodQuery = null) {
     const shelvesEl = $('#homeShelves');
-    shelvesEl.innerHTML = `<div class="empty-state">Đang nạp giai điệu mới nhất...</div>`;
-    try {
-      const sections = await window.auralis.ytm.home(moodQuery);
-      state.homeSections = sections || [];
-      const isNewReleasesMode = moodQuery === '__NEW_RELEASES__';
-      const isAllMode = !moodQuery;
+    state.homeSections = Array.isArray(sections) ? sections : [];
+    const isNewReleasesMode = moodQuery === '__NEW_RELEASES__';
+    const isAllMode = !moodQuery;
 
-      // Pick Hero tracks: prioritize user's personalized taste + 1-2 hottest new releases
-      const heroPool = [];
-      const heroSeen = new Set();
-      const pushHero = (t) => {
-        if (!t || !t.id || heroSeen.has(t.id) || heroPool.length >= 6) return;
-        heroSeen.add(t.id);
-        heroPool.push(t);
-      };
-      const forYouSec = state.homeSections.find((s) => s.id === 'for_you');
-      const newRelSec = state.homeSections.find((s) => s.id === 'new_releases');
-      if (!isNewReleasesMode && forYouSec?.tracks?.length) {
-        forYouSec.tracks.slice(0, newRelSec?.tracks?.length ? 4 : 6).forEach(pushHero);
-        (newRelSec?.tracks || []).slice(0, 2).forEach(pushHero);
-      } else if (!isNewReleasesMode && newRelSec?.tracks?.length) {
-        newRelSec.tracks.slice(0, 3).forEach(pushHero);
-      }
-      state.homeSections.flatMap((s) => s.tracks || []).forEach(pushHero);
+    // Pick Hero tracks: prioritize user's personalized taste + 1-2 hottest new releases
+    const heroPool = [];
+    const heroSeen = new Set();
+    const pushHero = (t) => {
+      if (!t || !t.id || heroSeen.has(t.id) || heroPool.length >= 6) return;
+      heroSeen.add(t.id);
+      heroPool.push(t);
+    };
+    const forYouSec = state.homeSections.find((s) => s.id === 'for_you');
+    const newRelSec = state.homeSections.find((s) => s.id === 'new_releases');
+    if (!isNewReleasesMode && forYouSec?.tracks?.length) {
+      forYouSec.tracks.slice(0, newRelSec?.tracks?.length ? 4 : 6).forEach(pushHero);
+      (newRelSec?.tracks || []).slice(0, 2).forEach(pushHero);
+    } else if (!isNewReleasesMode && newRelSec?.tracks?.length) {
+      newRelSec.tracks.slice(0, 3).forEach(pushHero);
+    }
+    state.homeSections.flatMap((s) => s.tracks || []).forEach(pushHero);
 
-      state.heroTracks = heroPool;
-      state.heroIdx = 0;
-      renderHero();
-      startHeroTimer();
+    state.heroTracks = heroPool;
+    state.heroIdx = 0;
+    renderHero();
+    startHeroTimer();
 
-      // Speed Dial 3x2: prefer genuinely completed >=75% listens, then recent history, then personalized picks (1:1 with Android!)
-      const completedTracks = Object.values(state.store?.playStats || {})
-        .filter((e) => e?.track?.id && (e.completedCount || 0) >= 1)
-        .sort((a, b) => (b.completedCount || 0) - (a.completedCount || 0) || (b.totalListenMs || 0) - (a.totalListenMs || 0))
-        .map((e) => e.track);
-      const historyTracks = (state.store?.history || []).filter((t) => t && t.id);
-      let dialTracks = [];
-      let dialTitle = 'Bật nhanh';
-      let dialNote = 'Gợi ý tức thì từ nhịp nghe của bạn';
-      if (isAllMode) {
-        if (completedTracks.length >= 3) {
-          dialTracks = completedTracks.slice(0, 6);
-          dialTitle = 'Hay nghe nhất';
-          dialNote = 'Những bài bạn nghe trọn nhiều nhất';
-        } else if (historyTracks.length >= 3) {
-          dialTracks = historyTracks.slice(0, 6);
-          dialTitle = 'Nghe tiếp gần đây';
-          dialNote = 'Quay lại giai điệu quen thuộc';
-        } else {
-          dialTracks = heroPool.slice(0, 6);
-        }
-      }
-
-      if (dialTracks.length >= 3) {
-        $('#speedDialBlock').classList.remove('hidden');
-        const sdHead = $('#speedDialBlock .section-head h3');
-        const sdNote = $('#speedDialBlock .section-head .section-note');
-        if (sdHead) sdHead.textContent = dialTitle;
-        if (sdNote) sdNote.textContent = dialNote;
-        $('#speedDialGrid').innerHTML = dialTracks
-          .map(
-            (t, i) => `
-          <div class="dial-card" data-didx="${i}">
-            <img src="${escapeHtml(t.artworkUrl)}" alt="" loading="lazy" />
-            <div class="dial-meta">
-              <strong>${escapeHtml(t.title)}</strong>
-              <span>${escapeHtml(t.artist)}</span>
-            </div>
-          </div>`
-          )
-          .join('');
-        $('#speedDialGrid').querySelectorAll('.dial-card').forEach((el) => {
-          el.addEventListener('click', () => playTrackWithSmartRadio(dialTracks[Number(el.dataset.didx)]));
-        });
+    // Speed Dial 3x2: prefer genuinely completed >=75% listens, then recent history, then personalized picks (1:1 with Android!)
+    const completedTracks = Object.values(state.store?.playStats || {})
+      .filter((e) => e?.track?.id && (e.completedCount || 0) >= 1)
+      .sort((a, b) => (b.completedCount || 0) - (a.completedCount || 0) || (b.totalListenMs || 0) - (a.totalListenMs || 0))
+      .map((e) => e.track);
+    const historyTracks = (state.store?.history || []).filter((t) => t && t.id);
+    let dialTracks = [];
+    let dialTitle = 'Bật nhanh';
+    let dialNote = 'Gợi ý tức thì từ nhịp nghe của bạn';
+    if (isAllMode) {
+      if (completedTracks.length >= 3) {
+        dialTracks = completedTracks.slice(0, 6);
+        dialTitle = 'Hay nghe nhất';
+        dialNote = 'Những bài bạn nghe trọn nhiều nhất';
+      } else if (historyTracks.length >= 3) {
+        dialTracks = historyTracks.slice(0, 6);
+        dialTitle = 'Nghe tiếp gần đây';
+        dialNote = 'Quay lại giai điệu quen thuộc';
       } else {
-        $('#speedDialBlock').classList.add('hidden');
+        dialTracks = heroPool.slice(0, 6);
       }
+    }
 
-      shelvesEl.innerHTML = state.homeSections
+    if (dialTracks.length >= 3) {
+      $('#speedDialBlock').classList.remove('hidden');
+      const sdHead = $('#speedDialBlock .section-head h3');
+      const sdNote = $('#speedDialBlock .section-head .section-note');
+      if (sdHead) sdHead.textContent = dialTitle;
+      if (sdNote) sdNote.textContent = dialNote;
+      $('#speedDialGrid').innerHTML = dialTracks
         .map(
-          (sec, sIdx) => `
-        <div class="section-block">
-          <div class="section-head">
-            <h3>${escapeHtml(sec.title)}</h3>
-            <span class="section-note">${escapeHtml(sec.subtitle || '')}</span>
-          </div>
-          <div class="shelf-row">
-            ${(sec.tracks || [])
-              .map(
-                (t, tIdx) => {
-                  const releaseTag = typeof t.album === 'string' && t.album.startsWith('Mới • ') ? ` · ${t.album}` : '';
-                  return `
-              <div class="track-card" data-sidx="${sIdx}" data-tidx="${tIdx}">
-                <div class="card-art-wrap">
-                  <img src="${escapeHtml(t.artworkUrl)}" alt="" loading="lazy" />
-                  <div class="card-play-fab">▶</div>
-                </div>
-                <div class="card-title">${escapeHtml(t.title)}</div>
-                <div class="card-artist">${escapeHtml(t.artist + releaseTag)}</div>
-              </div>`;
-                }
-              )
-              .join('')}
+          (t, i) => `
+        <div class="dial-card" data-didx="${i}">
+          <img src="${escapeHtml(t.artworkUrl)}" alt="" loading="lazy" />
+          <div class="dial-meta">
+            <strong>${escapeHtml(t.title)}</strong>
+            <span>${escapeHtml(t.artist)}</span>
           </div>
         </div>`
         )
         .join('');
-
-      shelvesEl.querySelectorAll('.track-card').forEach((card) => {
-        card.addEventListener('click', () => {
-          const sec = state.homeSections[Number(card.dataset.sidx)];
-          if (sec) playTrackWithSmartRadio(sec.tracks[Number(card.dataset.tidx)]);
-        });
+      $('#speedDialGrid').querySelectorAll('.dial-card').forEach((el) => {
+        el.addEventListener('click', () => playTrackWithSmartRadio(dialTracks[Number(el.dataset.didx)]));
       });
+    } else {
+      $('#speedDialBlock').classList.add('hidden');
+    }
+
+    shelvesEl.innerHTML = state.homeSections
+      .map(
+        (sec, sIdx) => `
+      <div class="section-block">
+        <div class="section-head">
+          <h3>${escapeHtml(sec.title)}</h3>
+          <span class="section-note">${escapeHtml(sec.subtitle || '')}</span>
+        </div>
+        <div class="shelf-row">
+          ${(sec.tracks || [])
+            .map(
+              (t, tIdx) => {
+                const releaseTag = typeof t.album === 'string' && t.album.startsWith('Mới • ') ? ` · ${t.album}` : '';
+                return `
+            <div class="track-card" data-sidx="${sIdx}" data-tidx="${tIdx}">
+              <div class="card-art-wrap">
+                <img src="${escapeHtml(t.artworkUrl)}" alt="" loading="lazy" />
+                <div class="card-play-fab">▶</div>
+              </div>
+              <div class="card-title">${escapeHtml(t.title)}</div>
+              <div class="card-artist">${escapeHtml(t.artist + releaseTag)}</div>
+            </div>`;
+              }
+            )
+            .join('')}
+        </div>
+      </div>`
+      )
+      .join('');
+
+    shelvesEl.querySelectorAll('.track-card').forEach((card) => {
+      card.addEventListener('click', () => {
+        const sec = state.homeSections[Number(card.dataset.sidx)];
+        if (sec) playTrackWithSmartRadio(sec.tracks[Number(card.dataset.tidx)]);
+      });
+    });
+  }
+
+  async function loadHomeFeed(moodQuery = null) {
+    const seq = ++homeLoadSeq;
+    const shelvesEl = $('#homeShelves');
+    const cachedSections = !moodQuery ? state.store?.homeCache?.sections : null;
+    const hadInstantCache = Array.isArray(cachedSections) && cachedSections.length > 0;
+
+    // 0ms stale-while-revalidate hydrate: render cached Home instantly on launch, then refresh silently!
+    if (hadInstantCache) {
+      renderHomeSections(cachedSections, null);
+    } else {
+      shelvesEl.innerHTML = `<div class="empty-state">Đang nạp giai điệu mới nhất...</div>`;
+    }
+
+    try {
+      const sections = await window.auralis.ytm.home(moodQuery);
+      if (seq !== homeLoadSeq) return;
+      if (Array.isArray(sections) && sections.length > 0) {
+        if (!moodQuery && state.store) {
+          state.store.homeCache = { sections: sections.slice(0, 8), cachedAtMs: Date.now() };
+        }
+        renderHomeSections(sections, moodQuery);
+      } else if (!hadInstantCache) {
+        shelvesEl.innerHTML = `<div class="empty-state">Chưa tải được danh sách nhạc — hãy thử chọn lại sau ít giây.</div>`;
+      }
     } catch {
-      shelvesEl.innerHTML = `<div class="empty-state">Không kết nối được mạng — bạn vẫn có thể nghe <strong>Nhạc trên máy</strong> ngay lập tức.</div>`;
+      if (seq !== homeLoadSeq) return;
+      if (!hadInstantCache) {
+        shelvesEl.innerHTML = `<div class="empty-state">Không kết nối được mạng — bạn vẫn có thể nghe <strong>Nhạc trên máy</strong> ngay lập tức.</div>`;
+      }
     }
   }
 

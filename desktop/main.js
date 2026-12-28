@@ -129,6 +129,10 @@ function defaultStore() {
     history: [],
     playStats: {},
     recentSearches: ['Sơn Tùng M-TP', 'Wren Evans', 'Chill V-Pop', 'Lofi Study'],
+    homeCache: {
+      sections: [],
+      cachedAtMs: 0
+    },
     lastSession: {
       track: null,
       queue: [],
@@ -165,7 +169,14 @@ function loadStore() {
             : {},
         recentSearches: Array.isArray(parsed.recentSearches)
           ? parsed.recentSearches
-          : defaults.recentSearches
+          : defaults.recentSearches,
+        homeCache:
+          parsed.homeCache && Array.isArray(parsed.homeCache.sections)
+            ? {
+                sections: parsed.homeCache.sections.slice(0, 8),
+                cachedAtMs: Number(parsed.homeCache.cachedAtMs) || 0
+              }
+            : defaults.homeCache
       };
       return storeData;
     }
@@ -400,6 +411,9 @@ function registerIpcHandlers() {
       return ytmClient.getHomeFeed(moodQuery);
     }
 
+    // Warm visitorData ONCE before fanning out so parallel branches share 1 session handshake
+    await ytmClient.ensureVisitorData().catch(() => null);
+
     // Personalized Home Feed: blend true completed listens + favorites Radio + live New Releases + Market Explore
     const taste = selectTasteSeeds({
       playStats: storeData.playStats || {},
@@ -411,9 +425,13 @@ function registerIpcHandlers() {
     const seedIdsToFetch = new Set(taste.seeds.map((s) => s.id));
     if (taste.topArtist?.seed?.id) seedIdsToFetch.add(taste.topArtist.seed.id);
 
+    const newRelPromise = ytmClient.getNewReleases().catch(() => ({ combinedTracks: [] }));
     const [generalHomeSections, newReleases, radioEntries] = await Promise.all([
       ytmClient.getHomeFeed(null).catch(() => []),
-      ytmClient.getNewReleases().catch(() => ({ combinedTracks: [] })),
+      Promise.race([
+        newRelPromise,
+        new Promise((resolve) => setTimeout(() => resolve({ combinedTracks: [] }), 3500))
+      ]),
       Promise.all(
         [...seedIdsToFetch].map(async (sid) => {
           const list = await ytmClient.getRelatedTracks(sid, 18).catch(() => []);
@@ -423,7 +441,7 @@ function registerIpcHandlers() {
     ]);
 
     const radioBySeedId = Object.fromEntries(radioEntries);
-    return buildPersonalizedHomeShelves({
+    const builtSections = buildPersonalizedHomeShelves({
       seeds: taste.seeds,
       topArtist: taste.topArtist,
       radioBySeedId,
@@ -433,6 +451,15 @@ function registerIpcHandlers() {
       generalHomeSections,
       heavilySkippedIds: taste.heavilySkippedIds
     });
+
+    if (builtSections.length) {
+      storeData.homeCache = {
+        sections: builtSections.slice(0, 8),
+        cachedAtMs: Date.now()
+      };
+      saveStore();
+    }
+    return builtSections;
   });
   ipcMain.handle('ytm:search', async (_e, query) => ytmClient.searchSongs(query, 28));
   ipcMain.handle('ytm:suggest', async (_e, input) => ytmClient.getSearchSuggestions(input));
