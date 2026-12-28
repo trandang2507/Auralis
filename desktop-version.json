@@ -1,14 +1,14 @@
 {
-  "latestVersion": "1.0.21",
-  "minSupportedVersion": "1.0.21",
+  "latestVersion": "1.0.22",
+  "minSupportedVersion": "1.0.22",
   "forceUpdateWhenOnline": false,
-  "releaseTag": "v2.5.6",
-  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.6/Auralis-Desktop-v1.0.21-Setup.exe",
-  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.6/Auralis-Desktop-v1.0.21-Setup.exe",
-  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.6/Auralis-Desktop-v1.0.21-Portable.exe",
-  "sha256Setup": "7fafede508167e41367391f1d5ec1093170bd23cb4d894d465489c893de3a8b8",
-  "sha256Portable": "6f3c8c32ad51fc6d0e9545071f0facf04d2a9ade50b7e405f5f77913af679bcc",
-  "sizeBytesSetup": 98495863,
-  "sizeBytesPortable": 87168100,
-  "changelog": "• Sửa triệt để lỗi Windows SMTC khiến app Smooth (Dynamic Island), Windows 11 Quick Settings và Màn hình khóa không nhận diện được Auralis: gỡ globalShortcut chiếm dụng phím MediaPlayPause/Next/Prev (nguyên nhân làm Electron tự tắt SystemMediaTransportControls) và định danh chuẩn AppUserModelID com.auralis.desktop.\r\n• Đồng bộ đầy đủ trạng thái phát (playbackState), thanh tiến độ thời gian thực (setPositionState), ảnh bìa (kèm ảnh dự phòng Auralis cho nhạc nội bộ) và đủ nút điều khiển (Phát/Tạm dừng/Dừng/Bài trước/Bài sau/Tua) sang Smooth và hệ điều hành Windows kể cả khi thu gọn xuống khay hệ thống."
+  "releaseTag": "v2.5.7",
+  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.7/Auralis-Desktop-v1.0.22-Setup.exe",
+  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.7/Auralis-Desktop-v1.0.22-Setup.exe",
+  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.7/Auralis-Desktop-v1.0.22-Portable.exe",
+  "sha256Setup": "7a7147523c7c132ce845ab008b2add986cb2f7028bd5d807029d7b28e825ee4e",
+  "sha256Portable": "5eb47a97363eb1453edae651a78875b6534cdf69ae8b644e40c85335cad9bdd4",
+  "sizeBytesSetup": 98496983,
+  "sizeBytesPortable": 87172104,
+  "changelog": "• Khôi phục toàn diện tính năng tìm & phát MV chính chủ: nâng cấp tìm kiếm MV ghép đôi chạy song song 3 luồng YouTube Web (Official Music Video + Official MV) và YouTube Music Videos, bắt lại chuẩn MV cho các bài như Đừng Làm Trái Tim Anh Đau, See Tình, Nơi Này Có Anh, Lạc Trôi, Bắc Bling... trong khi vẫn giữ bộ lọc chống bịa MV cho bài không có MV (như Thu Đợi) và chặn trailer/lyrics.\r\n• Nhận diện chuẩn các bản MV trực tiếp và kênh VEVO/OMV (như EM GHÉT CÔ ĐƠN, Chúng Ta Của Hiện Tại) mà không bị ảnh bìa động ngắn ghi đè.\r\n• Bổ sung tự phục hồi luồng video (/stream/video) khi YouTube CDN hết hạn/403, không lưu cache luồng video chưa qua kiểm chứng và đồng bộ 1:1 với Android v2.5.7."
 }
