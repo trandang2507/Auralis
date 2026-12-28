@@ -69,13 +69,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import android.content.Context
+import android.graphics.Bitmap
+import android.os.Build
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import coil3.request.transformations
 import coil3.size.Precision
 import coil3.size.Size as CoilSize
+import coil3.transform.Transformation
 import java.util.Collections
 import com.auralis.music.data.model.PlaylistSummary
 import com.auralis.music.data.model.Track
@@ -127,6 +131,134 @@ fun highResArtworkUrl(url: String?, targetPx: Int = 1200, fallbackLevel: Int = 0
 
 private val HERO_BANNER_DECODE_SIZE = CoilSize(1280, 1280)
 
+internal data class LetterboxCropBounds(
+    val left: Int,
+    val top: Int,
+    val width: Int,
+    val height: Int
+)
+
+/**
+ * Pure detector for black pillarbox/letterbox frames and baked corner watermarks
+ * (such as "uploaded in HD @ TunesToTube.com") on YouTube thumbnails.
+ * Returns null for full-bleed artwork or pitch-black minimalist covers.
+ */
+internal fun detectLetterboxCropBounds(
+    pixels: IntArray,
+    width: Int,
+    height: Int
+): LetterboxCropBounds? {
+    if (width < 64 || height < 64 || pixels.size < width * height) return null
+
+    fun isDarkPx(x: Int, y: Int): Boolean {
+        val c = pixels[y * width + x]
+        val r = (c shr 16) and 0xFF
+        val g = (c shr 8) and 0xFF
+        val b = c and 0xFF
+        return r < 26 && g < 26 && b < 26
+    }
+
+    fun isDarkCol(x: Int, y0: Int, y1: Int): Boolean {
+        var dark = 0
+        var total = 0
+        var y = y0
+        while (y <= y1) {
+            if (isDarkPx(x, y)) dark++
+            total++
+            y += 4
+        }
+        return total > 0 && dark.toFloat() / total.toFloat() >= 0.78f
+    }
+
+    fun isDarkRow(y: Int, x0: Int, x1: Int): Boolean {
+        var dark = 0
+        var total = 0
+        var x = x0
+        while (x <= x1) {
+            if (isDarkPx(x, y)) dark++
+            total++
+            x += 4
+        }
+        return total > 0 && dark.toFloat() / total.toFloat() >= 0.72f
+    }
+
+    val midY0 = (height * 0.20f).toInt()
+    val midY1 = (height * 0.80f).toInt()
+    val maxSide = (width * 0.34f).toInt()
+    var left = 0
+    while (left < maxSide && isDarkCol(left, midY0, midY1)) left++
+    var right = width - 1
+    while ((width - 1 - right) < maxSide && right > left && isDarkCol(right, midY0, midY1)) right--
+
+    val maxTB = (height * 0.18f).toInt()
+    var top = 0
+    while (top < maxTB && isDarkRow(top, left, right)) top++
+    var bottom = height - 1
+    while ((height - 1 - bottom) < maxTB && bottom > top && isDarkRow(bottom, left, right)) bottom--
+
+    val trimmedHoriz = left > width * 0.02f || (width - 1 - right) > width * 0.02f
+    val trimmedVert = top > height * 0.02f || (height - 1 - bottom) > height * 0.02f
+    if (!trimmedHoriz && !trimmedVert) return null
+
+    val insetX = maxOf(3, (width * 0.004f).toInt())
+    val insetY = maxOf(3, (height * 0.006f).toInt())
+    if (left > 0) left = minOf(right - 16, left + insetX)
+    if (right < width - 1) right = maxOf(left + 16, right - insetX)
+    if (top > 0) top = minOf(bottom - 16, top + insetY)
+    if (bottom < height - 1) bottom = maxOf(top + 16, bottom - insetY)
+
+    val cw = right - left + 1
+    val ch = bottom - top + 1
+    if (cw < width * 0.36f || ch < height * 0.50f) return null
+
+    var lumaSum = 0.0
+    var lumaCnt = 0
+    val stepX = maxOf(4, cw / 24)
+    val stepY = maxOf(4, ch / 24)
+    var y = top
+    while (y <= bottom) {
+        var x = left
+        while (x <= right) {
+            val c = pixels[y * width + x]
+            val r = (c shr 16) and 0xFF
+            val g = (c shr 8) and 0xFF
+            val b = c and 0xFF
+            lumaSum += 0.299 * r + 0.587 * g + 0.114 * b
+            lumaCnt++
+            x += stepX
+        }
+        y += stepY
+    }
+    if (lumaCnt > 0 && lumaSum / lumaCnt < 20.0) return null
+
+    return LetterboxCropBounds(left = left, top = top, width = cw, height = ch)
+}
+
+private object YouTubeLetterboxTrimTransformation : Transformation() {
+    override val cacheKey: String = "auralis_yt_letterbox_trim_v1"
+
+    override suspend fun transform(input: Bitmap, size: CoilSize): Bitmap {
+        val w = input.width
+        val h = input.height
+        if (w < 64 || h < 64) return input
+        val isHardware = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && input.config == Bitmap.Config.HARDWARE
+        val readable = if (isHardware) input.copy(Bitmap.Config.ARGB_8888, false) ?: return input else input
+        val pixels = IntArray(w * h)
+        readable.getPixels(pixels, 0, w, 0, 0, w, h)
+        val bounds = detectLetterboxCropBounds(pixels, w, h)
+        if (bounds == null) {
+            if (readable !== input) readable.recycle()
+            return input
+        }
+        val cropped = Bitmap.createBitmap(readable, bounds.left, bounds.top, bounds.width, bounds.height)
+        if (readable !== input) readable.recycle()
+        return cropped
+    }
+}
+
+private fun isYouTubeThumbnailUrl(url: String?): Boolean =
+    url?.contains("ytimg.com", true) == true || url?.contains("img.youtube.com", true) == true
+
 private val resolvedArtworkFallbackCache: MutableMap<String, Int> = Collections.synchronizedMap(
     object : LinkedHashMap<String, Int>(128, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean = size > 192
@@ -134,7 +266,7 @@ private val resolvedArtworkFallbackCache: MutableMap<String, Int> = Collections.
 )
 
 private fun maxFallbackForArtwork(url: String?): Int =
-    if (url?.contains("ytimg.com", true) == true || url?.contains("img.youtube.com", true) == true) 4 else 1
+    if (isYouTubeThumbnailUrl(url)) 4 else 1
 
 private fun buildHighResBannerRequest(
     context: Context,
@@ -149,6 +281,9 @@ private fun buildHighResBannerRequest(
     .size(HERO_BANNER_DECODE_SIZE)
     .precision(Precision.INEXACT)
     .apply {
+        if (isYouTubeThumbnailUrl(resolvedUrl)) {
+            transformations(YouTubeLetterboxTrimTransformation)
+        }
         if (crossfadeMs > 0) crossfade(crossfadeMs) else crossfade(false)
     }
     .build()
@@ -172,6 +307,11 @@ fun preloadHighResArtwork(context: Context, artworkUrl: String?, fallbackLevel: 
         .diskCachePolicy(CachePolicy.ENABLED)
         .size(HERO_BANNER_DECODE_SIZE)
         .precision(Precision.INEXACT)
+        .apply {
+            if (isYouTubeThumbnailUrl(resolvedUrl)) {
+                transformations(YouTubeLetterboxTrimTransformation)
+            }
+        }
         .listener(
             onSuccess = { _, _ ->
                 resolvedArtworkFallbackCache[artworkUrl] = startLevel
@@ -282,7 +422,12 @@ fun TrackArtwork(
                 ImageRequest.Builder(context)
                     .data(resolvedUrl)
                     .crossfade(220)
-                    .apply { if (useFullRes) size(CoilSize.ORIGINAL) }
+                    .apply {
+                        if (useFullRes) size(HERO_BANNER_DECODE_SIZE)
+                        if (isYouTubeThumbnailUrl(resolvedUrl)) {
+                            transformations(YouTubeLetterboxTrimTransformation)
+                        }
+                    }
                     .build()
             }
             AsyncImage(

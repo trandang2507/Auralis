@@ -420,17 +420,158 @@
     $('#homeGreeting').textContent = name && name !== 'Bạn' ? `${base}, ${name}` : base;
   }
 
-  function extractDominantRgb(artworkUrl) {
+  const cleanedArtCache = new Map();
+
+  function isYouTubeThumbUrl(url) {
+    return /https?:\/\/(?:i\d?\.ytimg\.com|img\.youtube\.com)\/vi/i.test(String(url || ''));
+  }
+
+  /**
+   * Detects black pillarbox/letterbox frames and baked corner watermarks (e.g. "uploaded in HD @ TunesToTube.com")
+   * on YouTube 16:9 / 4:3 thumbnails and returns the clean inner artwork crop rect, or null if full-bleed.
+   */
+  function detectYouTubeLetterboxCrop(rgba, width, height) {
+    if (!rgba || width < 64 || height < 64) return null;
+    const isDarkPx = (x, y) => {
+      const idx = (y * width + x) * 4;
+      return rgba[idx] < 26 && rgba[idx + 1] < 26 && rgba[idx + 2] < 26;
+    };
+    const isDarkCol = (x, y0, y1) => {
+      let dark = 0;
+      let total = 0;
+      for (let y = y0; y <= y1; y += 4) {
+        if (isDarkPx(x, y)) dark++;
+        total++;
+      }
+      return total > 0 && dark / total >= 0.78;
+    };
+    const isDarkRow = (y, x0, x1) => {
+      let dark = 0;
+      let total = 0;
+      for (let x = x0; x <= x1; x += 4) {
+        if (isDarkPx(x, y)) dark++;
+        total++;
+      }
+      return total > 0 && dark / total >= 0.72;
+    };
+
+    const midY0 = Math.floor(height * 0.2);
+    const midY1 = Math.floor(height * 0.8);
+    const maxSide = Math.floor(width * 0.34);
+    let left = 0;
+    while (left < maxSide && isDarkCol(left, midY0, midY1)) left++;
+    let right = width - 1;
+    while (width - 1 - right < maxSide && right > left && isDarkCol(right, midY0, midY1)) right--;
+
+    const maxTB = Math.floor(height * 0.18);
+    let top = 0;
+    while (top < maxTB && isDarkRow(top, left, right)) top++;
+    let bottom = height - 1;
+    while (height - 1 - bottom < maxTB && bottom > top && isDarkRow(bottom, left, right)) bottom--;
+
+    const trimmedHoriz = left > width * 0.02 || width - 1 - right > width * 0.02;
+    const trimmedVert = top > height * 0.02 || height - 1 - bottom > height * 0.02;
+    if (!trimmedHoriz && !trimmedVert) return null;
+
+    const insetX = Math.max(3, Math.round(width * 0.004));
+    const insetY = Math.max(3, Math.round(height * 0.006));
+    if (left > 0) left = Math.min(right - 16, left + insetX);
+    if (right < width - 1) right = Math.max(left + 16, right - insetX);
+    if (top > 0) top = Math.min(bottom - 16, top + insetY);
+    if (bottom < height - 1) bottom = Math.max(top + 16, bottom - insetY);
+
+    const cw = right - left + 1;
+    const ch = bottom - top + 1;
+    if (cw < width * 0.36 || ch < height * 0.5) return null;
+
+    // Guard against over-cropping genuinely pitch-black minimalist covers
+    let lumaSum = 0;
+    let lumaCnt = 0;
+    const stepX = Math.max(4, Math.floor(cw / 24));
+    const stepY = Math.max(4, Math.floor(ch / 24));
+    for (let y = top; y <= bottom; y += stepY) {
+      for (let x = left; x <= right; x += stepX) {
+        const idx = (y * width + x) * 4;
+        lumaSum += 0.299 * rgba[idx] + 0.587 * rgba[idx + 1] + 0.114 * rgba[idx + 2];
+        lumaCnt++;
+      }
+    }
+    if (lumaCnt > 0 && lumaSum / lumaCnt < 20) return null;
+
+    return { left, top, width: cw, height: ch };
+  }
+
+  function applyTrackArtworkUrls(artUrl) {
+    $('#dockArt').src = artUrl;
+    $('#stageArtImg').src = artUrl;
+    $('#cinemaBgPoster').src = artUrl;
+    $('#cinemaBgDrift').src = artUrl;
+    $('#cinemaCardPoster').src = artUrl;
+    $('#cinemaFloorReflect').src = artUrl;
+  }
+
+  function extractDominantRgb(artworkUrl, trackId = null) {
     if (!artworkUrl || !state.proxyBaseUrl) return;
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
       try {
+        const iw = img.naturalWidth || img.width;
+        const ih = img.naturalHeight || img.height;
+        if (!iw || !ih) return;
+
+        let crop = null;
+        if (isYouTubeThumbUrl(artworkUrl)) {
+          if (cleanedArtCache.has(artworkUrl)) {
+            const cachedClean = cleanedArtCache.get(artworkUrl);
+            if (!trackId || engine?.currentTrack?.id === trackId) {
+              applyTrackArtworkUrls(cachedClean);
+            }
+          } else {
+            const fullC = document.createElement('canvas');
+            fullC.width = iw;
+            fullC.height = ih;
+            const fullCtx = fullC.getContext('2d', { willReadFrequently: true });
+            fullCtx.drawImage(img, 0, 0, iw, ih);
+            const fullRgba = fullCtx.getImageData(0, 0, iw, ih).data;
+            crop = detectYouTubeLetterboxCrop(fullRgba, iw, ih);
+            if (crop) {
+              const outC = document.createElement('canvas');
+              outC.width = crop.width;
+              outC.height = crop.height;
+              const outCtx = outC.getContext('2d');
+              outCtx.drawImage(img, crop.left, crop.top, crop.width, crop.height, 0, 0, crop.width, crop.height);
+              outC.toBlob(
+                (blob) => {
+                  if (!blob) return;
+                  const cleanUrl = URL.createObjectURL(blob);
+                  if (cleanedArtCache.size > 80) {
+                    const firstKey = cleanedArtCache.keys().next().value;
+                    const oldUrl = cleanedArtCache.get(firstKey);
+                    cleanedArtCache.delete(firstKey);
+                    if (oldUrl) URL.revokeObjectURL(oldUrl);
+                  }
+                  cleanedArtCache.set(artworkUrl, cleanUrl);
+                  if (!trackId || engine?.currentTrack?.id === trackId) {
+                    applyTrackArtworkUrls(cleanUrl);
+                  }
+                },
+                'image/jpeg',
+                0.93
+              );
+            }
+          }
+        }
+
         const c = document.createElement('canvas');
         c.width = 20;
         c.height = 20;
         const ctx = c.getContext('2d');
-        ctx.drawImage(img, 0, 0, 20, 20);
+        if (crop) {
+          ctx.drawImage(img, crop.left, crop.top, crop.width, crop.height, 0, 0, 20, 20);
+        } else {
+          ctx.drawImage(img, 0, 0, 20, 20);
+        }
         const data = ctx.getImageData(0, 0, 20, 20).data;
         let bestR = 120;
         let bestG = 176;
@@ -854,23 +995,19 @@
   async function onTrackChanged(track, opts = {}) {
     if (!track) return;
     const { preservePositionMs = null, skipSave = false, skipHistory = false } = opts;
-    const art = track.artworkUrl || '../assets/auralis.png';
-    $('#dockArt').src = art;
+    const rawArt = track.artworkUrl || '../assets/auralis.png';
+    const art = cleanedArtCache.get(rawArt) || rawArt;
+    applyTrackArtworkUrls(art);
     $('#dockTitle').textContent = track.title;
     $('#dockArtist').textContent = track.artist;
 
-    $('#stageArtImg').src = art;
     $('#stageTitle').textContent = track.title;
     $('#stageArtist').textContent = track.artist;
 
-    $('#cinemaBgPoster').src = art;
-    $('#cinemaBgDrift').src = art;
-    $('#cinemaCardPoster').src = art;
-    $('#cinemaFloorReflect').src = art;
     $('#cinemaTitle').textContent = track.title;
     $('#cinemaArtist').textContent = track.album ? `${track.artist} — ${track.album}` : track.artist;
 
-    extractDominantRgb(track.artworkUrl);
+    extractDominantRgb(track.artworkUrl, track.id);
     updateHeartButtons();
     renderQueue();
 
@@ -3543,7 +3680,8 @@
     if (!activeTrack && state.heroTracks.length) {
       playTrackWithSmartRadio(state.heroTracks[state.heroIdx]);
     } else if (activeTrack) {
-      const art = activeTrack.artworkUrl || '../assets/auralis.png';
+      const rawArt = activeTrack.artworkUrl || '../assets/auralis.png';
+      const art = cleanedArtCache.get(rawArt) || rawArt;
       if (!$('#cinemaCardPoster').getAttribute('src') || $('#cinemaTitle').textContent === 'Chưa phát bài hát') {
         $('#cinemaBgPoster').src = art;
         $('#cinemaBgDrift').src = art;
@@ -3553,6 +3691,7 @@
         $('#cinemaArtist').textContent = activeTrack.album
           ? `${activeTrack.artist} — ${activeTrack.album}`
           : activeTrack.artist;
+        extractDominantRgb(activeTrack.artworkUrl, activeTrack.id);
       }
       if (engine) syncPlaybackUI(engine.getSnapshot());
     }

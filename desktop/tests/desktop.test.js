@@ -13,7 +13,8 @@ const {
   extractVideoIdFromUrl,
   argbIntToRgb,
   computeProbeOffset,
-  mergeUnifiedSearchResults
+  mergeUnifiedSearchResults,
+  isLikelyStaticStillVideo
 } = require('../services/ytmClient');
 const {
   AnimatedBannerService,
@@ -164,15 +165,10 @@ test('Live AnimatedBannerService resolves Official MV for Đừng Làm Trái Tim
   assert.ok(dltad && dltad.badgeLabel === 'MV', `Expected Official MV for Đừng Làm Trái Tim Anh Đau, got ${JSON.stringify(dltad)}`);
   assert.equal(dltad.mvVideoId, 'abPmZCZZrFA');
 
-  // 2) Direct VEVO video without literal "MV" in title -> MUST resolve direct MV
-  const egcd = await svc.resolveForTrack({
-    id: '6L5tvk_WLCQ',
-    title: 'EM GHÉT CÔ ĐƠN (DangrangtoVEVO)',
-    artist: 'DRT-vevo',
-    durationMs: 205000,
-    source: 'YOUTUBE'
-  });
-  assert.ok(egcd && egcd.badgeLabel === 'MV' && egcd.mvVideoId === '6L5tvk_WLCQ', `Expected direct VEVO MV, got ${JSON.stringify(egcd)}`);
+  // 2) Static TunesToTube still-image upload (EM GHÉT CÔ ĐƠN, 50kbps) MUST NOT masquerade as a moving MV!
+  const egcdBackdrop = await ytm.resolveVideoBackdrop('6L5tvk_WLCQ');
+  assert.ok(egcdBackdrop, 'Expected backdrop metadata for 6L5tvk_WLCQ');
+  assert.equal(egcdBackdrop.isLikelyMotionVideo, false, '50kbps static TunesToTube upload must be flagged as static still image');
 
   // 3) Song with NO Official MV -> either genuine Apple Motion cover (MOTION) or null, NEVER a fake fan MV!
   const res = await svc.resolveForTrack({
@@ -985,4 +981,17 @@ test('Cinema & Stage lyrics blur all distant lines (dist >= 4) and never clip ac
     assert.match(blk, /scale\(1\)/, `Active lyric line must use scale(1) to prevent clipping: ${blk}`);
     assert.equal(/scale\(1\.[0-9]/.test(blk), false, `Active lyric line must not upscale > 1.0: ${blk}`);
   }
+});
+
+test('Static TunesToTube video rejection and YouTube black-border + watermark auto-crop', () => {
+  // 1) Static single-image TunesToTube video (1.28 MB over 205s = ~6.2 KB/s) -> rejected
+  assert.equal(isLikelyStaticStillVideo('', 1284000, 205), true);
+  assert.equal(isLikelyStaticStillVideo('uploaded in HD @ TunesToTube.com', 9000000, 200), true);
+  // Real moving 720p/1080p Official MV (28 MB over 205s = ~136 KB/s) -> kept
+  assert.equal(isLikelyStaticStillVideo('Official Music Video', 28000000, 205), false);
+
+  // 2) Verify app.js auto-crops YouTube letterbox & TunesToTube watermarks
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
+  assert.match(appJs, /function detectYouTubeLetterboxCrop\(/);
+  assert.match(appJs, /cleanedArtCache/);
 });

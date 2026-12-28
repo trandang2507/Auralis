@@ -12,6 +12,7 @@ import com.auralis.music.data.remote.MusicImporter
 import com.auralis.music.data.remote.StreamClientHealthTracker
 import com.auralis.music.data.remote.YouTubeMusicClient
 import com.auralis.music.playback.StreamRangeReader
+import com.auralis.music.ui.components.detectLetterboxCropBounds
 import com.auralis.music.ui.components.highResArtworkUrl
 import com.auralis.music.ui.effects.HapticCue
 import com.auralis.music.ui.effects.computeActiveLyricIndex
@@ -453,5 +454,42 @@ class AuralisUnitTests {
             LyricsStagePaneMode.VISUALIZER,
             resolveEffectiveStagePane(LyricsStagePaneMode.VISUALIZER, hasLyrics = true, isLoadingLyrics = false)
         )
+    }
+
+    @Test
+    fun staticStillVideoDetector_rejectsTunesToTubeAndLowBitrateStills() {
+        assertTrue(YouTubeMusicClient.isLikelyStaticStillVideo("", 1_284_000L, 205L))
+        assertTrue(YouTubeMusicClient.isLikelyStaticStillVideo("uploaded in HD @ TunesToTube.com", 9_000_000L, 200L))
+        assertFalse(YouTubeMusicClient.isLikelyStaticStillVideo("Official Music Video", 28_000_000L, 205L))
+    }
+
+    @Test
+    fun letterboxCropDetector_trimsTunesToTubeWatermarkBordersAndPreservesFullBleedArt() {
+        val w = 320
+        val h = 180
+        // Build synthetic 16:9 TunesToTube frame: black pillarbox + black top/bottom bar + white watermark text in top-right!
+        val frame = IntArray(w * h) { 0xFF000000.toInt() }
+        // Inner bright white album cover [80..239] x [12..167]
+        for (y in 12 until 168) {
+            for (x in 80 until 240) {
+                frame[y * w + x] = 0xFFF2F2F2.toInt()
+            }
+        }
+        // Stamp bright white "uploaded in HD @ TunesToTube.com" pixels in top-right black strip (rows 2..8, cols 220..315)
+        for (y in 2..8) {
+            for (x in 220..315 step 2) {
+                frame[y * w + x] = 0xFFFFFFFF.toInt()
+            }
+        }
+        val crop = detectLetterboxCropBounds(frame, w, h)
+        assertNotNull("Expected letterbox + watermark crop", crop)
+        assertTrue("Left border should trim past 80px, got ${crop!!.left}", crop.left >= 80)
+        assertTrue("Top border + watermark should trim past 12px, got ${crop.top}", crop.top >= 12)
+        assertTrue("Cropped width should stay tight around square cover, got ${crop.width}", crop.width in 140..165)
+        assertTrue("Cropped height should stay tight around square cover, got ${crop.height}", crop.height in 140..165)
+
+        // Full-bleed normal bright photo -> MUST NOT crop
+        val fullBleed = IntArray(w * h) { 0xFF607080.toInt() }
+        assertNull(detectLetterboxCropBounds(fullBleed, w, h))
     }
 }

@@ -15,6 +15,15 @@ const {
   formatReleaseDateLabel
 } = require('./recommendationEngine');
 
+function isLikelyStaticStillVideo(desc, contentLength, durationSec) {
+  if (/tunestotube\.com|uploaded\s+in\s+hd\s*@/i.test(String(desc || ''))) return true;
+  const dur = Number(durationSec) || 0;
+  const bytes = Number(contentLength) || 0;
+  // Real moving 480p-1080p MVs exceed ~200+ kbps (>25 KB/s); static single-image uploads compress to ~25-100 kbps (<20 KB/s)
+  if (dur >= 30 && bytes > 0 && bytes / dur < 20_000) return true;
+  return false;
+}
+
 const STREAM_CLIENTS = [
   {
     idKey: 'VISIONOS:1.02',
@@ -1220,16 +1229,18 @@ class YouTubeMusicClient {
     const h264 = videos.filter((v) => v.isH264);
     const pool = h264.length ? h264 : videos;
     pool.sort((a, b) => {
-      const aIdeal = a.height >= 480 && a.height <= 720 ? 1 : 0;
-      const bIdeal = b.height >= 480 && b.height <= 720 ? 1 : 0;
-      if (aIdeal !== bIdeal) return bIdeal - aIdeal;
-      const aDiff = Math.abs(a.height - 720);
-      const bDiff = Math.abs(b.height - 720);
-      if (aDiff !== bDiff) return aDiff - bDiff;
-      return a.bitrate - b.bitrate;
+      const aFhd = a.height >= 1000 && a.height <= 1440 ? 1 : 0;
+      const bFhd = b.height >= 1000 && b.height <= 1440 ? 1 : 0;
+      if (aFhd !== bFhd) return bFhd - aFhd;
+      const aHd = a.height >= 720 && a.height < 1000 ? 1 : 0;
+      const bHd = b.height >= 720 && b.height < 1000 ? 1 : 0;
+      if (aHd !== bHd) return bHd - aHd;
+      if (a.height !== b.height) return b.height - a.height;
+      return b.bitrate - a.bitrate;
     });
 
     const chosen = pool[0];
+    const staticStillVideo = isLikelyStaticStillVideo(desc, chosen.contentLength, durationSec);
     const backdrop = {
       videoId,
       videoTitle,
@@ -1244,7 +1255,7 @@ class YouTubeMusicClient {
       width: chosen.width,
       height: chosen.height,
       durationSec,
-      isLikelyMotionVideo: !isStaticArtTrack,
+      isLikelyMotionVideo: !isStaticArtTrack && !staticStillVideo,
       resolvedAtMs: Date.now()
     };
     if (shouldCache) {
@@ -1511,5 +1522,6 @@ module.exports = {
   extractVideoIdFromUrl,
   argbIntToRgb,
   computeProbeOffset,
-  mergeUnifiedSearchResults
+  mergeUnifiedSearchResults,
+  isLikelyStaticStillVideo
 };

@@ -199,6 +199,21 @@ class YouTubeMusicClient(
          * prioritizes Full HD 1080p (1000..1440p) H.264 with highest bitrate first, then 720p HD
          * highest bitrate, so MVs stay razor-sharp on high-DPI OLED phone displays even when cropped.
          */
+        /**
+         * Rejects static single-image audio uploads (e.g. TunesToTube videos stamped with
+         * "uploaded in HD @ TunesToTube.com" that compress to ~25-100 kbps instead of real moving MVs).
+         */
+        internal fun isLikelyStaticStillVideo(desc: String, contentLength: Long?, durationSec: Long): Boolean {
+            if (Regex("""tunestotube\.com|uploaded\s+in\s+hd\s*@""", RegexOption.IGNORE_CASE).containsMatchIn(desc)) {
+                return true
+            }
+            if (durationSec >= 30L && contentLength != null && contentLength > 0L) {
+                val avgBytesPerSec = contentLength.toDouble() / durationSec.toDouble()
+                if (avgBytesPerSec < 20_000.0) return true
+            }
+            return false
+        }
+
         internal fun pickBestMotionVideoCandidate(candidates: List<MotionVideoCandidate>): MotionVideoCandidate? {
             if (candidates.isEmpty()) return null
             val h264Pool = candidates.filter { it.isH264 }.ifEmpty { candidates }
@@ -1608,6 +1623,7 @@ class YouTubeMusicClient(
             finalUrl = "$finalUrl${sep}pot=${URLEncoder.encode(streamingPot, "UTF-8")}"
         }
 
+        val staticStillVideo = isLikelyStaticStillVideo(desc, chosen.contentLength, durationSec)
         val backdrop = ResolvedVideoBackdrop(
             videoId = videoId,
             url = finalUrl,
@@ -1619,7 +1635,7 @@ class YouTubeMusicClient(
             width = chosen.width,
             height = chosen.height,
             durationSec = durationSec,
-            isLikelyMotionVideo = !isStaticArtTrack
+            isLikelyMotionVideo = !isStaticArtTrack && !staticStillVideo
         )
         if (cacheResult) {
             videoBackdropCache[videoId] = backdrop
