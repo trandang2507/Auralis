@@ -1,14 +1,14 @@
 {
-  "latestVersion": "1.0.20",
-  "minSupportedVersion": "1.0.20",
+  "latestVersion": "1.0.21",
+  "minSupportedVersion": "1.0.21",
   "forceUpdateWhenOnline": false,
-  "releaseTag": "desktop-v1.0.20",
-  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.20/Auralis-Desktop-v1.0.20-Setup.exe",
-  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.20/Auralis-Desktop-v1.0.20-Setup.exe",
-  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.20/Auralis-Desktop-v1.0.20-Portable.exe",
-  "sha256Setup": "ad0dd76437e4a0694d915fcffcb57973b57485eee77a56461c6c8c940b50dab0",
-  "sha256Portable": "921303f9127358b3a213dc4c9ef206eac63541f820434a7f033b6566ee9d2c17",
-  "sizeBytesSetup": 98495125,
-  "sizeBytesPortable": 87169858,
-  "changelog": "• Nâng cấp tìm kiếm lên 3 luồng YouTube Music song song (Tổng hợp + tab Bài hát + full tab Video) kèm tự động dự phòng sang YouTube thường (youtube.com) khi bài underground/demo chưa được gắn mục Âm nhạc.\r\n• Bắt trọn 100% nhạc đăng dạng Video, VEVO, Raw, Demo, Live, Visualizer (như EM GHÉT CÔ ĐƠN, các bản demo/live nằm sâu), tự động lấy đủ thời lượng phút:giây (không còn 0:00) và đẩy nhạc karaoke/beat xuống sau khi không gõ từ khóa đó.\r\n• Đóng gói bằng electron-builder 26.18.0 sửa triệt để lỗi Setup.exe trên Windows 11 26H2, đồng bộ 1:1 với Auralis Android v2.5.6."
+  "releaseTag": "desktop-v1.0.21",
+  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.21/Auralis-Desktop-v1.0.21-Setup.exe",
+  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.21/Auralis-Desktop-v1.0.21-Setup.exe",
+  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/desktop-v1.0.21/Auralis-Desktop-v1.0.21-Portable.exe",
+  "sha256Setup": "7fafede508167e41367391f1d5ec1093170bd23cb4d894d465489c893de3a8b8",
+  "sha256Portable": "6f3c8c32ad51fc6d0e9545071f0facf04d2a9ade50b7e405f5f77913af679bcc",
+  "sizeBytesSetup": 98495863,
+  "sizeBytesPortable": 87168100,
+  "changelog": "• Sửa triệt để lỗi Windows SMTC khiến app Smooth (Dynamic Island), Windows 11 Quick Settings và Màn hình khóa không nhận diện được Auralis: gỡ globalShortcut chiếm dụng phím MediaPlayPause/Next/Prev (nguyên nhân làm Electron tự tắt SystemMediaTransportControls) và định danh chuẩn AppUserModelID com.auralis.desktop.\r\n• Đồng bộ đầy đủ trạng thái phát (playbackState), thanh tiến độ thời gian thực (setPositionState), ảnh bìa (kèm ảnh dự phòng Auralis cho nhạc nội bộ) và đủ nút điều khiển (Phát/Tạm dừng/Dừng/Bài trước/Bài sau/Tua) sang Smooth và hệ điều hành Windows kể cả khi thu gọn xuống khay hệ thống."
 }
