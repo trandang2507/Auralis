@@ -1,23 +1,23 @@
 {
-  "latestVersionCode": 258,
-  "latestVersionName": "2.5.8",
-  "minRequiredVersionCode": 258,
+  "latestVersionCode": 259,
+  "latestVersionName": "2.5.9",
+  "minRequiredVersionCode": 259,
   "forceUpdateWhenOnline": true,
-  "changelog": "• Tăng tốc mở app gấp 16 lần (từ ~19 giây xuống ~1.1 giây tải lạnh, và hiện ngay 0 ms từ lần mở thứ 2 trở đi nhờ bộ nhớ đệm đĩa stale-while-revalidate).\n• Loại bỏ hoàn toàn 35–45 request /search bắn đồng loạt khi mở Trang chủ & Nhạc mới (chuyển 100% sang luồng /browse siêu nhanh FEmusic_home + FEmusic_explore + playlist Nhạc mới và gộp phiên visitorData duy nhất), chấm dứt tình trạng YouTube bóp tốc độ IP.\n• Bổ sung luồng dự phòng tự động GET youtube.com/results (ytInitialData) khi POST /youtubei/v1/search bị nghẽn và đồng bộ 1:1 với Auralis Desktop v1.0.23.",
-  "apkUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.8/Auralis-v2.5.8.apk",
-  "sha256": "4b2bba843f8a78bc6546b532df28bce0bca1181da5ae0a21ec45ae380d5413fc",
-  "sizeBytes": 18676845,
+  "changelog": "• Sửa triệt để tình trạng khựng khung hình và ảnh bị giật/nhảy nhẹ 1 cái sau khi vuốt chuyển bài trên điện thoại (cả băng chuyền Hero Trang chủ lẫn vuốt bìa bài hát trên Trình phát).\n• Thống nhất 1 cây hiển thị duy nhất trên mọi trang Hero (không hủy/dựng lại ảnh khi dừng vuốt), khử bước nhảy Ken Burns bằng công thức liên tục C1 và đưa toàn bộ hiệu ứng parallax vào GPU graphicsLayer (0 recomposition/khung hình).\n• Nạp sẵn toàn bộ ảnh bìa độ phân giải cao 1200px của Hero và bài trước/sau trong hàng chờ vào RAM Coil (kèm nhớ mức fallback ytimg) giúp lướt chuyển bài hiển thị tức thì 0 ms.\n• Tinh chỉnh lò xo vuốt tới hạn (damping 0.90–0.92, beyondViewportPageCount = 2) không bị nảy ngược và trì hoãn tải MV/banner động cho tới khi dừng vuốt hoàn toàn.",
+  "apkUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.9/Auralis-v2.5.9.apk",
+  "sha256": "cd6e8f0e297ab6c15f0a4d3a56e53092207308c9faeb7b2779412db9e23c5e79",
+  "sizeBytes": 18693229,
   "apk": {
     "originos": {
-      "sizeBytes": 18676845,
-      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.8/Auralis-v2.5.8.apk",
-      "sha256": "4b2bba843f8a78bc6546b532df28bce0bca1181da5ae0a21ec45ae380d5413fc"
+      "sizeBytes": 18693229,
+      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.9/Auralis-v2.5.9.apk",
+      "sha256": "cd6e8f0e297ab6c15f0a4d3a56e53092207308c9faeb7b2779412db9e23c5e79"
     },
     "standard": {
-      "sizeBytes": 18676845,
-      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.8/Auralis-v2.5.8.apk",
-      "sha256": "4b2bba843f8a78bc6546b532df28bce0bca1181da5ae0a21ec45ae380d5413fc"
+      "sizeBytes": 18693229,
+      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.9/Auralis-v2.5.9.apk",
+      "sha256": "cd6e8f0e297ab6c15f0a4d3a56e53092207308c9faeb7b2779412db9e23c5e79"
     }
   },
-  "fallbackUrl": "https://github.com/trandang2507/Auralis/releases/tag/v2.5.8"
+  "fallbackUrl": "https://github.com/trandang2507/Auralis/releases/tag/v2.5.9"
 }
