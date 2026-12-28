@@ -3,7 +3,7 @@
 const path = require('path');
 const os = require('os');
 
-const ALLOWED_INITIAL_VIEWS = new Set(['home', 'search', 'library', 'local', 'settings']);
+const ALLOWED_INITIAL_VIEWS = new Set(['home', 'search', 'library', 'local', 'settings', 'cinema', 'cinema-glass']);
 
 function getCliArg(prefix, argv = process.argv) {
   if (!Array.isArray(argv)) return null;

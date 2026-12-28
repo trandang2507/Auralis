@@ -485,7 +485,7 @@
       </div>
     </div>
 
-    <!-- Floating Draggable Frosted Liquid-Glass 3-Line Lyrics / Spectrum Card (data-style="glass_mv") -->
+    <!-- Floating Draggable Crystal-Glass 3-Line Lyrics + Integrated Transport Card (data-style="glass_mv") -->
     <div id="cinemaGlassCard" class="cinema-glass-card" aria-label="Thẻ lời Kính nổi MV">
       <div id="cinemaGlassHeader" class="cinema-glass-header" title="Kéo để di chuyển • Nhấp đúp để đặt lại vị trí">
         <img id="cinemaGlassArt" class="cinema-glass-art" src="../assets/auralis.png" alt="" />
@@ -506,27 +506,26 @@
           <div class="cinema-glass-viz-caption">Phổ âm thanh trực tiếp</div>
         </div>
       </div>
-    </div>
-
-    <!-- Compact Floating Bottom Transport Pill for Sharp 16:9 Glass MV Mode -->
-    <div id="cinemaGlassBar" class="cinema-glass-bar">
-      <div class="cinema-glass-bar-controls">
-        <button id="cinGlassPrev" class="cin-glass-btn" title="Bài trước">
-          <svg viewBox="0 0 24 24" width="20" height="20"><path d="M11 19 2 12l9-7v14Zm11 0-9-7 9-7v14Z" fill="currentColor"/></svg>
-        </button>
-        <button id="cinGlassPlay" class="cin-glass-play" title="Phát / Tạm dừng (Space)">
-          <svg id="cinGlassPlayGlyph" viewBox="0 0 24 24" width="22" height="22"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>
-        </button>
-        <button id="cinGlassNext" class="cin-glass-btn" title="Bài tiếp theo">
-          <svg viewBox="0 0 24 24" width="20" height="20"><path d="m13 19 9-7-9-7v14ZM2 19l9-7-9-7v14Z" fill="currentColor"/></svg>
-        </button>
+      <!-- Integrated Compact Transport + Waveform Seekbar directly inside the Crystal Glass Card -->
+      <div id="cinemaGlassBar" class="cinema-glass-footer">
+        <div class="cinema-glass-bar-controls">
+          <button id="cinGlassPrev" class="cin-glass-btn" title="Bài trước">
+            <svg viewBox="0 0 24 24" width="17" height="17"><path d="M11 19 2 12l9-7v14Zm11 0-9-7 9-7v14Z" fill="currentColor"/></svg>
+          </button>
+          <button id="cinGlassPlay" class="cin-glass-play" title="Phát / Tạm dừng (Space)">
+            <svg id="cinGlassPlayGlyph" viewBox="0 0 24 24" width="19" height="19"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg>
+          </button>
+          <button id="cinGlassNext" class="cin-glass-btn" title="Bài tiếp theo">
+            <svg viewBox="0 0 24 24" width="17" height="17"><path d="m13 19 9-7-9-7v14ZM2 19l9-7-9-7v14Z" fill="currentColor"/></svg>
+          </button>
+        </div>
+        <span id="cinGlassCur" class="time-mono">0:00</span>
+        <div class="cinema-glass-seek-wrap">
+          <canvas id="cinGlassWaveCanvas" width="220" height="20"></canvas>
+          <input id="cinGlassSeek" type="range" min="0" max="1000" value="0" aria-label="Tua nhạc" />
+        </div>
+        <span id="cinGlassTot" class="time-mono">0:00</span>
       </div>
-      <span id="cinGlassCur" class="time-mono">0:00</span>
-      <div class="cinema-glass-seek-wrap">
-        <canvas id="cinGlassWaveCanvas" width="280" height="22"></canvas>
-        <input id="cinGlassSeek" type="range" min="0" max="1000" value="0" aria-label="Tua nhạc" />
-      </div>
-      <span id="cinGlassTot" class="time-mono">0:00</span>
     </div>
 
     <!-- Bottom-Right Minimal Floating Utility Stack (Unified Hover-Morphing Glass Pills) -->

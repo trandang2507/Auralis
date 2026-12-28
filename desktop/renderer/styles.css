@@ -2555,7 +2555,7 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
   opacity: 1;
 }
 
-/* Sharp Un-Cropped 16:9 Floating Glass MV Mode (data-style="glass_mv") */
+/* Sharp Full-Screen Edge-to-Edge Floating Crystal-Glass MV Mode (data-style="glass_mv") */
 .cinema-overlay[data-style='glass_mv'] {
   background: #000000;
 }
@@ -2563,7 +2563,7 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
   filter: none;
   opacity: 0;
   transition: opacity 0.45s ease;
@@ -2606,32 +2606,34 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
   height: 100%;
 }
 
-/* Floating Draggable Translucent Frosted Liquid-Glass 3-Line Lyrics Card */
+/* Floating Draggable Crystal-Clear Liquid-Glass 3-Line Lyrics + Controls Card */
 .cinema-glass-card {
   display: none;
   position: absolute;
   left: clamp(28px, 4.8vw, 76px);
   top: 50%;
   transform: translate3d(0, -50%, 0);
-  width: clamp(336px, 31vw, 436px);
-  height: 256px;
+  width: clamp(354px, 33vw, 456px);
+  height: 282px;
   z-index: 9;
   flex-direction: column;
   border-radius: 24px;
   overflow: hidden;
+  /* Sheer crystal glass matching reference: sharp MV shows cleanly right through the glass! */
   background: linear-gradient(
-    135deg,
-    rgba(255, 255, 255, 0.28) 0%,
-    rgba(255, 255, 255, 0.14) 52%,
-    rgba(255, 255, 255, 0.22) 100%
+    145deg,
+    rgba(255, 255, 255, 0.13) 0%,
+    rgba(255, 255, 255, 0.03) 55%,
+    rgba(255, 255, 255, 0.09) 100%
   );
-  backdrop-filter: blur(18px) saturate(1.35);
-  -webkit-backdrop-filter: blur(18px) saturate(1.35);
-  border: 1px solid rgba(255, 255, 255, 0.56);
+  backdrop-filter: blur(1.5px) saturate(1.12);
+  -webkit-backdrop-filter: blur(1.5px) saturate(1.12);
+  border: 1.2px solid rgba(255, 255, 255, 0.46);
   box-shadow:
-    0 24px 58px rgba(0, 0, 0, 0.44),
-    0 8px 22px rgba(0, 0, 0, 0.26),
-    inset 0 1px 0 rgba(255, 255, 255, 0.62);
+    0 22px 54px rgba(0, 0, 0, 0.46),
+    0 6px 18px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.58),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.16);
   transition: box-shadow 0.26s ease, border-color 0.26s ease;
   -webkit-app-region: no-drag;
 }
@@ -2643,10 +2645,10 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
 }
 .cinema-glass-card.is-dragging {
   box-shadow:
-    0 34px 76px rgba(0, 0, 0, 0.58),
-    0 12px 28px rgba(0, 0, 0, 0.34),
+    0 32px 72px rgba(0, 0, 0, 0.58),
+    0 10px 24px rgba(0, 0, 0, 0.34),
     inset 0 1px 0 rgba(255, 255, 255, 0.78);
-  border-color: rgba(255, 255, 255, 0.76);
+  border-color: rgba(255, 255, 255, 0.74);
   user-select: none;
 }
 .cinema-glass-header {
@@ -2667,8 +2669,8 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
   border-radius: 9px;
   object-fit: cover;
   flex-shrink: 0;
-  border: 1px solid rgba(255, 255, 255, 0.52);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.36);
+  border: 1px solid rgba(255, 255, 255, 0.54);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.42);
 }
 .cinema-glass-meta {
   min-width: 0;
@@ -2681,7 +2683,9 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
   font-weight: 800;
   line-height: 1.22;
   color: #ffffff;
-  text-shadow: 0 1.5px 10px rgba(0, 0, 0, 0.78);
+  text-shadow:
+    0 2px 10px rgba(0, 0, 0, 0.88),
+    0 0 3px rgba(0, 0, 0, 0.72);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2690,8 +2694,10 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
   font-size: 12px;
   font-weight: 600;
   line-height: 1.25;
-  color: rgba(255, 255, 255, 0.90);
-  text-shadow: 0 1.5px 10px rgba(0, 0, 0, 0.76);
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow:
+    0 1.5px 10px rgba(0, 0, 0, 0.86),
+    0 0 3px rgba(0, 0, 0, 0.68);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2699,52 +2705,55 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
 .cinema-glass-grip {
   width: 16px;
   height: 16px;
-  color: rgba(255, 255, 255, 0.62);
+  color: rgba(255, 255, 255, 0.72);
   flex-shrink: 0;
-  filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.6));
+  filter: drop-shadow(0 1px 5px rgba(0, 0, 0, 0.75));
 }
 .cinema-glass-body {
   position: relative;
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
   width: 100%;
-  padding: 2px 14px 8px;
+  padding: 0 14px;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 .cinema-glass-lyrics-list {
   position: relative;
-  height: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-width: none;
-  padding: 74px 6px 78px;
+  padding: 64px 6px 68px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   text-align: center;
-  contain: strict;
   overscroll-behavior: contain;
-  mask-image: linear-gradient(to bottom, transparent 0%, #000 9%, #000 91%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 9%, #000 91%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 10%, #000 90%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 10%, #000 90%, transparent 100%);
 }
 .cinema-glass-lyrics-list::-webkit-scrollbar {
   display: none;
 }
 .cinema-glass-lyrics-list .lyric-line {
+  flex-shrink: 0;
   max-width: 100%;
   box-sizing: border-box;
   overflow-wrap: anywhere;
-  font-size: clamp(16px, calc(18.5px * var(--lyric-scale)), 21.5px);
-  line-height: 1.28;
+  font-size: clamp(15.5px, calc(18px * var(--lyric-scale)), 21px);
+  line-height: 1.26;
   font-weight: 800;
   letter-spacing: -0.02em;
   color: #ffffff;
   text-align: center;
   text-shadow:
-    0 2px 12px rgba(0, 0, 0, 0.82),
-    0 0 3px rgba(0, 0, 0, 0.60);
-  opacity: 0.30;
+    0 2px 10px rgba(0, 0, 0, 0.90),
+    0 0 3px rgba(0, 0, 0, 0.78);
+  opacity: 0.34;
   transform-origin: center center;
   transform: translate3d(0, 3px, 0) scale(0.84);
   cursor: pointer;
@@ -2762,30 +2771,30 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
   transform: translate3d(0, -3px, 0) scale(0.86);
 }
 .cinema-glass-lyrics-list .lyric-line.near {
-  opacity: 0.68;
-  transform: translate3d(0, 2px, 0) scale(0.87);
+  opacity: 0.72;
+  transform: translate3d(0, 2px, 0) scale(0.88);
 }
 .cinema-glass-lyrics-list .lyric-line.past.near {
-  opacity: 0.64;
-  transform: translate3d(0, -2px, 0) scale(0.87);
+  opacity: 0.68;
+  transform: translate3d(0, -2px, 0) scale(0.88);
 }
 .cinema-glass-lyrics-list .lyric-line.blur-near {
-  opacity: 0.68;
-  filter: blur(0.45px);
+  opacity: 0.72;
+  filter: blur(0.35px);
 }
 .cinema-glass-lyrics-list .lyric-line.blur-mid {
-  opacity: 0.30;
-  filter: blur(1.0px);
+  opacity: 0.32;
+  filter: blur(0.95px);
   transform: scale(0.82);
 }
 .cinema-glass-lyrics-list .lyric-line.blur-far,
 .cinema-glass-lyrics-list .lyric-line.blur-deep {
-  opacity: 0.14;
-  filter: blur(1.4px);
+  opacity: 0.16;
+  filter: blur(1.3px);
   transform: scale(0.80);
 }
 .cinema-glass-lyrics-list .lyric-line:hover {
-  opacity: 0.95 !important;
+  opacity: 0.96 !important;
   filter: none !important;
 }
 .cinema-glass-lyrics-list .lyric-line.active {
@@ -2794,110 +2803,100 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
   color: #ffffff;
   transform: translate3d(0, 0, 0) scale(1);
   text-shadow:
-    0 2px 14px rgba(0, 0, 0, 0.88),
-    0 0 4px rgba(0, 0, 0, 0.68);
+    0 2px 12px rgba(0, 0, 0, 0.94),
+    0 0 4px rgba(0, 0, 0, 0.82);
 }
 .cinema-glass-lyrics-list .lyric-line.plain-glass-line {
-  opacity: 0.92;
+  opacity: 0.94;
   filter: none;
   transform: none;
   cursor: default;
   -webkit-line-clamp: 3;
 }
 .cinema-glass-viz-stage {
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   padding: 4px 6px;
 }
 .cinema-glass-viz-stage canvas {
   width: 100%;
-  height: 118px;
+  height: 112px;
   display: block;
 }
 .cinema-glass-viz-caption {
   font-size: 11.5px;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.86);
-  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.78);
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 1.5px 9px rgba(0, 0, 0, 0.88);
 }
 
-/* Compact Floating Bottom Transport Pill in Glass MV Mode */
-.cinema-glass-bar {
-  display: none;
-  position: absolute;
-  left: 50%;
-  bottom: 24px;
-  transform: translateX(-50%);
-  z-index: 11;
-  align-items: center;
-  gap: 12px;
-  width: min(520px, calc(100vw - 180px));
-  padding: 8px 16px;
-  border-radius: 99px;
-  background: rgba(14, 16, 22, 0.56);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  backdrop-filter: blur(22px) saturate(1.25);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.44);
-  transition: opacity 0.28s ease, transform 0.3s var(--spring);
-  -webkit-app-region: no-drag;
-}
-.cinema-overlay[data-style='glass_mv'] .cinema-glass-bar {
+/* Integrated Compact Transport & Waveform Seekbar Footer inside the Crystal Glass Card */
+.cinema-glass-footer {
+  flex-shrink: 0;
   display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.18);
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.04) 0%, rgba(0, 0, 0, 0.16) 100%);
 }
 .cinema-glass-bar-controls {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   flex-shrink: 0;
 }
 .cin-glass-btn,
 .cin-glass-play {
   border: none;
   background: transparent;
-  color: rgba(255, 255, 255, 0.92);
-  width: 32px;
-  height: 32px;
+  color: #ffffff;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   display: grid;
   place-items: center;
   cursor: pointer;
+  filter: drop-shadow(0 1.5px 6px rgba(0, 0, 0, 0.72));
   transition: background-color 0.18s ease, transform 0.18s var(--spring);
 }
 .cin-glass-play {
-  width: 36px;
-  height: 36px;
-  background: rgba(255, 255, 255, 0.18);
-  color: #ffffff;
+  width: 31px;
+  height: 31px;
+  background: rgba(255, 255, 255, 0.20);
 }
 .cin-glass-btn:hover,
 .cin-glass-play:hover {
-  background: rgba(255, 255, 255, 0.24);
-  transform: scale(1.06);
+  background: rgba(255, 255, 255, 0.28);
+  transform: scale(1.07);
 }
-.cinema-glass-bar .time-mono {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.82);
+.cinema-glass-footer .time-mono {
+  font-size: 11px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85);
   flex-shrink: 0;
-  min-width: 34px;
+  min-width: 31px;
   text-align: center;
 }
 .cinema-glass-seek-wrap {
   position: relative;
   flex: 1;
-  height: 22px;
+  height: 20px;
   display: flex;
   align-items: center;
 }
 .cinema-glass-seek-wrap canvas {
   width: 100%;
-  height: 22px;
+  height: 20px;
   display: block;
   pointer-events: none;
+  filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.65));
 }
 .cinema-glass-seek-wrap input[type='range'] {
   position: absolute;
@@ -2908,11 +2907,10 @@ html[data-theme='light'] .visual-choice-preview { background: rgba(15, 22, 42, 0
   margin: 0;
 }
 
-/* 1-Click Immersive Chrome Hide in Glass MV Mode (card remains visible & draggable!) */
+/* 1-Click Immersive Chrome Hide in Glass MV Mode (crystal card & integrated controls stay visible!) */
 .cinema-overlay[data-style='glass_mv'].chrome-hidden .cinema-corner-tl,
 .cinema-overlay[data-style='glass_mv'].chrome-hidden .cinema-corner-tr,
-.cinema-overlay[data-style='glass_mv'].chrome-hidden .cinema-corner-br,
-.cinema-overlay[data-style='glass_mv'].chrome-hidden .cinema-glass-bar {
+.cinema-overlay[data-style='glass_mv'].chrome-hidden .cinema-corner-br {
   opacity: 0;
   pointer-events: none;
 }

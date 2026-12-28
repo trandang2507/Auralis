@@ -996,7 +996,7 @@ test('Static TunesToTube video rejection and YouTube black-border + watermark au
   assert.match(appJs, /cleanedArtCache/);
 });
 
-test('Desktop Floating Glass MV Lyrics Card (glass_mv) renders sharp 16:9 MV + centered 3-line lyrics + drag', () => {
+test('Desktop Floating Glass MV Lyrics Card (glass_mv) renders full-screen cover MV + crystal glass + centered 3-line lyrics + integrated footer', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'index.html'), 'utf8');
   const css = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'styles.css'), 'utf8');
   const appJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
@@ -1005,10 +1005,15 @@ test('Desktop Floating Glass MV Lyrics Card (glass_mv) renders sharp 16:9 MV + c
   assert.match(html, /id="cinemaGlassHeader"/);
   assert.match(html, /id="cinemaGlassLyrics"/);
   assert.match(html, /id="cinemaGlassVizCanvas"/);
-  assert.match(html, /id="cinemaGlassBar"/);
+  assert.match(html, /id="cinemaGlassBar" class="cinema-glass-footer"/);
 
-  assert.match(css, /\.cinema-overlay\[data-style='glass_mv'\]\s+\.cinema-bg\.cinema-video\s*\{[^}]*object-fit:\s*contain/);
-  assert.match(css, /\.cinema-glass-lyrics-list\s+\.lyric-line\.blur-near\s*\{[^}]*opacity:\s*0\.68/);
+  // Edge-to-edge full-screen MV (object-fit: cover, zero black bars) + crystal-clear sheer glass + flex-shrink: 0 lyrics
+  assert.match(css, /\.cinema-overlay\[data-style='glass_mv'\]\s+\.cinema-bg\.cinema-video\s*\{[^}]*object-fit:\s*cover/);
+  assert.match(css, /\.cinema-glass-lyrics-list\s+\.lyric-line\s*\{[^}]*flex-shrink:\s*0/);
+  assert.match(css, /\.cinema-glass-lyrics-list\s+\.lyric-line\.near\s*\{[^}]*opacity:\s*0\.72/);
+  // Must NOT use contain: strict on glass lyrics flex child (causes 0px height collapse in Chromium)
+  const glassListBlock = css.match(/\.cinema-glass-lyrics-list\s*\{[^}]*\}/)?.[0] || '';
+  assert.equal(/contain:\s*strict/.test(glassListBlock), false, 'Must not put contain: strict on flex child .cinema-glass-lyrics-list');
 
   assert.match(appJs, /data-pstyle="glass_mv"/);
   assert.match(appJs, /const order = \['card', 'cinema', 'glass_mv'\]/);

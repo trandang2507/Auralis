@@ -407,9 +407,8 @@
     }
     if (pStyle === 'glass_mv' && !cinOverlay.classList.contains('hidden')) {
       requestAnimationFrame(() => {
-        if (state.activeLyricIdx >= 0) {
-          highlightLyricIndex(state.activeLyricIdx, { instant: true, forceResume: true });
-        }
+        const targetIdx = state.activeLyricIdx >= 0 ? state.activeLyricIdx : 0;
+        highlightLyricIndex(targetIdx, { instant: true, forceResume: true });
       });
     }
     $('#dockEqBadge').classList.toggle('active', Boolean(s.eqEnabled));
@@ -1254,7 +1253,7 @@
         node.classList.toggle('blur-deep', useBlur && dist >= 4);
       }
 
-      const activeNode = nodes[activeIdx];
+      const activeNode = nodes[activeIdx] || (activeIdx < 0 ? nodes[0] : null);
       if (activeNode) {
         getLyricScroller(container)?.scrollToNode(activeNode, instant, forceResume);
       }
@@ -3767,9 +3766,14 @@
     syncCinemaRightPanel();
     requestAnimationFrame(() => {
       overlay.classList.add('is-open');
-      if (state.activeLyricIdx >= 0) {
-        highlightLyricIndex(state.activeLyricIdx, { instant: true, forceResume: true });
-      }
+      const idx = state.activeLyricIdx >= 0 ? state.activeLyricIdx : 0;
+      highlightLyricIndex(idx, { instant: true, forceResume: true });
+      setTimeout(() => {
+        if (!overlay.classList.contains('hidden')) {
+          const cur = state.activeLyricIdx >= 0 ? state.activeLyricIdx : 0;
+          highlightLyricIndex(cur, { instant: true, forceResume: true });
+        }
+      }, 80);
     });
     if (state.currentBanner) {
       attachMotionToVideo($('#cinemaBgVideo'), state.currentBanner);
@@ -4199,7 +4203,7 @@
         const minX = 16;
         const maxX = Math.max(minX, window.innerWidth - dragState.width - 16);
         const minY = 52;
-        const maxY = Math.max(minY, window.innerHeight - dragState.height - 86);
+        const maxY = Math.max(minY, window.innerHeight - dragState.height - 20);
         const nx = Math.max(minX, Math.min(maxX, e.clientX - dragState.offsetX));
         const ny = Math.max(minY, Math.min(maxY, e.clientY - dragState.offsetY));
         glassCard.style.left = `${nx}px`;
@@ -4448,7 +4452,8 @@
 
     // Restore last session track fully (primed for instant resume at saved timestamp + Cinema ready)
     const ls = state.store.lastSession;
-    if (state.store.settings.restoreLastSession && ls?.track) {
+    const isCinemaPreview = boot.initialView === 'cinema' || boot.initialView === 'cinema-glass';
+    if (state.store.settings.restoreLastSession && ls?.track && !isCinemaPreview) {
       const restoredTrack = {
         ...ls.track,
         durationMs: ls.durationMs || ls.track.durationMs || 0
@@ -4485,7 +4490,10 @@
     }
 
     if (boot.initialView && boot.initialView !== 'home') {
-      if (boot.initialView === 'cinema') {
+      if (isCinemaPreview) {
+        if (boot.initialView === 'cinema-glass') {
+          $('#cinemaOverlay').setAttribute('data-style', 'glass_mv');
+        }
         // Populate Cinema showcase cleanly for screenshot/direct entry
         const previewTrack = ls?.track || {
           id: 'preview',
@@ -4499,12 +4507,17 @@
         $('#cinemaBgDrift').src = previewTrack.artworkUrl;
         $('#cinemaCardPoster').src = previewTrack.artworkUrl;
         $('#cinemaFloorReflect').src = previewTrack.artworkUrl;
+        if ($('#cinemaGlassArt')) $('#cinemaGlassArt').src = previewTrack.artworkUrl;
         $('#cinemaTitle').textContent = previewTrack.title;
         $('#cinemaArtist').textContent = previewTrack.album
           ? `${previewTrack.artist} — ${previewTrack.album}`
           : previewTrack.artist;
+        if ($('#cinemaGlassTitle')) $('#cinemaGlassTitle').textContent = previewTrack.title;
+        if ($('#cinemaGlassArtist')) $('#cinemaGlassArtist').textContent = previewTrack.artist;
         $('#cinCur').textContent = '1:24';
         $('#cinTot').textContent = '5:01';
+        if ($('#cinGlassCur')) $('#cinGlassCur').textContent = '1:24';
+        if ($('#cinGlassTot')) $('#cinGlassTot').textContent = '5:01';
         extractDominantRgb(previewTrack.artworkUrl);
         state.lyrics = {
           hasSynced: true,
