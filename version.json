@@ -1,23 +1,23 @@
 {
-  "latestVersionCode": 256,
-  "latestVersionName": "2.5.6",
-  "minRequiredVersionCode": 256,
+  "latestVersionCode": 257,
+  "latestVersionName": "2.5.7",
+  "minRequiredVersionCode": 257,
   "forceUpdateWhenOnline": true,
-  "changelog": "• Nâng cấp tìm kiếm lên 3 luồng YouTube Music song song (Tổng hợp + tab Bài hát + full tab Video) kèm đọc thẻ Kết quả hàng đầu (musicCardShelfRenderer) và tự động dự phòng sang YouTube thường (youtube.com) khi bài underground/demo chưa được gắn danh mục Âm nhạc.\n• Bắt trọn 100% nhạc đăng dạng Video, VEVO, Raw, Demo, Live, Visualizer (ví dụ EM GHÉT CÔ ĐƠN (DangrangtoVEVO), các bản demo/live nằm sâu), tự bù đầy đủ thời lượng phút:giây và giảm ưu tiên nhạc karaoke/beat rác.\n• Đồng bộ hoàn toàn 1:1 với Auralis Desktop v1.0.20.",
-  "apkUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.6/Auralis-v2.5.6.apk",
-  "sha256": "2bc09c0347c8214ce45d3e903eb2342ca3a2f1c8f3407d6b0f29142f542a0517",
+  "changelog": "• Khôi phục toàn diện tính năng tìm & phát MV chính chủ: nâng cấp tìm kiếm MV ghép đôi chạy song song 3 luồng YouTube Web (Official Music Video + Official MV) và YouTube Music Videos, bắt lại chuẩn MV cho các bài như Đừng Làm Trái Tim Anh Đau, See Tình, Nơi Này Có Anh, Lạc Trôi, Bắc Bling... trong khi vẫn giữ bộ lọc chống bịa MV cho bài không có MV (như Thu Đợi) và chặn trailer/lyrics.\n• Nhận diện chuẩn các bản MV trực tiếp và kênh VEVO/OMV (như EM GHÉT CÔ ĐƠN, Chúng Ta Của Hiện Tại) mà không bị ảnh bìa động ngắn ghi đè.\n• Bọc trình phát MV bằng ChunkedRangeDataSource (512 KB) chống lỗi 403 vượt mốc 1 MB từ YouTube CDN và đồng bộ 1:1 với Auralis Desktop v1.0.22.",
+  "apkUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.7/Auralis-v2.5.7.apk",
+  "sha256": "fb21e8168a5235337193b997262eccfb4a8586ac681f47120e97c139c831fd53",
   "sizeBytes": 18676845,
   "apk": {
     "originos": {
       "sizeBytes": 18676845,
-      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.6/Auralis-v2.5.6.apk",
-      "sha256": "2bc09c0347c8214ce45d3e903eb2342ca3a2f1c8f3407d6b0f29142f542a0517"
+      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.7/Auralis-v2.5.7.apk",
+      "sha256": "fb21e8168a5235337193b997262eccfb4a8586ac681f47120e97c139c831fd53"
     },
     "standard": {
       "sizeBytes": 18676845,
-      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.6/Auralis-v2.5.6.apk",
-      "sha256": "2bc09c0347c8214ce45d3e903eb2342ca3a2f1c8f3407d6b0f29142f542a0517"
+      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.7/Auralis-v2.5.7.apk",
+      "sha256": "fb21e8168a5235337193b997262eccfb4a8586ac681f47120e97c139c831fd53"
     }
   },
-  "fallbackUrl": "https://github.com/trandang2507/Auralis/releases/tag/v2.5.6"
+  "fallbackUrl": "https://github.com/trandang2507/Auralis/releases/tag/v2.5.7"
 }
