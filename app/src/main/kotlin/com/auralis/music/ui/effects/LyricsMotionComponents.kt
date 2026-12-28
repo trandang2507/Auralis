@@ -209,6 +209,23 @@ internal fun computeLyricScrollDeltaPx(
 }
 
 /**
+ * Centers an active lyric line's vertical midpoint at [centerFraction] (0.50f) of the viewport.
+ * Guarantees balanced 3-line framing (previous line above, active line dead-center, next line below)
+ * inside compact glass lyric cards regardless of 1-line or 2-line wrapping.
+ */
+internal fun computeCenteredLyricScrollDeltaPx(
+    itemOffsetPx: Int,
+    itemSizePx: Int,
+    beforeContentPaddingPx: Int,
+    viewportHeightPx: Int,
+    centerFraction: Float = 0.50f
+): Float {
+    val targetCenterY = viewportHeightPx * centerFraction
+    val currentCenterY = (itemOffsetPx + beforeContentPaddingPx) + (itemSizePx * 0.5f)
+    return currentCenterY - targetCenterY
+}
+
+/**
  * Live rolling Mini-Lyrics Ticker inside FloatingMiniPlayer (inspired by Mochy-Music/MiniLyricsTicker):
  * smoothly rolls up synced lyric lines as the track plays and gracefully shows artist name otherwise.
  */

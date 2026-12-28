@@ -24,8 +24,8 @@ android {
         applicationId = "com.hiby.music"
         minSdk = 26
         targetSdk = 35
-        versionCode = 263
-        versionName = "2.5.13"
+        versionCode = 264
+        versionName = "2.5.14"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

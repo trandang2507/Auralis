@@ -195,6 +195,7 @@ import com.auralis.music.ui.effects.MiniPlayerLyricsTicker
 import com.auralis.music.ui.effects.SquigglySeekBar
 import com.auralis.music.ui.effects.TrackTransitionRingOverlay
 import com.auralis.music.ui.effects.computeActiveLyricIndex
+import com.auralis.music.ui.effects.computeCenteredLyricScrollDeltaPx
 import com.auralis.music.ui.effects.computeLyricScrollDeltaPx
 import com.auralis.music.ui.effects.pulsingProgressBorder
 import com.auralis.music.ui.effects.rememberLikeBurstState
@@ -918,14 +919,13 @@ fun FullNowPlayingScreen(
         // Dark cinema contrast activates on GLASS_MV_CARD OR when live blurred MV fills behind standard Lyrics
         val darkStageFactor = maxOf(cinemaFactor, blurredLiveMvFactor)
 
-        // Smooth hardware GPU blur behind lyrics when swiping up (Desktop Cinema parity, toggleable!)
+        // Smooth hardware GPU blur behind standard full-screen Lyrics (Desktop Cinema parity, toggleable).
+        // In GLASS_MV_CARD ("Kính nổi MV"), keep the 16:9 MV crisp behind the translucent glass card!
         val liveMvBlurDp = when {
-            isGlassMvMode -> 15f * tEase * backdropBlurWeight
             useFullBlurredMvInLyrics -> 26f * tEase * backdropBlurWeight
             else -> 0f
         }
         val liveMvDimAlpha = when {
-            isGlassMvMode -> 0.24f * tEase * backdropBlurWeight
             useFullBlurredMvInLyrics -> 0.48f * tEase * backdropBlurWeight
             else -> 0f
         }
@@ -1478,30 +1478,32 @@ fun FullNowPlayingScreen(
                 // LAYER 4: RIGHT-SIDE FLOATING GLASS ACTION RAIL (Blur toggle + Lyrics<->Spectrum toggle + ^ + ♡)
                 if (chromeAlpha > 0.01f) {
                 if (stage1RailAlpha > 0.02f) {
-                    // Backdrop Blur ON/OFF button (Desktop-style blur behind lyrics toggle)
-                    FlagshipCircleActionButton(
-                        icon = if (lyricsBackdropBlur) Icons.Rounded.BlurOn else Icons.Rounded.BlurOff,
-                        contentDescription = if (lyricsBackdropBlur) "Tắt mờ nền khi xem lời" else "Bật mờ nền khi xem lời",
-                        tint = controlsTint.copy(alpha = if (lyricsBackdropBlur) 0.98f else 0.78f),
-                        containerColor = if (lyricsBackdropBlur) effectivePillActiveFill else effectivePillFill,
-                        onClick = {
-                            if (stage1RailAlpha < 0.35f) return@FlagshipCircleActionButton
-                            onToggleLyricsBackdropBlur()
-                        },
-                        modifier = Modifier
-                            .offset {
-                                IntOffset(
-                                    with(density) { rightRailX.roundToPx() },
-                                    with(density) { (controlsTop - 202.dp).roundToPx() }
-                                )
-                            }
-                            .graphicsLayer {
-                                alpha = stage1RailAlpha
-                                val sc = lerpFloat(0.84f, 1f, stage1RailAlpha)
-                                scaleX = sc
-                                scaleY = sc
-                            }
-                    )
+                    // Backdrop Blur ON/OFF button (hidden in GLASS_MV_CARD mode where 16:9 MV intentionally stays crisp)
+                    if (!isGlassMvMode) {
+                        FlagshipCircleActionButton(
+                            icon = if (lyricsBackdropBlur) Icons.Rounded.BlurOn else Icons.Rounded.BlurOff,
+                            contentDescription = if (lyricsBackdropBlur) "Tắt mờ nền khi xem lời" else "Bật mờ nền khi xem lời",
+                            tint = controlsTint.copy(alpha = if (lyricsBackdropBlur) 0.98f else 0.78f),
+                            containerColor = if (lyricsBackdropBlur) effectivePillActiveFill else effectivePillFill,
+                            onClick = {
+                                if (stage1RailAlpha < 0.35f) return@FlagshipCircleActionButton
+                                onToggleLyricsBackdropBlur()
+                            },
+                            modifier = Modifier
+                                .offset {
+                                    IntOffset(
+                                        with(density) { rightRailX.roundToPx() },
+                                        with(density) { (controlsTop - 202.dp).roundToPx() }
+                                    )
+                                }
+                                .graphicsLayer {
+                                    alpha = stage1RailAlpha
+                                    val sc = lerpFloat(0.84f, 1f, stage1RailAlpha)
+                                    scaleX = sc
+                                    scaleY = sc
+                                }
+                        )
+                    }
 
                     // Lyrics <-> Live Spectrum Visualizer toggle button (exact Desktop Cinema parity!)
                     val isVizActive = effectiveStagePane == LyricsStagePaneMode.VISUALIZER
@@ -1986,6 +1988,10 @@ fun FullNowPlayingScreen(
                         onClick = {
                             val next = LyricStyle.entries[(lyricStyle.ordinal + 1) % LyricStyle.entries.size]
                             onSelectLyricStyle(next)
+                            if (next == LyricStyle.GLASS_MV_CARD && stage.value < 0.5f) {
+                                animateToStage(1f)
+                                showQuickMenuSheet = false
+                            }
                         },
                         modifier = Modifier.weight(1f)
                     )
@@ -2536,8 +2542,8 @@ private fun FloatingGlassMvLyricsCard(
     val scope = rememberCoroutineScope()
     val haptics = LocalAuralisHaptics.current
 
-    val cardW = (screenW * 0.72f).coerceIn(246.dp, 316.dp)
-    val cardH = 208.dp
+    val cardW = (screenW * 0.78f).coerceIn(264.dp, 340.dp)
+    val cardH = 224.dp
     val sideMarginPx = with(density) { 12.dp.toPx() }
     val cardWPx = with(density) { cardW.toPx() }
     val cardHPx = with(density) { cardH.toPx() }
@@ -2547,9 +2553,9 @@ private fun FloatingGlassMvLyricsCard(
     val minYPx = with(density) { topBound.toPx() }
     val maxYPx = (with(density) { bottomBound.toPx() } - cardHPx).coerceAtLeast(minYPx)
 
-    // Default left-center framing directly over the 16:9 MV band
-    val defaultXPx = with(density) { 18.dp.toPx() }.coerceIn(minXPx, maxXPx)
-    val defaultYPx = (with(density) { screenH.toPx() } * 0.44f - cardHPx * 0.50f).coerceIn(minYPx, maxYPx)
+    // Default left-center framing directly over the sharp 16:9 MV band (matching reference layout)
+    val defaultXPx = with(density) { 16.dp.toPx() }.coerceIn(minXPx, maxXPx)
+    val defaultYPx = (with(density) { screenH.toPx() } * 0.48f - cardHPx * 0.50f).coerceIn(minYPx, maxYPx)
 
     val offsetX = remember { Animatable(defaultXPx) }
     val offsetY = remember { Animatable(defaultYPx) }
@@ -2609,9 +2615,9 @@ private fun FloatingGlassMvLyricsCard(
             .background(
                 Brush.linearGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.25f),
-                        Color.White.copy(alpha = 0.11f),
-                        Color(0xFF0A0C12).copy(alpha = 0.26f)
+                        Color.White.copy(alpha = 0.28f),
+                        Color.White.copy(alpha = 0.14f),
+                        Color.White.copy(alpha = 0.20f)
                     )
                 )
             )
@@ -2619,9 +2625,9 @@ private fun FloatingGlassMvLyricsCard(
                 width = 1.dp,
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.68f),
-                        Color.White.copy(alpha = 0.20f),
-                        Color.White.copy(alpha = 0.44f)
+                        Color.White.copy(alpha = 0.72f),
+                        Color.White.copy(alpha = 0.24f),
+                        Color.White.copy(alpha = 0.48f)
                     )
                 ),
                 shape = cardShape
@@ -2668,19 +2674,19 @@ private fun FloatingGlassMvLyricsCard(
                             }
                         )
                     }
-                    .padding(start = 12.dp, end = 10.dp, top = 11.dp, bottom = 5.dp),
+                    .padding(start = 12.dp, end = 10.dp, top = 10.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(32.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .border(0.75.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.48f), RoundedCornerShape(8.dp))
                 ) {
                     TrackArtwork(
                         artworkUrl = track.artworkUrl,
                         contentDescription = track.title,
-                        size = 34.dp,
+                        size = 32.dp,
                         cornerRadius = 8.dp
                     )
                 }
@@ -2689,7 +2695,7 @@ private fun FloatingGlassMvLyricsCard(
                     Text(
                         text = track.title,
                         style = MaterialTheme.typography.labelLarge.copy(
-                            fontSize = 13.5.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.ExtraBold,
                             shadow = headerShadow
                         ),
@@ -2700,7 +2706,7 @@ private fun FloatingGlassMvLyricsCard(
                     Text(
                         text = track.displayArtist,
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 11.5.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             shadow = headerShadow
                         ),
@@ -3049,10 +3055,10 @@ private fun SyncedLyricsList(
     onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var viewportHeightPx by remember { mutableIntStateOf(if (compactGlassMode) 360 else 600) }
+    var viewportHeightPx by remember { mutableIntStateOf(if (compactGlassMode) 480 else 600) }
     var userScrollPauseUntilMs by remember { mutableStateOf(0L) }
     var forceResumeCounter by remember { mutableIntStateOf(0) }
-    val focalFraction = if (compactGlassMode) 0.30f else 0.25f
+    val focalFraction = if (compactGlassMode) 0.50f else 0.25f
 
     // Respect manual user scrolling: pause auto-scroll briefly while user reads ahead/behind
     LaunchedEffect(listState) {
@@ -3066,7 +3072,7 @@ private fun SyncedLyricsList(
         }
     }
 
-    // Silky Apple-Music-grade critically-damped spring scroll (replaces jerky default animateScrollToItem)
+    // Silky Apple-Music-grade critically-damped spring scroll (centers active line cleanly in 3-line glass card!)
     LaunchedEffect(activeIndex, viewportHeightPx, forceResumeCounter, compactGlassMode) {
         if (activeIndex < 0 || lines.isEmpty()) return@LaunchedEffect
         val now = SystemClock.uptimeMillis()
@@ -3075,26 +3081,40 @@ private fun SyncedLyricsList(
         val layoutInfo = listState.layoutInfo
         val visibleItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIndex }
         if (visibleItem != null) {
-            val deltaPx = computeLyricScrollDeltaPx(
-                itemOffsetPx = visibleItem.offset,
-                beforeContentPaddingPx = layoutInfo.beforeContentPadding,
-                viewportHeightPx = viewportHeightPx,
-                focalFraction = focalFraction
-            )
+            val deltaPx = if (compactGlassMode) {
+                computeCenteredLyricScrollDeltaPx(
+                    itemOffsetPx = visibleItem.offset,
+                    itemSizePx = visibleItem.size,
+                    beforeContentPaddingPx = layoutInfo.beforeContentPadding,
+                    viewportHeightPx = viewportHeightPx,
+                    centerFraction = 0.50f
+                )
+            } else {
+                computeLyricScrollDeltaPx(
+                    itemOffsetPx = visibleItem.offset,
+                    beforeContentPaddingPx = layoutInfo.beforeContentPadding,
+                    viewportHeightPx = viewportHeightPx,
+                    focalFraction = focalFraction
+                )
+            }
             if (abs(deltaPx) > 1.5f) {
                 runCatching {
                     listState.animateScrollBy(
                         value = deltaPx,
                         animationSpec = spring(
                             dampingRatio = 0.94f,
-                            stiffness = 128f
+                            stiffness = if (compactGlassMode) 136f else 128f
                         )
                     )
                 }
             }
         } else {
             // Far seek (e.g. user scrubbed seekbar): bring target smoothly into view then settle
-            val targetOffset = -((viewportHeightPx * focalFraction).roundToInt() - layoutInfo.beforeContentPadding).coerceAtLeast(0)
+            val targetOffset = if (compactGlassMode) {
+                -((viewportHeightPx * 0.36f).roundToInt() - layoutInfo.beforeContentPadding).coerceAtLeast(0)
+            } else {
+                -((viewportHeightPx * focalFraction).roundToInt() - layoutInfo.beforeContentPadding).coerceAtLeast(0)
+            }
             if (abs(activeIndex - listState.firstVisibleItemIndex) > 10) {
                 runCatching {
                     listState.scrollToItem(
@@ -3106,12 +3126,22 @@ private fun SyncedLyricsList(
                 val afterInfo = listState.layoutInfo
                 val nowVisible = afterInfo.visibleItemsInfo.firstOrNull { it.index == activeIndex }
                 if (nowVisible != null) {
-                    val deltaPx = computeLyricScrollDeltaPx(
-                        itemOffsetPx = nowVisible.offset,
-                        beforeContentPaddingPx = afterInfo.beforeContentPadding,
-                        viewportHeightPx = viewportHeightPx,
-                        focalFraction = focalFraction
-                    )
+                    val deltaPx = if (compactGlassMode) {
+                        computeCenteredLyricScrollDeltaPx(
+                            itemOffsetPx = nowVisible.offset,
+                            itemSizePx = nowVisible.size,
+                            beforeContentPaddingPx = afterInfo.beforeContentPadding,
+                            viewportHeightPx = viewportHeightPx,
+                            centerFraction = 0.50f
+                        )
+                    } else {
+                        computeLyricScrollDeltaPx(
+                            itemOffsetPx = nowVisible.offset,
+                            beforeContentPaddingPx = afterInfo.beforeContentPadding,
+                            viewportHeightPx = viewportHeightPx,
+                            focalFraction = focalFraction
+                        )
+                    }
                     if (abs(deltaPx) > 1.5f) {
                         runCatching {
                             listState.animateScrollBy(
@@ -3125,6 +3155,28 @@ private fun SyncedLyricsList(
                 }
             } else {
                 runCatching { listState.animateScrollToItem(index = activeIndex, scrollOffset = targetOffset) }
+                if (compactGlassMode) {
+                    withFrameNanos { }
+                    val afterInfo = listState.layoutInfo
+                    val nowVisible = afterInfo.visibleItemsInfo.firstOrNull { it.index == activeIndex }
+                    if (nowVisible != null) {
+                        val deltaPx = computeCenteredLyricScrollDeltaPx(
+                            itemOffsetPx = nowVisible.offset,
+                            itemSizePx = nowVisible.size,
+                            beforeContentPaddingPx = afterInfo.beforeContentPadding,
+                            viewportHeightPx = viewportHeightPx,
+                            centerFraction = 0.50f
+                        )
+                        if (abs(deltaPx) > 1.5f) {
+                            runCatching {
+                                listState.animateScrollBy(
+                                    value = deltaPx,
+                                    animationSpec = spring(dampingRatio = 0.94f, stiffness = 140f)
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -3135,19 +3187,20 @@ private fun SyncedLyricsList(
         state = listState,
         userScrollEnabled = userScrollEnabled,
         contentPadding = if (compactGlassMode) {
-            PaddingValues(top = 18.dp, bottom = 68.dp)
+            // Generous top/bottom padding so line 0 and last line center cleanly with prev/next always framed!
+            PaddingValues(top = 64.dp, bottom = 72.dp)
         } else {
             PaddingValues(top = 42.dp, bottom = 180.dp)
         },
-        verticalArrangement = Arrangement.spacedBy(if (compactGlassMode) 11.dp else 22.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compactGlassMode) 8.dp else 22.dp),
         modifier = modifier
             .onSizeChanged { viewportHeightPx = it.height.coerceAtLeast(100) }
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .drawWithCache {
                 val edgeMask = Brush.verticalGradient(
                     0.00f to Color.Transparent,
-                    (if (compactGlassMode) 0.14f else 0.09f) to Color.Black,
-                    (if (compactGlassMode) 0.80f else 0.85f) to Color.Black,
+                    (if (compactGlassMode) 0.08f else 0.09f) to Color.Black,
+                    (if (compactGlassMode) 0.92f else 0.85f) to Color.Black,
                     1.00f to Color.Transparent
                 )
                 onDrawWithContent {
@@ -3160,8 +3213,8 @@ private fun SyncedLyricsList(
             SyncedLyricLineItem(
                 line = line,
                 isCurrent = index == activeIndex,
-                distance = if (activeIndex < 0) 2 else abs(index - activeIndex),
-                signedDelta = if (activeIndex < 0) 1 else index - activeIndex,
+                distance = if (activeIndex < 0) (index + 1).coerceAtMost(3) else abs(index - activeIndex),
+                signedDelta = if (activeIndex < 0) (index + 1).coerceAtMost(3) else index - activeIndex,
                 lyricStyle = lyricStyle,
                 isCentered = isCentered,
                 safeScale = safeScale,
@@ -3209,9 +3262,9 @@ private fun SyncedLyricLineItem(
         targetValue = when {
             isCurrent -> 1.0f
             compactGlassMode -> when (distance) {
-                1 -> 0.56f
-                2 -> 0.32f
-                else -> 0.16f
+                1 -> 0.62f
+                2 -> 0.28f
+                else -> 0.12f
             }
             !lyricDistanceBlur -> 0.56f
             distance == 1 -> 0.42f
@@ -3223,9 +3276,9 @@ private fun SyncedLyricLineItem(
     )
     val scaleState = animateFloatAsState(
         targetValue = when {
-            isCurrent -> 1.02f
-            distance == 1 -> if (compactGlassMode) 0.90f else 0.89f
-            else -> if (compactGlassMode) 0.85f else 0.84f
+            isCurrent -> if (compactGlassMode) 1.0f else 1.02f
+            distance == 1 -> if (compactGlassMode) 0.86f else 0.89f
+            else -> if (compactGlassMode) 0.80f else 0.84f
         },
         animationSpec = spring(dampingRatio = 0.86f, stiffness = 175f),
         label = "lyricScale"
@@ -3281,15 +3334,19 @@ private fun SyncedLyricLineItem(
         else -> null
     }
 
+    val effectiveScale = if (compactGlassMode) safeScale.coerceIn(0.85f, 1.12f) else safeScale
+
     Text(
         text = line.text,
         style = MaterialTheme.typography.headlineMedium.copy(
-            fontSize = ((if (compactGlassMode) 17.5f else 29f) * safeScale).sp,
-            lineHeight = ((if (compactGlassMode) 22.5f else 35f) * safeScale).sp,
+            fontSize = ((if (compactGlassMode) 15.5f else 29f) * effectiveScale).sp,
+            lineHeight = ((if (compactGlassMode) 20.5f else 35f) * effectiveScale).sp,
             fontWeight = FontWeight.ExtraBold,
-            letterSpacing = (if (compactGlassMode) (-0.02).em else (-0.04).em),
+            letterSpacing = (if (compactGlassMode) (-0.015).em else (-0.04).em),
             shadow = activeShadow
         ),
+        maxLines = if (compactGlassMode) 2 else Int.MAX_VALUE,
+        overflow = if (compactGlassMode) TextOverflow.Ellipsis else TextOverflow.Clip,
         color = when {
             compactGlassMode -> Color.White
             textTintOverride != null -> textTintOverride

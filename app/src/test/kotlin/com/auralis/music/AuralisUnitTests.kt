@@ -16,6 +16,7 @@ import com.auralis.music.ui.components.detectLetterboxCropBounds
 import com.auralis.music.ui.components.highResArtworkUrl
 import com.auralis.music.ui.effects.HapticCue
 import com.auralis.music.ui.effects.computeActiveLyricIndex
+import com.auralis.music.ui.effects.computeCenteredLyricScrollDeltaPx
 import com.auralis.music.ui.effects.computeCinemaVideoScale
 import com.auralis.music.ui.effects.computeKenBurnsTransform
 import com.auralis.music.ui.effects.computeLyricScrollDeltaPx
@@ -383,6 +384,12 @@ class AuralisUnitTests {
         assertEquals(0f, computeLyricScrollDeltaPx(160, 90, 1000, 0.25f), 1e-4f)
         // Item above focal band -> negative delta scrolls cleanly downward
         assertEquals(-110f, computeLyricScrollDeltaPx(50, 90, 1000, 0.25f), 1e-4f)
+
+        // Centered 3-line glass card framing: active item midpoint aligns to exact 50% of 520px viewport
+        // itemOffset=200, beforePadding=190, itemSize=120 -> center=450, target=260 -> delta=+190px
+        assertEquals(190f, computeCenteredLyricScrollDeltaPx(200, 120, 190, 520, 0.50f), 1e-4f)
+        // Already centered (offset=10, beforePadding=190, size=120 -> center=260 == 520*0.5) -> 0px
+        assertEquals(0f, computeCenteredLyricScrollDeltaPx(10, 120, 190, 520, 0.50f), 1e-4f)
     }
 
     @Test
