@@ -6,13 +6,16 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.Build
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
-import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.TileMode
 import com.auralis.music.ui.components.InteractiveParametricEqCard
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
@@ -34,6 +37,7 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
@@ -43,6 +47,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -120,6 +125,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -158,6 +164,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.auralis.music.data.model.BlurStyle
 import com.auralis.music.data.model.EqPreset
+import com.auralis.music.data.model.LyricLine
 import com.auralis.music.data.model.LyricStyle
 import com.auralis.music.data.model.LyricsResult
 import com.auralis.music.data.model.RepeatModeState
@@ -177,11 +184,11 @@ import com.auralis.music.ui.effects.HapticCue
 import com.auralis.music.ui.effects.LikeBurstOverlay
 import com.auralis.music.ui.effects.LiquidGlassSurface
 import com.auralis.music.ui.effects.LocalAuralisHaptics
-import com.auralis.music.ui.effects.LyricsInterludeDots
 import com.auralis.music.ui.effects.MiniPlayerLyricsTicker
 import com.auralis.music.ui.effects.SquigglySeekBar
 import com.auralis.music.ui.effects.TrackTransitionRingOverlay
-import com.auralis.music.ui.effects.detectInterludeGap
+import com.auralis.music.ui.effects.computeActiveLyricIndex
+import com.auralis.music.ui.effects.computeLyricScrollDeltaPx
 import com.auralis.music.ui.effects.pulsingProgressBorder
 import com.auralis.music.ui.effects.rememberLikeBurstState
 import com.auralis.music.ui.theme.LocalAuralisColors
@@ -2165,6 +2172,8 @@ private fun PressScaleGlyphButton(
     }
 }
 
+private val LyricGlideEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
 @Composable
 private fun SyncedLyricsStage(
     lyrics: LyricsResult,
@@ -2197,156 +2206,23 @@ private fun SyncedLyricsStage(
     }
 
     if (lyrics.hasSynced) {
-        var viewportHeightPx by remember { mutableIntStateOf(600) }
-
+        // Compute activeIndex here so the inner SyncedLyricsList NEVER recomposes on raw positionMs ticks!
         val activeIndex = remember(adjustedPosMs, lyrics.syncedLines) {
-            var idx = -1
-            for (i in lyrics.syncedLines.indices) {
-                if (lyrics.syncedLines[i].timeMs <= adjustedPosMs + 220L) idx = i else break
-            }
-            idx
+            computeActiveLyricIndex(lyrics.syncedLines, adjustedPosMs, leadMs = 240L)
         }
-        val activeGap = remember(adjustedPosMs, lyrics.syncedLines) {
-            detectInterludeGap(lyrics.syncedLines, adjustedPosMs)
-        }
-
-        LaunchedEffect(activeIndex, viewportHeightPx) {
-            if (activeIndex >= 0) {
-                val offset = -(viewportHeightPx * 0.24f).roundToInt()
-                runCatching {
-                    listState.animateScrollToItem(index = activeIndex, scrollOffset = offset)
-                }
-            }
-        }
-
-        val isCentered = lyricStyle == LyricStyle.MINIMAL_FUME
-
-        LazyColumn(
-            state = listState,
+        SyncedLyricsList(
+            lines = lyrics.syncedLines,
+            activeIndex = activeIndex,
+            lyricStyle = lyricStyle,
+            safeScale = safeScale,
+            lyricDistanceBlur = lyricDistanceBlur,
+            lyricGlow = lyricGlow,
+            glowColor = glowColor,
+            listState = listState,
             userScrollEnabled = userScrollEnabled,
-            contentPadding = PaddingValues(top = 34.dp, bottom = 78.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            onSeekTo = onSeekTo,
             modifier = modifier
-                .onSizeChanged { viewportHeightPx = it.height.coerceAtLeast(200) }
-                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                .drawWithCache {
-                    val edgeMask = Brush.verticalGradient(
-                        0.00f to Color.Transparent,
-                        0.09f to Color.Black,
-                        0.85f to Color.Black,
-                        1.00f to Color.Transparent
-                    )
-                    onDrawWithContent {
-                        drawContent()
-                        drawRect(brush = edgeMask, blendMode = BlendMode.DstIn)
-                    }
-                }
-        ) {
-            if (activeGap != null && activeGap.afterLineIndex == -1) {
-                item(key = "intro_interlude_dots") {
-                    LyricsInterludeDots(
-                        gap = activeGap,
-                        positionMs = positionMs,
-                        centered = isCentered
-                    )
-                }
-            }
-
-            itemsIndexed(lyrics.syncedLines, key = { idx, l -> "lyric_${idx}_${l.timeMs}" }) { index, line ->
-                val isCurrent = index == activeIndex
-                val distance = if (activeIndex < 0) 2 else abs(index - activeIndex)
-                val signedDelta = if (activeIndex < 0) 1 else index - activeIndex
-
-                val alpha by animateFloatAsState(
-                    targetValue = when {
-                        isCurrent -> 1.0f
-                        !lyricDistanceBlur -> 0.56f
-                        distance == 1 -> 0.44f
-                        distance == 2 -> 0.28f
-                        else -> 0.16f
-                    },
-                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 260f),
-                    label = "lyricAlpha"
-                )
-                val blurRadiusDp = when {
-                    !lyricDistanceBlur || isCurrent || Build.VERSION.SDK_INT < Build.VERSION_CODES.S -> 0.dp
-                    distance == 1 -> 1.1.dp
-                    else -> 2.3.dp
-                }
-                val activeShadow = if (isCurrent && lyricGlow) {
-                    Shadow(
-                        color = glowColor.copy(alpha = if (ext.isDark) 0.72f else 0.38f),
-                        offset = Offset.Zero,
-                        blurRadius = 26f
-                    )
-                } else null
-                // Pure GPU scale animation (constant 29sp layout -> ZERO text re-wrap stutter on active line change!)
-                val scale by animateFloatAsState(
-                    targetValue = when {
-                        isCurrent -> 1.02f
-                        distance == 1 -> 0.88f
-                        else -> 0.83f
-                    },
-                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 240f),
-                    label = "lyricScale"
-                )
-                val waveOffsetY by animateFloatAsState(
-                    targetValue = when {
-                        isCurrent -> 0f
-                        signedDelta < 0 -> -4f
-                        else -> 4f
-                    },
-                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 220f),
-                    label = "lyricWaveY"
-                )
-                val tiltX by animateFloatAsState(
-                    targetValue = if (lyricStyle == LyricStyle.KINETIC_TILT) {
-                        (signedDelta.coerceIn(-3, 3) * -6.0f)
-                    } else 0f,
-                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 200f),
-                    label = "lyricTiltX"
-                )
-
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = line.text,
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontSize = (29f * safeScale).sp,
-                            lineHeight = (35f * safeScale).sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = (-0.04).em,
-                            shadow = activeShadow
-                        ),
-                        color = ext.playerOnSurface.copy(alpha = alpha),
-                        textAlign = if (isCentered) TextAlign.Center else TextAlign.Start,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(if (blurRadiusDp > 0.dp) Modifier.blur(blurRadiusDp) else Modifier)
-                            .graphicsLayer {
-                                scaleX = scale
-                                scaleY = scale
-                                translationY = waveOffsetY
-                                rotationX = tiltX
-                                transformOrigin = TransformOrigin(if (isCentered) 0.5f else 0f, 0.5f)
-                                cameraDistance = 16f * density
-                            }
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onSeekTo(line.timeMs) }
-                            .padding(vertical = 3.dp)
-                    )
-
-                    AnimatedVisibility(visible = activeGap != null && activeGap.afterLineIndex == index) {
-                        activeGap?.let { gap ->
-                            LyricsInterludeDots(
-                                gap = gap,
-                                positionMs = adjustedPosMs,
-                                centered = isCentered
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        )
     } else if (!lyrics.plainLyrics.isNullOrBlank()) {
         Column(
             modifier = modifier
@@ -2390,6 +2266,264 @@ private fun SyncedLyricsStage(
             }
         }
     }
+}
+
+@Composable
+private fun SyncedLyricsList(
+    lines: List<LyricLine>,
+    activeIndex: Int,
+    lyricStyle: LyricStyle,
+    safeScale: Float,
+    lyricDistanceBlur: Boolean,
+    lyricGlow: Boolean,
+    glowColor: Color,
+    listState: LazyListState,
+    userScrollEnabled: Boolean,
+    onSeekTo: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var viewportHeightPx by remember { mutableIntStateOf(600) }
+    var userScrollPauseUntilMs by remember { mutableStateOf(0L) }
+    var forceResumeCounter by remember { mutableIntStateOf(0) }
+
+    // Respect manual user scrolling: pause auto-scroll briefly while user reads ahead/behind
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions.collect { interaction ->
+            when (interaction) {
+                is DragInteraction.Start -> userScrollPauseUntilMs = Long.MAX_VALUE
+                is DragInteraction.Stop, is DragInteraction.Cancel -> {
+                    userScrollPauseUntilMs = SystemClock.uptimeMillis() + 3_200L
+                }
+            }
+        }
+    }
+
+    // Silky Apple-Music-grade critically-damped spring scroll (replaces jerky default animateScrollToItem)
+    LaunchedEffect(activeIndex, viewportHeightPx, forceResumeCounter) {
+        if (activeIndex < 0 || lines.isEmpty()) return@LaunchedEffect
+        val now = SystemClock.uptimeMillis()
+        if (now < userScrollPauseUntilMs || listState.isScrollInProgress) return@LaunchedEffect
+
+        val layoutInfo = listState.layoutInfo
+        val visibleItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIndex }
+        if (visibleItem != null) {
+            val deltaPx = computeLyricScrollDeltaPx(
+                itemOffsetPx = visibleItem.offset,
+                beforeContentPaddingPx = layoutInfo.beforeContentPadding,
+                viewportHeightPx = viewportHeightPx,
+                focalFraction = 0.25f
+            )
+            if (abs(deltaPx) > 1.5f) {
+                runCatching {
+                    listState.animateScrollBy(
+                        value = deltaPx,
+                        animationSpec = spring(
+                            dampingRatio = 0.94f,
+                            stiffness = 128f
+                        )
+                    )
+                }
+            }
+        } else {
+            // Far seek (e.g. user scrubbed seekbar): bring target smoothly into view then settle
+            val targetOffset = -((viewportHeightPx * 0.25f).roundToInt() - layoutInfo.beforeContentPadding).coerceAtLeast(0)
+            if (abs(activeIndex - listState.firstVisibleItemIndex) > 10) {
+                runCatching {
+                    listState.scrollToItem(
+                        index = (activeIndex - 2).coerceAtLeast(0),
+                        scrollOffset = 0
+                    )
+                }
+                withFrameNanos { }
+                val afterInfo = listState.layoutInfo
+                val nowVisible = afterInfo.visibleItemsInfo.firstOrNull { it.index == activeIndex }
+                if (nowVisible != null) {
+                    val deltaPx = computeLyricScrollDeltaPx(
+                        itemOffsetPx = nowVisible.offset,
+                        beforeContentPaddingPx = afterInfo.beforeContentPadding,
+                        viewportHeightPx = viewportHeightPx,
+                        focalFraction = 0.25f
+                    )
+                    if (abs(deltaPx) > 1.5f) {
+                        runCatching {
+                            listState.animateScrollBy(
+                                value = deltaPx,
+                                animationSpec = spring(dampingRatio = 0.94f, stiffness = 135f)
+                            )
+                        }
+                    }
+                } else {
+                    runCatching { listState.animateScrollToItem(index = activeIndex, scrollOffset = targetOffset) }
+                }
+            } else {
+                runCatching { listState.animateScrollToItem(index = activeIndex, scrollOffset = targetOffset) }
+            }
+        }
+    }
+
+    val isCentered = lyricStyle == LyricStyle.MINIMAL_FUME
+
+    LazyColumn(
+        state = listState,
+        userScrollEnabled = userScrollEnabled,
+        contentPadding = PaddingValues(top = 42.dp, bottom = 180.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
+        modifier = modifier
+            .onSizeChanged { viewportHeightPx = it.height.coerceAtLeast(200) }
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithCache {
+                val edgeMask = Brush.verticalGradient(
+                    0.00f to Color.Transparent,
+                    0.09f to Color.Black,
+                    0.85f to Color.Black,
+                    1.00f to Color.Transparent
+                )
+                onDrawWithContent {
+                    drawContent()
+                    drawRect(brush = edgeMask, blendMode = BlendMode.DstIn)
+                }
+            }
+    ) {
+        itemsIndexed(lines, key = { idx, l -> "lyric_${idx}_${l.timeMs}" }) { index, line ->
+            SyncedLyricLineItem(
+                line = line,
+                isCurrent = index == activeIndex,
+                distance = if (activeIndex < 0) 2 else abs(index - activeIndex),
+                signedDelta = if (activeIndex < 0) 1 else index - activeIndex,
+                lyricStyle = lyricStyle,
+                isCentered = isCentered,
+                safeScale = safeScale,
+                lyricDistanceBlur = lyricDistanceBlur,
+                lyricGlow = lyricGlow,
+                glowColor = glowColor,
+                onTapLine = {
+                    userScrollPauseUntilMs = 0L
+                    forceResumeCounter++
+                    onSeekTo(line.timeMs)
+                }
+            )
+        }
+    }
+}
+
+/**
+ * Isolated GPU-driven lyric line: alpha, scale, wave lift, kinetic tilt, and Android 12+ RenderEffect
+ * blur ALL run strictly inside Modifier.graphicsLayer so active line transitions incur ZERO per-frame
+ * Text recompositions and glide smoothly at 120fps with organic distance-staggered wave ripples.
+ */
+@Composable
+private fun SyncedLyricLineItem(
+    line: LyricLine,
+    isCurrent: Boolean,
+    distance: Int,
+    signedDelta: Int,
+    lyricStyle: LyricStyle,
+    isCentered: Boolean,
+    safeScale: Float,
+    lyricDistanceBlur: Boolean,
+    lyricGlow: Boolean,
+    glowColor: Color,
+    onTapLine: () -> Unit
+) {
+    val ext = LocalAuralisColors.current
+    val localDensity = LocalDensity.current
+    val staggerMs = if (isCurrent) 0 else (distance.coerceAtMost(4) * 26)
+
+    val alphaState = animateFloatAsState(
+        targetValue = when {
+            isCurrent -> 1.0f
+            !lyricDistanceBlur -> 0.56f
+            distance == 1 -> 0.42f
+            distance == 2 -> 0.26f
+            else -> 0.15f
+        },
+        animationSpec = tween(durationMillis = 480, delayMillis = staggerMs, easing = LyricGlideEasing),
+        label = "lyricAlpha"
+    )
+    val scaleState = animateFloatAsState(
+        targetValue = when {
+            isCurrent -> 1.02f
+            distance == 1 -> 0.89f
+            else -> 0.84f
+        },
+        animationSpec = spring(dampingRatio = 0.86f, stiffness = 175f),
+        label = "lyricScale"
+    )
+    val wavePx = with(localDensity) { 5.dp.toPx() }
+    val waveOffsetYState = animateFloatAsState(
+        targetValue = when {
+            isCurrent -> 0f
+            signedDelta < 0 -> -wavePx
+            else -> wavePx
+        },
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 165f),
+        label = "lyricWaveY"
+    )
+    val tiltXState = animateFloatAsState(
+        targetValue = if (lyricStyle == LyricStyle.KINETIC_TILT) {
+            (signedDelta.coerceIn(-3, 3) * -5.5f)
+        } else 0f,
+        animationSpec = spring(dampingRatio = 0.88f, stiffness = 165f),
+        label = "lyricTiltX"
+    )
+    val targetBlurPx = with(localDensity) {
+        when {
+            !lyricDistanceBlur || isCurrent || Build.VERSION.SDK_INT < Build.VERSION_CODES.S -> 0f
+            distance == 1 -> 1.05.dp.toPx()
+            else -> 2.15.dp.toPx()
+        }
+    }
+    val blurPxState = animateFloatAsState(
+        targetValue = targetBlurPx,
+        animationSpec = tween(durationMillis = 460, delayMillis = staggerMs, easing = LyricGlideEasing),
+        label = "lyricBlurPx"
+    )
+    val glowAlpha by animateFloatAsState(
+        targetValue = if (isCurrent && lyricGlow) {
+            if (ext.isDark) 0.68f else 0.34f
+        } else 0f,
+        animationSpec = tween(durationMillis = 400, easing = LyricGlideEasing),
+        label = "lyricGlowAlpha"
+    )
+    val activeShadow = if (glowAlpha > 0.015f) {
+        Shadow(
+            color = glowColor.copy(alpha = glowAlpha),
+            offset = Offset.Zero,
+            blurRadius = 24f
+        )
+    } else null
+
+    Text(
+        text = line.text,
+        style = MaterialTheme.typography.headlineMedium.copy(
+            fontSize = (29f * safeScale).sp,
+            lineHeight = (35f * safeScale).sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = (-0.04).em,
+            shadow = activeShadow
+        ),
+        color = ext.playerOnSurface,
+        textAlign = if (isCentered) TextAlign.Center else TextAlign.Start,
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                alpha = alphaState.value
+                val sc = scaleState.value
+                scaleX = sc
+                scaleY = sc
+                translationY = waveOffsetYState.value
+                rotationX = tiltXState.value
+                transformOrigin = TransformOrigin(if (isCentered) 0.5f else 0f, 0.5f)
+                cameraDistance = 16f * density
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val b = blurPxState.value
+                    renderEffect = if (b > 0.25f) BlurEffect(b, b, TileMode.Decal) else null
+                }
+            }
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onTapLine)
+            .padding(vertical = 3.dp)
+    )
 }
 
 @Composable

@@ -14,7 +14,9 @@ import com.auralis.music.data.remote.YouTubeMusicClient
 import com.auralis.music.playback.StreamRangeReader
 import com.auralis.music.ui.components.highResArtworkUrl
 import com.auralis.music.ui.effects.HapticCue
+import com.auralis.music.ui.effects.computeActiveLyricIndex
 import com.auralis.music.ui.effects.computeKenBurnsTransform
+import com.auralis.music.ui.effects.computeLyricScrollDeltaPx
 import com.auralis.music.ui.effects.detectInterludeGap
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -352,5 +354,29 @@ class AuralisUnitTests {
             assertTrue("Pan delta jumped: ${kotlin.math.abs(cur.panFraction - prev.panFraction)}", kotlin.math.abs(cur.panFraction - prev.panFraction) < 0.002f)
             prev = cur
         }
+    }
+
+    @Test
+    fun syncedLyricIndexAndScrollDelta_stayContinuousAcrossLongLines() {
+        val lines = listOf(
+            LyricLine(10_000L, "Đi khắp thiên hà, anh vẫn sẽ bước đi để kiếm em"),
+            LyricLine(16_000L, "Nỗi nhớ nay dường như đang nuốt lấy anh vào màn đêm"),
+            LyricLine(26_500L, "Em nói sẽ về nhưng thêm bao lâu?")
+        )
+        // Before first line (minus lookahead)
+        assertEquals(-1, computeActiveLyricIndex(lines, adjustedPosMs = 9_500L, leadMs = 240L))
+        // Right within lookahead window of line 0
+        assertEquals(0, computeActiveLyricIndex(lines, adjustedPosMs = 9_800L, leadMs = 240L))
+        // During a long 10.5s sung line, stays locked on line 1 (no dot handoff)
+        assertEquals(1, computeActiveLyricIndex(lines, adjustedPosMs = 22_000L, leadMs = 240L))
+        assertEquals(2, computeActiveLyricIndex(lines, adjustedPosMs = 26_300L, leadMs = 240L))
+
+        // Scroll delta math: item at offset 370 with beforeContentPadding 90 -> currentY = 460;
+        // viewport 1000 * 0.25 = 250 -> delta = +210px (scrolls smoothly upward by 210px)
+        assertEquals(210f, computeLyricScrollDeltaPx(370, 90, 1000, 0.25f), 1e-4f)
+        // Item already at exact focal band -> 0px delta
+        assertEquals(0f, computeLyricScrollDeltaPx(160, 90, 1000, 0.25f), 1e-4f)
+        // Item above focal band -> negative delta scrolls cleanly downward
+        assertEquals(-110f, computeLyricScrollDeltaPx(50, 90, 1000, 0.25f), 1e-4f)
     }
 }

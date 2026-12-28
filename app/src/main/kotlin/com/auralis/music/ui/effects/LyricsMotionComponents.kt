@@ -176,6 +176,39 @@ fun LyricsInterludeDots(
 }
 
 /**
+ * Pure active lyric index resolver with subtle lookahead so the visual highlight lands right on beat.
+ */
+internal fun computeActiveLyricIndex(
+    lines: List<LyricLine>,
+    adjustedPosMs: Long,
+    leadMs: Long = 240L
+): Int {
+    if (lines.isEmpty()) return -1
+    var idx = -1
+    val targetMs = adjustedPosMs + leadMs
+    for (i in lines.indices) {
+        if (lines[i].timeMs <= targetMs) idx = i else break
+    }
+    return idx
+}
+
+/**
+ * Pure pixel-delta calculator for smooth spring-based lyric list scrolling.
+ * Accounts for LazyColumn beforeContentPadding so the active line always lands cleanly
+ * at [focalFraction] of the viewport height.
+ */
+internal fun computeLyricScrollDeltaPx(
+    itemOffsetPx: Int,
+    beforeContentPaddingPx: Int,
+    viewportHeightPx: Int,
+    focalFraction: Float = 0.25f
+): Float {
+    val targetY = viewportHeightPx * focalFraction
+    val currentY = (itemOffsetPx + beforeContentPaddingPx).toFloat()
+    return currentY - targetY
+}
+
+/**
  * Live rolling Mini-Lyrics Ticker inside FloatingMiniPlayer (inspired by Mochy-Music/MiniLyricsTicker):
  * smoothly rolls up synced lyric lines as the track plays and gracefully shows artist name otherwise.
  */
@@ -193,17 +226,9 @@ fun MiniPlayerLyricsTicker(
         if (!lyrics.hasSynced || !isPlaying) {
             artistText to false
         } else {
-            val gap = detectInterludeGap(lyrics.syncedLines, positionMs)
-            if (gap != null) {
-                "• • •  $artistText" to true
-            } else {
-                var idx = -1
-                for (i in lyrics.syncedLines.indices) {
-                    if (lyrics.syncedLines[i].timeMs <= positionMs + 250L) idx = i else break
-                }
-                val line = lyrics.syncedLines.getOrNull(idx)?.text?.takeIf { it.isNotBlank() }
-                if (line != null) line to true else artistText to false
-            }
+            val idx = computeActiveLyricIndex(lyrics.syncedLines, positionMs, leadMs = 240L)
+            val line = lyrics.syncedLines.getOrNull(idx)?.text?.takeIf { it.isNotBlank() }
+            if (line != null) line to true else artistText to false
         }
     }
 
