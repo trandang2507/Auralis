@@ -251,7 +251,7 @@ class AuralisUnitTests {
     }
 
     @Test
-    fun mergeUnifiedSearchResults_surfacesVideoOnlyReleasesAheadOfUnrelatedSongs() {
+    fun mergeUnifiedSearchResults_surfacesVideoOnlyReleasesEnrichesDurationAndDemotesKaraoke() {
         val general = listOf(
             Track(id = "6L5tvk_WLCQ", title = "EM GHÉT CÔ ĐƠN (DangrangtoVEVO)", artist = "DRT-vevo", durationMs = 205_000L),
             Track(id = "2AghE6D1DKU", title = "em ghet co don (raw) - dangrangto", artist = "Fan a Trần Lả Lướt", durationMs = 0L)
@@ -260,15 +260,23 @@ class AuralisUnitTests {
             Track(id = "DMUdr8Druqw", title = "CÔ BÉ DỖI HỜN", artist = "Ruby Dong", durationMs = 285_000L),
             Track(id = "LHV_MFrQlZ8", title = "Anh Lại Một Mình", artist = "KEYO", durationMs = 254_000L)
         )
+        val videos = listOf(
+            Track(id = "2AghE6D1DKU", title = "em ghet co don (raw) - dangrangto", artist = "Fan a Trần Lả Lướt", durationMs = 203_000L),
+            Track(id = "gdVHxHpaeL4", title = "Em Ghet Co Don (Remake) - Dangrangto", artist = "AnhLuc", durationMs = 222_000L),
+            Track(id = "kgIH3PiK73o", title = "EM GHÉT CÔ ĐƠN | DANGRANGTO | KARAOKE", artist = "Karaoke VN", durationMs = 199_000L)
+        )
         val merged = YouTubeMusicClient.mergeUnifiedSearchResults(
             query = "em ghét cô đơn",
             generalTracks = general,
             songTracks = songs,
+            videoTracks = videos,
             topResultId = "6L5tvk_WLCQ",
             limit = 10
         )
         assertEquals("6L5tvk_WLCQ", merged[0].id)
         assertEquals("2AghE6D1DKU", merged[1].id)
+        assertEquals(203_000L, merged[1].durationMs)
+        assertEquals("gdVHxHpaeL4", merged[2].id)
     }
 
     @Test

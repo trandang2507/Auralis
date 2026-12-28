@@ -856,7 +856,7 @@ test('cliGuards blocks truncated/system screenshot paths (prevents C:\\Users\\D 
   assert.match(mainJs, /process\.exitCode = 1/);
 });
 
-test('mergeUnifiedSearchResults surfaces Video-only YTM releases (e.g. EM GHÉT CÔ ĐƠN) ahead of unrelated Songs-tab hits', () => {
+test('mergeUnifiedSearchResults surfaces Video-only YTM releases (e.g. EM GHÉT CÔ ĐƠN), enriches durations from Videos tab, and demotes karaoke noise', () => {
   const general = [
     { id: '6L5tvk_WLCQ', title: 'EM GHÉT CÔ ĐƠN (DangrangtoVEVO)', artist: 'DRT-vevo', durationMs: 205000, isTopResult: true },
     { id: '2AghE6D1DKU', title: 'em ghet co don (raw) - dangrangto', artist: 'Fan a Trần Lả Lướt', durationMs: 0 }
@@ -865,9 +865,16 @@ test('mergeUnifiedSearchResults surfaces Video-only YTM releases (e.g. EM GHÉT 
     { id: 'DMUdr8Druqw', title: 'CÔ BÉ DỖI HỜN', artist: 'Ruby Dong', durationMs: 285000 },
     { id: 'LHV_MFrQlZ8', title: 'Anh Lại Một Mình', artist: 'KEYO', durationMs: 254000 }
   ];
-  const merged = mergeUnifiedSearchResults('em ghét cô đơn', general, songs, 10);
+  const videos = [
+    { id: '2AghE6D1DKU', title: 'em ghet co don (raw) - dangrangto', artist: 'Fan a Trần Lả Lướt', durationMs: 203000 },
+    { id: 'gdVHxHpaeL4', title: 'Em Ghet Co Don (Remake) - Dangrangto', artist: 'AnhLuc', durationMs: 222000 },
+    { id: 'kgIH3PiK73o', title: 'EM GHÉT CÔ ĐƠN | DANGRANGTO | KARAOKE', artist: 'Karaoke VN', durationMs: 199000 }
+  ];
+  const merged = mergeUnifiedSearchResults('em ghét cô đơn', general, songs, videos, 10);
   assert.equal(merged[0].id, '6L5tvk_WLCQ');
   assert.equal(merged[1].id, '2AghE6D1DKU');
+  assert.equal(merged[1].durationMs, 203000, 'Duration must be enriched from Videos tab');
+  assert.equal(merged[2].id, 'gdVHxHpaeL4', 'Remake must outrank karaoke noise');
 });
 
 test('Live YouTube Music search finds both studio Songs AND Video-only uploads (em ghét cô đơn) and resolves audio', { skip: Boolean(process.env.CI) }, async () => {

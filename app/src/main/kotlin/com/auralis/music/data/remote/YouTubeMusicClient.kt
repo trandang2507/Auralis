@@ -182,6 +182,10 @@ class YouTubeMusicClient(
 
         private val SEARCH_NON_ALNUM_REGEX = Regex("[^a-z0-9\\s]")
         private val SEARCH_MULTI_SPACE_REGEX = Regex("\\s+")
+        private val SEARCH_NOISE_REGEX = Regex(
+            "\\b(karaoke|beat goc|beat chuan|nhac nen|sped up|speed up|nightcore|8d audio)\\b",
+            RegexOption.IGNORE_CASE
+        )
 
         private fun normalizeSearchText(raw: String?): String {
             val folded = SmartRecommendationEngine.stripDiacritics(raw)
@@ -189,36 +193,46 @@ class YouTubeMusicClient(
         }
 
         private fun queryMatchScore(query: String, track: Track): Double {
-            val tokens = normalizeSearchText(query).split(" ").filter { it.length >= 2 }
+            val normQuery = normalizeSearchText(query)
+            val tokens = normQuery.split(" ").filter { it.length >= 2 }
             if (tokens.isEmpty()) return 0.0
             val hay = normalizeSearchText("${track.title} ${track.artist}")
             if (hay.isBlank()) return 0.0
             val matched = tokens.count { hay.contains(it) }
-            val normQuery = normalizeSearchText(query)
             val normTitle = normalizeSearchText(track.title)
             val exactBonus = if (normQuery.isNotBlank() && normTitle.contains(normQuery)) 0.25 else 0.0
-            return matched.toDouble() / tokens.size.toDouble() + exactBonus
+            val noisePenalty = if (SEARCH_NOISE_REGEX.containsMatchIn(hay) && !SEARCH_NOISE_REGEX.containsMatchIn(normQuery)) -0.28 else 0.0
+            return matched.toDouble() / tokens.size.toDouble() + exactBonus + noisePenalty
         }
 
         /**
-         * Merges YouTube Music's unfiltered search (Top Result card + Video/VEVO/Raw uploads)
-         * with the Songs-filtered search so Video-only uploads (e.g. "EM GHÉT CÔ ĐƠN (DangrangtoVEVO)")
-         * appear right at #1 while keeping studio Songs crisp!
+         * Merges 3 YouTube Music streams (Unfiltered Top Card + Songs tab + Full Videos tab) plus
+         * optional YouTube Web fallback tracks so Video-only / VEVO / Raw / Demo / Live uploads
+         * appear with exact durations while studio Songs win ties cleanly.
          */
         fun mergeUnifiedSearchResults(
             query: String,
             generalTracks: List<Track>,
             songTracks: List<Track>,
+            videoTracks: List<Track> = emptyList(),
             topResultId: String? = null,
             limit: Int = 25
         ): List<Track> {
+            val songIdSet = songTracks.map { it.id }.toSet()
             val byId = LinkedHashMap<String, Track>()
-            for (t in songTracks + generalTracks) {
+            fun absorb(t: Track) {
                 val prev = byId[t.id]
-                if (prev == null || (t.durationMs > prev.durationMs && prev.album.isBlank())) {
+                if (prev == null) {
                     byId[t.id] = t
+                } else {
+                    byId[t.id] = prev.copy(
+                        durationMs = if (prev.durationMs > 0L) prev.durationMs else t.durationMs,
+                        album = prev.album.ifBlank { t.album },
+                        artworkUrl = prev.artworkUrl?.takeIf { it.isNotBlank() } ?: t.artworkUrl
+                    )
                 }
             }
+            for (t in songTracks + videoTracks + generalTracks) absorb(t)
             fun bestCopy(t: Track): Track = byId[t.id] ?: t
 
             val out = ArrayList<Track>(limit)
@@ -228,22 +242,31 @@ class YouTubeMusicClient(
                 out.add(bestCopy(t))
             }
 
-            val strongGeneral = generalTracks.filter { queryMatchScore(query, it) >= 0.65 }
             val strongSongs = songTracks.filter { queryMatchScore(query, it) >= 0.65 }
             val topCard = topResultId?.let { id -> generalTracks.firstOrNull { it.id == id } }
 
             if (topCard != null) {
                 val topScore = queryMatchScore(query, topCard)
                 val bestSongScore = strongSongs.firstOrNull()?.let { queryMatchScore(query, it) } ?: 0.0
-                if (topScore >= 0.65 || topScore >= bestSongScore) {
+                if (topScore >= 0.60 || topScore >= bestSongScore) {
                     push(topCard)
                 }
             }
 
-            val strongCombined = (strongGeneral + strongSongs)
-                .sortedByDescending { queryMatchScore(query, it) }
-            strongCombined.forEach(::push)
-            songTracks.forEach(::push)
+            val strongAll = byId.values
+                .filter { queryMatchScore(query, it) >= 0.65 }
+                .sortedByDescending { t -> queryMatchScore(query, t) + if (t.id in songIdSet) 0.06 else 0.0 }
+            strongAll.forEach(::push)
+
+            val sRest = songTracks.filter { it.id !in seen }
+            val vRest = videoTracks.filter { it.id !in seen }
+            var si = 0
+            var vi = 0
+            while (out.size < limit && (si < sRest.size || vi < vRest.size)) {
+                if (si < sRest.size) push(sRest[si++])
+                if (si < sRest.size) push(sRest[si++])
+                if (vi < vRest.size) push(vRest[vi++])
+            }
             generalTracks.forEach(::push)
             return out.take(limit)
         }
@@ -720,25 +743,101 @@ class YouTubeMusicClient(
         if (fallbackQuery.isNotBlank()) searchSongs(fallbackQuery, limit = 25) else emptyList()
     }
 
+    private fun searchYoutubeWebFallback(query: String, limit: Int = 10): List<Track> {
+        val body = buildJsonObject {
+            putJsonObject("context") {
+                putJsonObject("client") {
+                    put("clientName", "WEB")
+                    put("clientVersion", "2.20260707.01.00")
+                    put("hl", "vi")
+                    put("gl", "VN")
+                    cachedVisitorData?.takeIf { it.isNotBlank() }?.let { put("visitorData", it) }
+                }
+            }
+            put("query", query)
+        }.toString()
+        val headers = mapOf(
+            "User-Agent" to USER_AGENT_WEB,
+            "Origin" to YT_ORIGIN,
+            "Referer" to "$YT_ORIGIN/"
+        )
+        val root = postJson("$YT_ORIGIN/youtubei/v1/search?prettyPrint=false", body, headers) ?: return emptyList()
+        val nodes = mutableListOf<JsonObject>()
+        findObjectsByKey(root, "videoRenderer", nodes)
+        val out = ArrayList<Track>(limit)
+        val seen = HashSet<String>()
+        for (v in nodes) {
+            val id = v["videoId"]?.jsonPrimitive?.contentOrNull ?: continue
+            if (id.length != 11 || !seen.add(id)) continue
+            val durText = v["lengthText"]?.jsonObject?.let { extractRunsText(it) }?.trim().orEmpty()
+            val durationMs = parseDurationToMs(durText)
+            if (durationMs < 35_000L || durationMs > 15L * 60L * 1000L) continue
+            val title = v["title"]?.jsonObject?.let { extractRunsText(it) }?.trim()?.takeIf { it.isNotBlank() } ?: continue
+            val rawArtist = v["ownerText"]?.jsonObject?.let { extractRunsText(it) }
+                ?: v["longBylineText"]?.jsonObject?.let { extractRunsText(it) }
+                ?: "YouTube"
+            val artist = rawArtist
+                .replace(Regex("""\s*©\uFE0F?\s*$"""), "")
+                .replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
+                .trim()
+                .ifBlank { "YouTube" }
+            val thumb = v["thumbnail"]?.jsonObject?.get("thumbnails")?.jsonArray
+                ?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+            out.add(
+                Track(
+                    id = id,
+                    title = title,
+                    artist = artist,
+                    durationMs = durationMs,
+                    artworkUrl = upscaleArtworkUrl(thumb) ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg",
+                    source = TrackSource.YOUTUBE
+                )
+            )
+            if (out.size >= limit) break
+        }
+        return out
+    }
+
     suspend fun searchSongs(query: String, limit: Int = 25): List<Track> = withContext(Dispatchers.IO) {
         val cleanQuery = query.trim()
         if (cleanQuery.isBlank()) return@withContext emptyList()
         ensureVisitorData()
 
-        // Run unfiltered YouTube Music search (Top Result card + Video/VEVO/Raw tracks) AND
-        // Songs-filtered search in parallel, then merge cleanly by query relevance!
+        // Run 3 parallel YouTube Music streams:
+        //  1) Unfiltered (Top Result card + mixed)
+        //  2) Songs tab (studio audio)
+        //  3) Full Videos tab (VEVO / Raw / Demo / Live / Visualizer with exact durations!)
         coroutineScope {
             val generalDef = async { executeYtmSearchWithTopCard(cleanQuery, params = null) }
             val songsDef = async { executeYtmSearch(cleanQuery, params = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D") }
+            val videosDef = async { executeYtmSearch(cleanQuery, params = "EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D") }
             val (topCardId, generalTracks) = generalDef.await()
             val songTracks = songsDef.await()
-            mergeUnifiedSearchResults(
+            val videoTracks = videosDef.await()
+            var merged = mergeUnifiedSearchResults(
                 query = cleanQuery,
                 generalTracks = generalTracks,
                 songTracks = songTracks,
+                videoTracks = videoTracks,
                 topResultId = topCardId,
                 limit = limit
             )
+            // Automatic regular youtube.com fallback ONLY when music.youtube.com has zero strong matches
+            val bestScore = merged.take(5).maxOfOrNull { queryMatchScore(cleanQuery, it) } ?: 0.0
+            if (bestScore < 0.70) {
+                val ytWeb = runCatching { searchYoutubeWebFallback(cleanQuery, limit = 10) }.getOrDefault(emptyList())
+                if (ytWeb.isNotEmpty()) {
+                    merged = mergeUnifiedSearchResults(
+                        query = cleanQuery,
+                        generalTracks = generalTracks,
+                        songTracks = songTracks,
+                        videoTracks = videoTracks + ytWeb,
+                        topResultId = topCardId,
+                        limit = limit
+                    )
+                }
+            }
+            merged
         }
     }
 
