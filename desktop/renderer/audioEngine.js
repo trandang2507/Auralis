@@ -64,9 +64,12 @@
       this.crossfadeDurationMs = 5000;
       this.silenceFrames = 0;
       this.lastTickMs = 0;
+      this._lastMediaPosSyncMs = 0;
+      this._mediaHandlersBound = false;
 
       this._bindDeckEvents(0);
       this._bindDeckEvents(1);
+      this._bindMediaSessionHandlers();
       this._startMonitorLoop();
     }
 
@@ -74,6 +77,15 @@
       const el = new Audio();
       el.crossOrigin = 'anonymous';
       el.preload = 'auto';
+      el.hidden = true;
+      el.setAttribute('aria-hidden', 'true');
+      try {
+        if (global.document && global.document.body) {
+          global.document.body.appendChild(el);
+        }
+      } catch {
+        // Safe in headless/non-DOM unit tests
+      }
       return el;
     }
 
@@ -163,6 +175,7 @@
       if (typeof s.playbackRate === 'number') {
         this.playbackRate = Math.max(0.5, Math.min(2.0, s.playbackRate));
         this.decks[this.activeIdx].playbackRate = this.playbackRate;
+        this._syncMediaSessionState(true);
       }
       this._syncEqNodes();
     }
@@ -188,10 +201,16 @@
     _bindDeckEvents(idx) {
       const deck = this.decks[idx];
       deck.addEventListener('play', () => {
-        if (idx === this.activeIdx) this.cb.onStateChange?.(this.getSnapshot());
+        if (idx === this.activeIdx) {
+          this._syncMediaSessionState(true);
+          this.cb.onStateChange?.(this.getSnapshot());
+        }
       });
       deck.addEventListener('pause', () => {
-        if (idx === this.activeIdx && !this.crossfading) this.cb.onStateChange?.(this.getSnapshot());
+        if (idx === this.activeIdx && !this.crossfading) {
+          this._syncMediaSessionState(true);
+          this.cb.onStateChange?.(this.getSnapshot());
+        }
       });
       deck.addEventListener('waiting', () => {
         if (idx === this.activeIdx) this.cb.onLoadingChange?.(true);
@@ -201,14 +220,34 @@
           this._retryTrackId = null;
           this.cb.onLoadingChange?.(false);
           this.cb.onPlaybackRecovered?.();
+          this._syncMediaSessionState(true);
           this.cb.onStateChange?.(this.getSnapshot());
         }
       });
       deck.addEventListener('loadedmetadata', () => {
-        if (idx === this.activeIdx) this.cb.onStateChange?.(this.getSnapshot());
+        if (idx === this.activeIdx) {
+          this._syncMediaSessionState(true);
+          this.cb.onStateChange?.(this.getSnapshot());
+        }
+      });
+      deck.addEventListener('durationchange', () => {
+        if (idx === this.activeIdx) {
+          this._syncMediaSessionState(true);
+        }
+      });
+      deck.addEventListener('seeked', () => {
+        if (idx === this.activeIdx) {
+          this._syncMediaSessionState(true);
+        }
+      });
+      deck.addEventListener('ratechange', () => {
+        if (idx === this.activeIdx) {
+          this._syncMediaSessionState(true);
+        }
       });
       deck.addEventListener('ended', () => {
         if (idx === this.activeIdx && !this.crossfading) {
+          this._syncMediaSessionState(true);
           this.cb.onTrackEnded?.();
         }
       });
@@ -270,6 +309,7 @@
       this.primedPositionMs = Math.max(0, Number(positionMs) || 0);
       this._pendingSeekSec = 0;
       this._updateMediaSession(track);
+      this._syncMediaSessionState(true);
       this.cb.onStateChange?.(this.getSnapshot());
     }
 
@@ -341,6 +381,7 @@
       } catch {
         this.cb.onLoadingChange?.(false);
       }
+      this._syncMediaSessionState(true);
       this.cb.onStateChange?.(this.getSnapshot());
     }
 
@@ -384,6 +425,7 @@
         this.currentTrack = targetTrack;
         this.standbyTrack = null;
         this._updateMediaSession(targetTrack);
+        this._syncMediaSessionState(true);
         this.cb.onCrossfadeCommitted?.(targetTrack);
         this.cb.onStateChange?.(this.getSnapshot());
         return;
@@ -440,6 +482,7 @@
         this.crossfading = false;
         this.crossfadeTimer = null;
         this._updateMediaSession(targetTrack);
+        this._syncMediaSessionState(true);
         this.cb.onCrossfadeCommitted?.(targetTrack);
         this.cb.onStateChange?.(this.getSnapshot());
       }, this.crossfadeDurationMs + 60);
@@ -502,6 +545,7 @@
       this.cancelCrossfade();
       this._pendingSeekSec = 0;
       deck.currentTime = Math.max(0, Math.min(deck.duration - 0.1, sec));
+      this._syncMediaSessionState(true);
       this.cb.onStateChange?.(this.getSnapshot());
     }
 
@@ -591,25 +635,102 @@
       };
     }
 
-    _updateMediaSession(track) {
-      if (!('mediaSession' in navigator) || !track) return;
+    _resolveMediaSessionArtwork(track) {
+      const list = [];
+      if (track && typeof track.artworkUrl === 'string' && track.artworkUrl.trim()) {
+        list.push({ src: track.artworkUrl.trim() });
+      }
+      if (!list.length) {
+        try {
+          if (global.location && global.location.href) {
+            const fallbackSrc = new URL('../assets/auralis.png', global.location.href).href;
+            list.push({ src: fallbackSrc, sizes: '512x512', type: 'image/png' });
+          }
+        } catch {
+          // ignore invalid base URL in tests
+        }
+      }
+      return list;
+    }
+
+    _bindMediaSessionHandlers() {
+      const nav = global.navigator;
+      if (!nav || !('mediaSession' in nav) || !nav.mediaSession || this._mediaHandlersBound) return;
+      const ms = nav.mediaSession;
+      const safeSet = (action, fn) => {
+        try {
+          ms.setActionHandler(action, fn);
+        } catch {
+          // Action unsupported on this Chromium build
+        }
+      };
+      safeSet('play', () => this.resume());
+      safeSet('pause', () => this.pause());
+      safeSet('stop', () => this.pause());
+      safeSet('previoustrack', () => this.cb.onMediaPrev?.());
+      safeSet('nexttrack', () => this.cb.onMediaNext?.());
+      safeSet('seekto', (details) => {
+        if (details && typeof details.seekTime === 'number') this.seekToSec(details.seekTime);
+      });
+      safeSet('seekbackward', (details) => {
+        const offset = details && typeof details.seekOffset === 'number' ? details.seekOffset : 10;
+        this.seekToSec(Math.max(0, this.getExactPositionMs() / 1000 - offset));
+      });
+      safeSet('seekforward', (details) => {
+        const offset = details && typeof details.seekOffset === 'number' ? details.seekOffset : 10;
+        this.seekToSec(this.getExactPositionMs() / 1000 + offset);
+      });
+      this._mediaHandlersBound = true;
+    }
+
+    _syncMediaSessionState(forcePosition = false) {
+      const nav = global.navigator;
+      if (!nav || !('mediaSession' in nav) || !nav.mediaSession) return;
+      const ms = nav.mediaSession;
       try {
-        const art = track.artworkUrl
-          ? [{ src: track.artworkUrl, sizes: '512x512', type: 'image/jpeg' }]
-          : [];
-        navigator.mediaSession.metadata = new MediaMetadata({
-          title: track.title || 'Auralis',
-          artist: track.artist || 'Auralis Desktop',
-          album: track.album || 'Auralis Spatial Studio',
-          artwork: art
-        });
-        navigator.mediaSession.setActionHandler('play', () => this.resume());
-        navigator.mediaSession.setActionHandler('pause', () => this.pause());
-        navigator.mediaSession.setActionHandler('previoustrack', () => this.cb.onMediaPrev?.());
-        navigator.mediaSession.setActionHandler('nexttrack', () => this.cb.onMediaNext?.());
-        navigator.mediaSession.setActionHandler('seekto', (details) => {
-          if (typeof details.seekTime === 'number') this.seekToSec(details.seekTime);
-        });
+        if (!this.currentTrack) {
+          ms.playbackState = 'none';
+          return;
+        }
+        const snap = this.getSnapshot();
+        ms.playbackState = snap.isPlaying ? 'playing' : 'paused';
+
+        const now = Date.now();
+        if (!forcePosition && now - this._lastMediaPosSyncMs < 1000) return;
+
+        if (typeof ms.setPositionState === 'function') {
+          const durationSec = snap.durationMs / 1000;
+          if (Number.isFinite(durationSec) && durationSec > 0) {
+            const positionSec = Math.max(0, Math.min(durationSec, snap.positionMs / 1000));
+            const rate = Number.isFinite(this.playbackRate) && this.playbackRate > 0 ? this.playbackRate : 1.0;
+            ms.setPositionState({
+              duration: durationSec,
+              playbackRate: rate,
+              position: positionSec
+            });
+            this._lastMediaPosSyncMs = now;
+          }
+        }
+      } catch {
+        // Ignore transient invalid position state before metadata duration settles
+      }
+    }
+
+    _updateMediaSession(track) {
+      const nav = global.navigator;
+      if (!nav || !('mediaSession' in nav) || !nav.mediaSession || !track) return;
+      try {
+        this._bindMediaSessionHandlers();
+        const MetaCtor = global.MediaMetadata;
+        if (typeof MetaCtor === 'function') {
+          nav.mediaSession.metadata = new MetaCtor({
+            title: track.title || 'Auralis',
+            artist: track.artist || 'Auralis Desktop',
+            album: track.album || 'Auralis Spatial Studio',
+            artwork: this._resolveMediaSessionArtwork(track)
+          });
+        }
+        this._syncMediaSessionState(true);
       } catch {
         // ignore unsupported browser mediaSession action
       }
@@ -661,6 +782,7 @@
         const now = Date.now();
         if (now - this.lastTickMs >= 140) {
           this.lastTickMs = now;
+          this._syncMediaSessionState(false);
           this.cb.onTimeTick?.(this.getSnapshot());
         }
       }, 150);

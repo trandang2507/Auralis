@@ -8,13 +8,18 @@ const {
   shell,
   Tray,
   Menu,
-  nativeImage,
-  globalShortcut
+  nativeImage
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
+
+// Bind process identity to our NSIS Start Menu shortcut AUMID so Windows SMTC,
+// Quick Settings Media Flyout, Lock Screen, and Smooth/Dynamic Island recognize Auralis natively.
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.auralis.desktop');
+}
 
 const pkg = require('./package.json');
 const { YouTubeMusicClient } = require('./services/ytmClient');
@@ -250,24 +255,10 @@ function createTray() {
   });
 }
 
-function registerMediaShortcuts() {
-  const bindings = [
-    ['MediaPlayPause', { type: 'toggle' }],
-    ['MediaNextTrack', { type: 'next' }],
-    ['MediaPreviousTrack', { type: 'prev' }]
-  ];
-  for (const [accel, cmd] of bindings) {
-    try {
-      globalShortcut.register(accel, () => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('connect:command', cmd);
-        }
-      });
-    } catch {
-      // Ignore if another media app owns the global shortcut
-    }
-  }
-}
+// Note: Do NOT call globalShortcut.register('MediaPlayPause' / 'MediaNextTrack' / 'MediaPreviousTrack')
+// on Windows — Electron's GlobalShortcutListener suppresses Chromium's SystemMediaTransportControls
+// (SMTC), making Auralis invisible to Smooth, Windows 11 Quick Settings, and Lock Screen media controls.
+// Hardware media keys route natively through navigator.mediaSession -> Windows SMTC.
 
 async function createMainWindow() {
   const bg = storeData.settings.themeMode === 'light' ? '#F5F6FA' : '#08090C';
@@ -688,13 +679,11 @@ app.whenReady().then(async () => {
   }
   registerIpcHandlers();
   createTray();
-  registerMediaShortcuts();
   await createMainWindow();
 });
 
 app.on('before-quit', () => {
   isQuitting = true;
-  globalShortcut.unregisterAll();
   connectServer.stop();
   streamProxy.stop();
 });

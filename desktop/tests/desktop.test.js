@@ -890,3 +890,18 @@ test('Live YouTube Music search finds both studio Songs AND Video-only uploads (
   assert.ok(vidOnly.length > 0, 'Expected hits for em ghét cô đơn');
   assert.match(vidOnly[0].title, /em ghét cô đơn|em ghet co don/i, `Expected EM GHÉT CÔ ĐƠN at #1, got ${vidOnly[0].title}`);
 });
+
+test('Windows SMTC / Smooth integration: sets AUMID, never steals Media* globalShortcuts, and syncs MediaSession playbackState + timeline', () => {
+  const mainJs = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
+  const mainCodeNoComments = mainJs.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(mainCodeNoComments, /app\.setAppUserModelId\(['"]com\.auralis\.desktop['"]\)/, 'main.js must bind AUMID com.auralis.desktop for Windows SMTC');
+  assert.equal(/globalShortcut\.register\(\s*['"]Media/.test(mainCodeNoComments), false, 'globalShortcut.register(Media*) suppresses Windows SMTC in Electron');
+  assert.equal(/disable-features['"][^\n]*HardwareMediaKeyHandling/.test(mainCodeNoComments), false, 'HardwareMediaKeyHandling must stay enabled');
+
+  const engineJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'audioEngine.js'), 'utf8');
+  assert.match(engineJs, /ms\.playbackState\s*=\s*snap\.isPlaying\s*\?\s*['"]playing['"]\s*:\s*['"]paused['"]/);
+  assert.match(engineJs, /ms\.setPositionState\(/);
+  for (const action of ['play', 'pause', 'stop', 'previoustrack', 'nexttrack', 'seekto', 'seekbackward', 'seekforward']) {
+    assert.ok(engineJs.includes(`'${action}'`), `audioEngine.js must register mediaSession action '${action}'`);
+  }
+});
