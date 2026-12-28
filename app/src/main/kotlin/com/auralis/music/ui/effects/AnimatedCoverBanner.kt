@@ -35,11 +35,13 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.auralis.music.data.remote.AnimatedBannerMedia
+import com.auralis.music.playback.ChunkedRangeDataSource
 import com.auralis.music.ui.components.HighResBannerImage
 import kotlin.math.abs
 
@@ -131,6 +133,11 @@ fun AnimatedCoverBanner(
                     .setAllowCrossProtocolRedirects(true)
                     .setConnectTimeoutMs(8_000)
                     .setReadTimeoutMs(15_000)
+                // Wrap with 512KB ChunkedRangeDataSource so YouTube googlevideo.com MV MP4s never hit 403/1MB cap
+                // (non-googlevideo HLS URLs like Apple Music pass through automatically)
+                val chunkedFactory = DataSource.Factory {
+                    ChunkedRangeDataSource(httpFactory.createDataSource())
+                }
 
                 val loadControl = DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
@@ -142,7 +149,7 @@ fun AnimatedCoverBanner(
                     .build()
 
                 ExoPlayer.Builder(context)
-                    .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+                    .setMediaSourceFactory(DefaultMediaSourceFactory(chunkedFactory))
                     .setLoadControl(loadControl)
                     .setHandleAudioBecomingNoisy(false)
                     .build()

@@ -1,6 +1,9 @@
 package com.auralis.music
 
+import com.auralis.music.data.model.Track
+import com.auralis.music.data.model.TrackSource
 import com.auralis.music.data.remote.AnimatedBannerResolver
+import com.auralis.music.data.remote.ResolvedVideoBackdrop
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -135,5 +138,58 @@ class AnimatedBannerResolverTest {
         assertEquals(33.9, AnimatedBannerResolver.estimatePairedMvIntroOffsetSec(272L, 238_000L, 33.9), 0.01)
         assertTrue(AnimatedBannerResolver.estimatePairedMvIntroOffsetSec(326L, 279_000L, null) >= 30.0)
         assertEquals(0.0, AnimatedBannerResolver.estimatePairedMvIntroOffsetSec(280L, 279_000L, null), 0.01)
+    }
+
+    @Test
+    fun allowsDirectVevoAndOmvVideosWhileRejectingStaticAudioAndTrailers() {
+        val vevoTrack = Track(
+            id = "6L5tvk_WLCQ",
+            title = "EM GHÉT CÔ ĐƠN (DangrangtoVEVO)",
+            artist = "DRT-vevo",
+            album = "",
+            durationMs = 205_000L,
+            artworkUrl = "",
+            source = TrackSource.YOUTUBE
+        )
+        val vevoBackdrop = ResolvedVideoBackdrop(
+            videoId = "6L5tvk_WLCQ",
+            url = "https://rr1.googlevideo.com/videoplayback",
+            userAgent = "Mozilla/5.0",
+            videoTitle = "EM GHÉT CÔ ĐƠN (DangrangtoVEVO)",
+            author = "DRT-vevo",
+            isLikelyMotionVideo = true
+        )
+        assertTrue(AnimatedBannerResolver.isDirectMotionVideoEligible(vevoTrack, vevoBackdrop))
+
+        val audioOnlyTrack = Track(
+            id = "zepHPnUDROE",
+            title = "Từng quen",
+            artist = "Wren Evans",
+            album = "",
+            durationMs = 175_000L,
+            artworkUrl = "",
+            source = TrackSource.YOUTUBE
+        )
+        val audioOnlyBackdrop = ResolvedVideoBackdrop(
+            videoId = "zepHPnUDROE",
+            url = "https://rr1.googlevideo.com/videoplayback",
+            userAgent = "Mozilla/5.0",
+            videoTitle = "WREN EVANS - TỪNG QUEN | OFFICIAL AUDIO",
+            author = "Wren Evans Official",
+            isLikelyMotionVideo = true
+        )
+        assertFalse(AnimatedBannerResolver.isDirectMotionVideoEligible(audioOnlyTrack, audioOnlyBackdrop))
+
+        // Trailers must be strictly rejected even from the real official artist channel
+        assertFalse(
+            AnimatedBannerResolver.isStrictOfficialMvMatch(
+                targetTitle = "Chạy Ngay Đi",
+                targetArtist = "Sơn Tùng M-TP",
+                candidateTitle = "CHẠY NGAY ĐI | SƠN TÙNG M-TP - Official Trailer",
+                candidateChannel = "Sơn Tùng M-TP Official",
+                targetDurationMs = 248_000L,
+                candidateDurationSec = 75L
+            )
+        )
     }
 }

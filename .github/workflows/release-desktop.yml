@@ -119,16 +119,13 @@ jobs:
               }
             }
             gh release upload $targetTag $setupPath $portPath --clobber
-            gh release edit $targetTag `
-              --title "Auralis — Android v$androidVer & Windows Desktop v$ver" `
-              --notes-file ..\release-notes-unified.md `
-              --latest
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            gh release edit $targetTag --title "Auralis — Android v$androidVer & Windows Desktop v$ver" --notes-file ..\release-notes-unified.md --latest
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } else {
             # Fallback if no Android release exists yet for that tag
-            gh release create $targetTag $setupPath $portPath `
-              --title "Auralis — Android v$androidVer & Windows Desktop v$ver" `
-              --notes-file ..\release-notes-unified.md `
-              --latest
+            gh release create $targetTag $setupPath $portPath --title "Auralis — Android v$androidVer & Windows Desktop v$ver" --notes-file ..\release-notes-unified.md --latest
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
       - name: Sync desktop-version.json on main for instant in-app OTA

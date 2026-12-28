@@ -149,9 +149,32 @@ test('animatedBanner prefers 3:4 tall motion cover when requested and matches Vi
   );
 });
 
-test('Live AnimatedBannerService never invents a fake cover MV for Thu Đợi (Wren Evans)', { skip: Boolean(process.env.CI) }, async () => {
+test('Live AnimatedBannerService resolves Official MV for Đừng Làm Trái Tim Anh Đau, keeps VEVO direct MVs, and never invents a fake MV for Thu Đợi', { skip: Boolean(process.env.CI) }, async () => {
   const ytm = new YouTubeMusicClient();
   const svc = new AnimatedBannerService(ytm);
+
+  // 1) Topic Art Track whose Official MV was missed by YTM Videos tab -> MUST resolve abPmZCZZrFA via YouTube Web
+  const dltad = await svc.resolveForTrack({
+    id: '7u4g483WTzw',
+    title: 'Đừng Làm Trái Tim Anh Đau',
+    artist: 'Sơn Tùng M-TP',
+    durationMs: 280000,
+    source: 'YOUTUBE'
+  });
+  assert.ok(dltad && dltad.badgeLabel === 'MV', `Expected Official MV for Đừng Làm Trái Tim Anh Đau, got ${JSON.stringify(dltad)}`);
+  assert.equal(dltad.mvVideoId, 'abPmZCZZrFA');
+
+  // 2) Direct VEVO video without literal "MV" in title -> MUST resolve direct MV
+  const egcd = await svc.resolveForTrack({
+    id: '6L5tvk_WLCQ',
+    title: 'EM GHÉT CÔ ĐƠN (DangrangtoVEVO)',
+    artist: 'DRT-vevo',
+    durationMs: 205000,
+    source: 'YOUTUBE'
+  });
+  assert.ok(egcd && egcd.badgeLabel === 'MV' && egcd.mvVideoId === '6L5tvk_WLCQ', `Expected direct VEVO MV, got ${JSON.stringify(egcd)}`);
+
+  // 3) Song with NO Official MV -> either genuine Apple Motion cover (MOTION) or null, NEVER a fake fan MV!
   const res = await svc.resolveForTrack({
     id: 'BIbgncfLpl0',
     title: 'Thu Đợi',
@@ -159,7 +182,6 @@ test('Live AnimatedBannerService never invents a fake cover MV for Thu Đợi (W
     durationMs: 311000,
     source: 'YOUTUBE'
   });
-  // Either genuine Apple Motion cover (MOTION) or null — NEVER a fake fan MV!
   if (res !== null) {
     assert.equal(res.badgeLabel, 'MOTION', `Expected MOTION or null for Thu Đợi, got ${JSON.stringify(res)}`);
   }

@@ -50,6 +50,8 @@ data class ResolvedVideoBackdrop(
     val userAgent: String,
     val videoTitle: String = "",
     val author: String = "",
+    val musicVideoType: String = "",
+    val contentLength: Long? = null,
     val width: Int = 0,
     val height: Int = 0,
     val durationSec: Long = 0L,
@@ -551,9 +553,10 @@ class YouTubeMusicClient(
                 ) ?: return@runCatching null
                 val status = root["playabilityStatus"]?.jsonObject?.get("status")?.jsonPrimitive?.contentOrNull
                 if (status != null && status != "OK") return@runCatching null
-                extractAndCacheVideoBackdrop(videoId, root, client, null)
+                extractAndCacheVideoBackdrop(videoId, root, client, null, cacheResult = false)
             }.getOrNull()
-            if (outcome != null && probeStreamFast(outcome.url, outcome.userAgent, null)) {
+            if (outcome != null && probeStreamFast(outcome.url, outcome.userAgent, outcome.contentLength)) {
+                videoBackdropCache[videoId] = outcome
                 return@withContext outcome
             }
         }
@@ -570,6 +573,17 @@ class YouTubeMusicClient(
         executeYtmSearch(cleanQuery, params = "EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D")
             .distinctBy { it.id }
             .take(limit)
+    }
+
+    /**
+     * Searches regular YouTube Web (`www.youtube.com/youtubei/v1/search`) — surfaces Official Music Videos
+     * reliably when YouTube Music's Videos tab omits or buries the artist's official MV upload.
+     */
+    suspend fun searchYoutubeWeb(query: String, limit: Int = 6): List<Track> = withContext(Dispatchers.IO) {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isBlank()) return@withContext emptyList()
+        ensureVisitorData()
+        runCatching { searchYoutubeWebFallback(cleanQuery, limit) }.getOrDefault(emptyList())
     }
 
     /**
@@ -1248,22 +1262,29 @@ class YouTubeMusicClient(
                     return@runCatching null
                 }
 
-                extractStreamFromResponse(root, client, poToken, targetBitrateKbps)?.also {
-                    runCatching { extractAndCacheVideoBackdrop(videoId, root, client, poToken) }
-                }
+                val candidateStream = extractStreamFromResponse(root, client, poToken, targetBitrateKbps)
+                    ?: return@runCatching null
+                val candidateBackdrop = runCatching {
+                    extractAndCacheVideoBackdrop(videoId, root, client, poToken, cacheResult = false)
+                }.getOrNull()
+                candidateStream to candidateBackdrop
             }.getOrNull() ?: continue
 
+            val (resolvedStream, candidateBackdrop) = fetchOutcome
             // Proven healthy sticky clients skip extra probe round-trip for instant startup!
             val skipProbe = !forceProbe && healthTracker.isProvenHealthy(client.idKey)
-            val probeOk = skipProbe || probeStreamFast(fetchOutcome.url, fetchOutcome.userAgent, fetchOutcome.contentLength)
+            val probeOk = skipProbe || probeStreamFast(resolvedStream.url, resolvedStream.userAgent, resolvedStream.contentLength)
             if (probeOk) {
                 healthTracker.recordSuccess(client.idKey)
-                return fetchOutcome
+                if (candidateBackdrop != null) {
+                    videoBackdropCache[videoId] = candidateBackdrop
+                }
+                return resolvedStream
             }
 
             healthTracker.recordProbeFailure(client.idKey)
             if (unverifiedFallback == null) {
-                unverifiedFallback = fetchOutcome.copy(requireBoundedRange = true, resolvedAtMs = 0L)
+                unverifiedFallback = resolvedStream.copy(requireBoundedRange = true, resolvedAtMs = 0L)
             }
         }
 
@@ -1426,7 +1447,8 @@ class YouTubeMusicClient(
         videoId: String,
         root: JsonObject,
         client: PlayerClientSpec,
-        poToken: com.auralis.music.data.remote.yt.AuralisPoToken?
+        poToken: com.auralis.music.data.remote.yt.AuralisPoToken?,
+        cacheResult: Boolean = true
     ): ResolvedVideoBackdrop? {
         val details = root["videoDetails"]?.jsonObject
         val videoTitle = details?.get("title")?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -1446,6 +1468,7 @@ class YouTubeMusicClient(
         data class VideoCandidate(
             val url: String?,
             val sigCipher: String?,
+            val contentLength: Long?,
             val width: Int,
             val height: Int,
             val bitrate: Int,
@@ -1460,12 +1483,14 @@ class YouTubeMusicClient(
             val sigCipher = obj["signatureCipher"]?.jsonPrimitive?.contentOrNull
                 ?: obj["cipher"]?.jsonPrimitive?.contentOrNull
             if (url.isNullOrBlank() && sigCipher.isNullOrBlank()) return@mapNotNull null
+            val contentLen = obj["contentLength"]?.jsonPrimitive?.contentOrNull?.toLongOrNull()
+                ?: obj["contentLength"]?.jsonPrimitive?.longOrNull
             val width = obj["width"]?.jsonPrimitive?.intOrNull ?: 0
             val height = obj["height"]?.jsonPrimitive?.intOrNull ?: 0
             if (height < 240 || height > 1080) return@mapNotNull null
             val bitrate = obj["bitrate"]?.jsonPrimitive?.intOrNull ?: 0
             val isH264 = mime.contains("avc1", ignoreCase = true)
-            VideoCandidate(url, sigCipher, width, height, bitrate, isH264)
+            VideoCandidate(url, sigCipher, contentLen, width, height, bitrate, isH264)
         }
         if (candidates.isEmpty()) return null
 
@@ -1502,12 +1527,16 @@ class YouTubeMusicClient(
             userAgent = client.userAgent,
             videoTitle = videoTitle,
             author = author,
+            musicVideoType = musicVideoType,
+            contentLength = chosen.contentLength,
             width = chosen.width,
             height = chosen.height,
             durationSec = durationSec,
             isLikelyMotionVideo = !isStaticArtTrack
         )
-        videoBackdropCache[videoId] = backdrop
+        if (cacheResult) {
+            videoBackdropCache[videoId] = backdrop
+        }
         return backdrop
     }
 

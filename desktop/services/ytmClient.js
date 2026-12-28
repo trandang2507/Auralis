@@ -1120,7 +1120,8 @@ class YouTubeMusicClient {
     return null;
   }
 
-  extractVideoBackdropFromResponse(videoId, root, client) {
+  extractVideoBackdropFromResponse(videoId, root, client, opts = {}) {
+    const shouldCache = opts.cache !== false;
     const details = root?.videoDetails || {};
     const videoTitle = String(details.title || '');
     const author = String(details.author || '');
@@ -1139,6 +1140,8 @@ class YouTubeMusicClient {
       .filter((f) => typeof f.url === 'string' && f.url && /^video\/mp4/i.test(f.mimeType || ''))
       .map((f) => ({
         url: f.url,
+        itag: Number(f.itag || 0) || null,
+        contentLength: Number(f.contentLength || 0) || null,
         width: Number(f.width || 0),
         height: Number(f.height || 0),
         bitrate: Number(f.bitrate || 0),
@@ -1164,15 +1167,22 @@ class YouTubeMusicClient {
       videoId,
       videoTitle,
       author,
+      musicVideoType: mvType,
       url: chosen.url,
+      itag: chosen.itag,
+      contentLength: chosen.contentLength,
+      mimeType: 'video/mp4',
       userAgent: client.userAgent,
+      clientName: client.idKey,
       width: chosen.width,
       height: chosen.height,
       durationSec,
       isLikelyMotionVideo: !isStaticArtTrack,
       resolvedAtMs: Date.now()
     };
-    this.videoBackdropCache.set(videoId, backdrop);
+    if (shouldCache) {
+      this.videoBackdropCache.set(videoId, backdrop);
+    }
     return backdrop;
   }
 
@@ -1319,8 +1329,8 @@ class YouTubeMusicClient {
           continue;
         }
 
-        // Harvest H.264 MV backdrop for free from the same response!
-        this.extractVideoBackdropFromResponse(videoId, root, client);
+        // Harvest H.264 MV backdrop without polluting cache until this client passes the >1 MB probe!
+        const candidateBackdrop = this.extractVideoBackdropFromResponse(videoId, root, client, { cache: false });
 
         const adaptive = root?.streamingData?.adaptiveFormats || [];
         const audioFormats = adaptive.filter(
@@ -1366,6 +1376,9 @@ class YouTubeMusicClient {
           this._recordClientResult(client.idKey, true, false);
           this.lastClientByVideo.set(videoId, client.idKey);
           this.streamCache.set(key, resolved);
+          if (candidateBackdrop) {
+            this.videoBackdropCache.set(videoId, candidateBackdrop);
+          }
           return resolved;
         }
 
@@ -1398,12 +1411,29 @@ class YouTubeMusicClient {
     }
   }
 
-  async resolveVideoBackdrop(videoId) {
+  async resolveVideoBackdrop(videoId, opts = {}) {
     if (!videoId || videoId.length !== 11) return null;
-    const cached = this.getCachedVideoBackdrop(videoId);
-    if (cached) return cached;
-    await this.resolveAudioStream(videoId, 128);
-    return this.getCachedVideoBackdrop(videoId);
+    const forceRefresh = Boolean(opts.forceRefresh);
+    if (!forceRefresh) {
+      const cached = this.getCachedVideoBackdrop(videoId);
+      if (cached) return cached;
+    } else {
+      this.videoBackdropCache.delete(videoId);
+    }
+    await this.resolveAudioStream(videoId, 128, { forceProbe: forceRefresh });
+    const fresh = this.getCachedVideoBackdrop(videoId);
+    if (!fresh) return null;
+    const health = this.clientHealth.get(fresh.clientName);
+    if (forceRefresh || !health?.proven) {
+      const ok = await this.probeStreamFast(fresh.url, fresh.userAgent, fresh.contentLength);
+      if (!ok) {
+        this.reportPlaybackFailure(videoId, fresh.clientName);
+        this.videoBackdropCache.delete(videoId);
+        await this.resolveAudioStream(videoId, 128, { forceProbe: true });
+        return this.getCachedVideoBackdrop(videoId);
+      }
+    }
+    return fresh;
   }
 }
 

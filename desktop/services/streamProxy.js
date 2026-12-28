@@ -127,15 +127,25 @@ class StreamProxyServer {
     if (pathname === '/stream/video') {
       const target = urlObj.searchParams.get('url');
       const ua = urlObj.searchParams.get('ua') || 'Mozilla/5.0';
+      const vid = urlObj.searchParams.get('vid') || '';
+      const clenParam = Number.parseInt(urlObj.searchParams.get('clen') || '0', 10) || null;
       if (!target || !/^https?:\/\//i.test(target)) {
         res.writeHead(400);
         res.end();
         return;
       }
       await this.pipeBoundedRemote(req, res, {
-        initialStream: { url: target, userAgent: ua, mimeType: 'video/mp4', contentLength: null },
+        initialStream: { url: target, userAgent: ua, mimeType: 'video/mp4', contentLength: clenParam },
         fallbackMime: 'video/mp4',
-        onRecover: null
+        onRecover:
+          vid.length === 11 && typeof this.ytmClient?.resolveVideoBackdrop === 'function'
+            ? async (failedStream) => {
+                if (typeof this.ytmClient.reportPlaybackFailure === 'function') {
+                  this.ytmClient.reportPlaybackFailure(vid, failedStream?.clientName || null);
+                }
+                return this.ytmClient.resolveVideoBackdrop(vid, { forceRefresh: true });
+              }
+            : null
       });
       return;
     }

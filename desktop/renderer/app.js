@@ -560,8 +560,15 @@
       hls.loadSource(banner.videoUrl);
       hls.attachMedia(videoEl);
       hls.on(window.Hls.Events.MANIFEST_PARSED, markReady);
+      hls.on(window.Hls.Events.ERROR, (_ev, data) => {
+        if (data?.fatal) {
+          detachVideo(videoEl);
+        }
+      });
     } else if (!banner.isHls) {
-      const proxied = `${state.proxyBaseUrl}/stream/video?url=${encodeURIComponent(banner.videoUrl)}&ua=${encodeURIComponent(banner.userAgent || '')}`;
+      const vidParam = banner.mvVideoId || banner.trackId || '';
+      const clenPart = banner.contentLength ? `&clen=${encodeURIComponent(String(banner.contentLength))}` : '';
+      const proxied = `${state.proxyBaseUrl}/stream/video?url=${encodeURIComponent(banner.videoUrl)}&ua=${encodeURIComponent(banner.userAgent || '')}&vid=${encodeURIComponent(vidParam)}${clenPart}`;
       videoEl.src = proxied;
       videoEl.addEventListener('loadedmetadata', () => {
         if (shouldSync) syncMvVideoToAudio(videoEl, true);

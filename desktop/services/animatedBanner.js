@@ -5,11 +5,16 @@ const SAFARI_UA =
 const APPLE_M3U8_REGEX = /https:\/\/mvod\.itunes\.apple\.com\/[^\s"'\\<>]+\.m3u8/gi;
 
 // Explicit Official Music Video marker required for paired YouTube MVs
-const OFFICIAL_MV_CUE = /\b(official\s*(music\s*)?video|official\s*mv|mv\s*official|m\/v|\bmv\b)\b/i;
+const OFFICIAL_MV_CUE =
+  /\b(official\s*(music\s*)?video|official\s*mv|mv\s*official|m\/v|\bmv\b|official\s*visuali[sz]er|visuali[sz]er|performance\s*video)\b/i;
 
-// Derivative / fan-made / cover / remix / lyric-video noise rejected strictly unless user's own track asks for it
+// Static audio / lyric uploads never qualify as motion MVs
+const STATIC_AUDIO_CUE =
+  /\b(official\s*audio|audio\s*only|lyric\s*video|lyrics\s*video|official\s*lyrics?|\blyrics?\b|color\s*coded|vietsub|engsub)\b/i;
+
+// Derivative / fan-made / cover / remix / lyric-video / trailer noise rejected strictly unless user's own track asks for it
 const STRICT_NOISE_REGEX =
-  /\b(karaoke|cover|rock|metal|remix|mashup|sped\s*up|slowed|reverb|nightcore|8d|lofi|lo-fi|acoustic|piano|guitar|violin|drum|live|fancam|stage|concert|reaction|tutorial|non-official|unofficial|fanmade|fan\s*made|fan\s*video|amv|vietsub|engsub|lyric|lyrics|1\s*hour|loop|edit|tiktok|shorts|parody|tribute|beat|instrumental|ai\s*(cover|rock|version|music)|version|ver\.)\b/i;
+  /\b(karaoke|cover|rock|metal|remix|mashup|sped\s*up|slowed|reverb|nightcore|8d|lofi|lo-fi|acoustic|piano|guitar|violin|drum|live|fancam|stage|concert|reaction|tutorial|trailer|teaser|preview|behind\s*the\s*scenes|making\s*of|dance\s*cover|choreography|non-official|unofficial|fanmade|fan\s*made|fan\s*video|amv|vietsub|engsub|lyric|lyrics|1\s*hour|loop|edit|tiktok|shorts|parody|tribute|beat|instrumental|ai\s*(cover|rock|version|music)|version|ver\.)\b/i;
 
 const FAN_CHANNEL_REGEX =
   /\b(karaoke|cover|slowed|reverb|nightcore|remix|lyrics|vietsub|engsub|fanmade|edits|radio|beats|instrumental|ai\s*music)\b/i;
@@ -133,10 +138,26 @@ function isStrongTrackMatch(targetTitle, targetArtist, candidateTitle, candidate
   return channelMatchesAnyCreditedArtist(credited, candidateArtist);
 }
 
+function isDirectMotionVideoEligible(track, directBackdrop) {
+  if (!directBackdrop || !directBackdrop.isLikelyMotionVideo || !directBackdrop.url) return false;
+  const videoTitle = String(directBackdrop.videoTitle || track?.title || '');
+  const author = String(directBackdrop.author || track?.artist || '');
+  const mvType = String(directBackdrop.musicVideoType || '').toUpperCase();
+
+  // Reject static audio / lyrics / karaoke / derivative noise unless the played track explicitly asks for it
+  if (STATIC_AUDIO_CUE.test(videoTitle) && !STATIC_AUDIO_CUE.test(track?.title || '')) return false;
+  if (hasDisallowedNoise(track?.title || '', videoTitle, author)) return false;
+
+  if (mvType === 'MUSIC_VIDEO_TYPE_OMV') return true;
+  if (OFFICIAL_MV_CUE.test(videoTitle) || OFFICIAL_MV_CUE.test(track?.title || '')) return true;
+  if (/vevo/i.test(author) || /vevo/i.test(videoTitle)) return true;
+  return false;
+}
+
 /**
  * Zero-hallucination verifier for paired YouTube Official MVs:
- *  - Rejects covers, rock/remix/slowed/AI versions, lyric videos, and fan reuploads
- *  - Requires explicit Official MV cue in the title
+ *  - Rejects covers, rock/remix/slowed/AI versions, trailers, lyric videos, and fan reuploads
+ *  - Requires explicit Official MV cue (or YouTube's authoritative MUSIC_VIDEO_TYPE_OMV)
  *  - Requires channel/uploader ownership matching the real credited artist (never just artist name in title!)
  *  - Enforces duration sanity against the song length
  * If no genuine Official MV exists, returns false so the UI cleanly displays the HD cover art.
@@ -147,11 +168,15 @@ function isStrictOfficialMvMatch(
   candidateTitle,
   candidateChannel,
   targetDurationMs = 0,
-  candidateDurationSec = 0
+  candidateDurationSec = 0,
+  musicVideoType = ''
 ) {
   if (!titleMatchesStrict(targetTitle, candidateTitle)) return false;
+  if (STATIC_AUDIO_CUE.test(candidateTitle) && !STATIC_AUDIO_CUE.test(targetTitle)) return false;
   if (hasDisallowedNoise(targetTitle, candidateTitle, candidateChannel)) return false;
-  if (!OFFICIAL_MV_CUE.test(candidateTitle)) return false;
+
+  const isAuthoritativeOmv = String(musicVideoType || '').toUpperCase() === 'MUSIC_VIDEO_TYPE_OMV';
+  if (!isAuthoritativeOmv && !OFFICIAL_MV_CUE.test(candidateTitle)) return false;
 
   const credited = splitCreditedArtists(targetArtist);
   if (!credited.length) return false;
@@ -223,7 +248,10 @@ class AnimatedBannerService {
     if (!track || !track.id) return null;
     const cacheKey = `${track.id}_${preferTall ? 'tall' : 'wide'}`;
     const hit = this.cache.get(cacheKey);
-    if (hit && Date.now() - hit.at < 30 * 60 * 1000) return hit.media;
+    if (hit) {
+      const ttl = hit.media ? 30 * 60 * 1000 : 3 * 60 * 1000;
+      if (Date.now() - hit.at < ttl) return hit.media;
+    }
 
     const media = await this.resolveInternal(track, preferTall).catch(() => null);
     this.cache.set(cacheKey, { media, at: Date.now() });
@@ -232,17 +260,19 @@ class AnimatedBannerService {
 
   async resolveInternal(track, preferTall) {
     const isYt = track.source === 'YOUTUBE' && track.id.length === 11;
-    const explicitMv = OFFICIAL_MV_CUE.test(track.title || '') && !STRICT_NOISE_REGEX.test(track.title || '');
 
     const [directBackdrop, appleUrl] = await Promise.all([
       isYt ? this.ytmClient.resolveVideoBackdrop(track.id).catch(() => null) : Promise.resolve(null),
       this.resolveAppleMusicMotionCover(track.title, track.artist, preferTall).catch(() => null)
     ]);
 
-    if (directBackdrop && directBackdrop.isLikelyMotionVideo && explicitMv) {
+    // 1) Playing a real Official MV / VEVO / Visualizer directly -> always prefer lip-synced MV!
+    if (isDirectMotionVideoEligible(track, directBackdrop)) {
       return {
         trackId: track.id,
+        mvVideoId: track.id,
         videoUrl: directBackdrop.url,
+        contentLength: directBackdrop.contentLength || null,
         userAgent: directBackdrop.userAgent,
         isHls: false,
         syncToAudio: true,
@@ -251,6 +281,7 @@ class AnimatedBannerService {
       };
     }
 
+    // 2) Apple Music Studio Animated Motion Cover (3:4 / 1:1 looping artwork)
     if (appleUrl) {
       return {
         trackId: track.id,
@@ -263,36 +294,52 @@ class AnimatedBannerService {
       };
     }
 
-    if (directBackdrop && directBackdrop.isLikelyMotionVideo) {
-      const realDirectMv =
-        OFFICIAL_MV_CUE.test(directBackdrop.videoTitle || track.title || '') &&
-        !hasDisallowedNoise(track.title, directBackdrop.videoTitle || '', directBackdrop.author || '');
-      if (realDirectMv) {
-        return {
-          trackId: track.id,
-          videoUrl: directBackdrop.url,
-          userAgent: directBackdrop.userAgent,
-          isHls: false,
-          syncToAudio: true,
-          startOffsetMs: 0,
-          badgeLabel: 'MV'
-        };
-      }
-    }
-
-    // Strict Paired Official MV lookup — if the song has NO verified Official MV from its real artist, return null!
+    // 3) Strict Paired Official MV lookup across YouTube Web (Official Music Video + Official MV) & YTM Videos
     const primaryArtist = cleanArtistForSearch(track.artist);
     const cleanTitle = cleanTitleForSearch(track.title);
     if (!cleanTitle || !primaryArtist) return null;
 
-    const q = `${cleanTitle} ${primaryArtist} Official MV`;
-    const candidates = await this.ytmClient.searchMusicVideos(q, 6);
-    for (const cand of candidates) {
-      if (!cand || cand.id === track.id || cand.id.length !== 11) continue;
-      // Pre-check candidate title & channel before even fetching player metadata
-      if (hasDisallowedNoise(track.title, cand.title, cand.artist)) continue;
-      if (!titleMatchesStrict(track.title, cand.title)) continue;
+    const webQuery1 = `${cleanTitle} ${primaryArtist} Official Music Video`;
+    const webQuery2 = `${cleanTitle} ${primaryArtist} Official MV`;
+    const ytmQuery = `${cleanTitle} ${primaryArtist}`;
 
+    const [webOmv, webMv, ytmVids] = await Promise.all([
+      typeof this.ytmClient.searchYoutubeWebFallback === 'function'
+        ? this.ytmClient.searchYoutubeWebFallback(webQuery1, 6).catch(() => [])
+        : Promise.resolve([]),
+      typeof this.ytmClient.searchYoutubeWebFallback === 'function'
+        ? this.ytmClient.searchYoutubeWebFallback(webQuery2, 6).catch(() => [])
+        : Promise.resolve([]),
+      this.ytmClient.searchMusicVideos(ytmQuery, 6).catch(() => [])
+    ]);
+
+    const seen = new Set([track.id]);
+    const rawCandidates = [];
+    for (const c of [...webOmv, ...webMv, ...ytmVids]) {
+      if (!c || !c.id || c.id.length !== 11 || seen.has(c.id)) continue;
+      seen.add(c.id);
+      rawCandidates.push(c);
+    }
+
+    const credited = splitCreditedArtists(track.artist);
+    // Pre-filter and rank most authoritative artist-channel Official MV candidates first (saves /player roundtrips!)
+    const ranked = rawCandidates
+      .filter((cand) => {
+        if (STATIC_AUDIO_CUE.test(cand.title || '') && !STATIC_AUDIO_CUE.test(track.title || '')) return false;
+        if (hasDisallowedNoise(track.title, cand.title, cand.artist)) return false;
+        return titleMatchesStrict(track.title, cand.title);
+      })
+      .map((cand) => {
+        let score = 0;
+        if (channelMatchesAnyCreditedArtist(credited, cand.artist)) score += 6;
+        if (OFFICIAL_MV_CUE.test(cand.title || '')) score += 4;
+        if (/official\s*(music\s*)?video|official\s*mv/i.test(cand.title || '')) score += 2;
+        return { cand, score };
+      })
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 6);
+
+    for (const { cand } of ranked) {
       const paired = await this.ytmClient.resolveVideoBackdrop(cand.id);
       if (!paired || !paired.isLikelyMotionVideo) continue;
 
@@ -303,7 +350,8 @@ class AnimatedBannerService {
         paired.videoTitle || cand.title,
         paired.author || cand.artist,
         track.durationMs || 0,
-        paired.durationSec || 0
+        paired.durationSec || 0,
+        paired.musicVideoType || ''
       );
       if (!verified) continue;
 
@@ -318,6 +366,7 @@ class AnimatedBannerService {
         trackId: track.id,
         mvVideoId: cand.id,
         videoUrl: paired.url,
+        contentLength: paired.contentLength || null,
         userAgent: paired.userAgent,
         isHls: false,
         syncToAudio: true,
@@ -365,6 +414,7 @@ module.exports = {
   extractPreferredAppleMotionUrl,
   isStrongTrackMatch,
   isStrictOfficialMvMatch,
+  isDirectMotionVideoEligible,
   estimatePairedMvIntroOffsetSec,
   splitCreditedArtists,
   normalizeForMatch
