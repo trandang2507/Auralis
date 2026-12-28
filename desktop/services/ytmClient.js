@@ -196,6 +196,80 @@ function findObjectsByKey(node, targetKey, out) {
   }
 }
 
+function normalizeSearchText(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function queryMatchScore(query, track) {
+  const tokens = normalizeSearchText(query).split(' ').filter((t) => t.length >= 2);
+  if (!tokens.length || !track) return 0;
+  const hay = normalizeSearchText(`${track.title || ''} ${track.artist || ''}`);
+  if (!hay) return 0;
+  let matched = 0;
+  for (const tok of tokens) {
+    if (hay.includes(tok)) matched++;
+  }
+  const titleNorm = normalizeSearchText(track.title || '');
+  const exactTitleBonus = titleNorm && titleNorm.includes(normalizeSearchText(query)) ? 0.25 : 0;
+  return matched / tokens.length + exactTitleBonus;
+}
+
+/**
+ * Merges YouTube Music's unfiltered search (which includes `musicCardShelfRenderer` Top Result +
+ * Video-only / VEVO / Raw / Live tracks like "EM GHÉT CÔ ĐƠN (DangrangtoVEVO)") with the Songs-tab
+ * results so official studio songs stay crisp while Video-only uploads are NEVER hidden!
+ */
+function mergeUnifiedSearchResults(query, generalTracks = [], songTracks = [], limit = 25) {
+  const byId = new Map();
+  for (const t of [...(songTracks || []), ...(generalTracks || [])]) {
+    if (!t || !t.id) continue;
+    const prev = byId.get(t.id);
+    if (!prev || ((t.durationMs || 0) > (prev.durationMs || 0) && !prev.album)) {
+      byId.set(t.id, t);
+    }
+  }
+  const bestCopy = (t) => byId.get(t.id) || t;
+
+  const out = [];
+  const seen = new Set();
+  const push = (t) => {
+    if (!t || !t.id || seen.has(t.id) || out.length >= limit) return;
+    seen.add(t.id);
+    out.push(bestCopy(t));
+  };
+
+  const strongGeneral = (generalTracks || []).filter((t) => queryMatchScore(query, t) >= 0.65);
+  const strongSongs = (songTracks || []).filter((t) => queryMatchScore(query, t) >= 0.65);
+  const topCard = (generalTracks || []).find((t) => t?.isTopResult);
+
+  // 1. If YouTube Music's own Top Result card matches the query (or when Songs tab missed the query), put it at #1!
+  if (topCard) {
+    const topScore = queryMatchScore(query, topCard);
+    const bestSongScore = strongSongs.length ? queryMatchScore(query, strongSongs[0]) : 0;
+    if (topScore >= 0.65 || topScore >= bestSongScore) {
+      push(topCard);
+    }
+  }
+
+  // 2. Interleave strong query matches from both Songs tab & General (Video/VEVO/Raw) ranked by relevance
+  const strongCombined = [...strongGeneral, ...strongSongs]
+    .sort((a, b) => queryMatchScore(query, b) - queryMatchScore(query, a));
+  for (const t of strongCombined) push(t);
+
+  // 3. Remaining Songs-tab tracks (studio quality), then remaining General tracks
+  for (const t of songTracks || []) push(t);
+  for (const t of generalTracks || []) push(t);
+
+  return out.slice(0, limit);
+}
+
 function argbIntToRgb(colorInt) {
   const n = Number(colorInt);
   if (!Number.isFinite(n)) return [120, 176, 255];
@@ -360,13 +434,65 @@ class YouTubeMusicClient {
     };
   }
 
+  parseTrackFromCardShelf(c) {
+    if (!c || typeof c !== 'object') return null;
+    const videoId =
+      c?.title?.runs?.find((r) => r?.navigationEndpoint?.watchEndpoint?.videoId)?.navigationEndpoint?.watchEndpoint?.videoId ||
+      c?.onTap?.watchEndpoint?.videoId ||
+      c?.buttons?.find((b) => b?.buttonRenderer?.command?.watchEndpoint?.videoId)?.buttonRenderer?.command?.watchEndpoint?.videoId ||
+      c?.thumbnailOverlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchEndpoint?.videoId ||
+      null;
+    if (!videoId || videoId.length !== 11) return null;
+    const title = extractRunsText(c?.title).trim();
+    if (!title) return null;
+
+    const subParts = extractRunsText(c?.subtitle)
+      .split(/[•·]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    let durationMs = 0;
+    const cleanArtists = [];
+    for (const part of subParts) {
+      if (/^\d{1,2}:\d{2}(?::\d{2})?$/.test(part)) {
+        durationMs = parseDurationToMs(part);
+      } else if (!/^(bài hát|song|video|lượt xem|views|lượt phát|plays|album|single|ep|\d[\d.,\s]*[kmbtr\u00a0]+)/i.test(part)) {
+        cleanArtists.push(part.replace(/\s*©\uFE0F?\s*$/g, '').trim());
+      }
+    }
+    const artist = (cleanArtists[0] || 'Auralis').replace(/\s*-\s*Topic$/i, '');
+    const thumbs =
+      c?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails ||
+      c?.thumbnailRenderer?.musicThumbnailRenderer?.thumbnail?.thumbnails ||
+      [];
+    const bestThumb = thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+    return {
+      id: videoId,
+      title,
+      artist,
+      album: '',
+      durationMs,
+      artworkUrl: upscaleArtworkUrl(bestThumb, 1200),
+      source: 'YOUTUBE',
+      isTopResult: true
+    };
+  }
+
   collectTracks(root) {
     const out = [];
     const seen = new Set();
+    const cardShelves = [];
     const listItems = [];
     const twoRowItems = [];
+    findObjectsByKey(root, 'musicCardShelfRenderer', cardShelves);
     findObjectsByKey(root, 'musicResponsiveListItemRenderer', listItems);
     findObjectsByKey(root, 'musicTwoRowItemRenderer', twoRowItems);
+    for (const c of cardShelves) {
+      const t = this.parseTrackFromCardShelf(c);
+      if (t && !seen.has(t.id)) {
+        seen.add(t.id);
+        out.push(t);
+      }
+    }
     for (const r of listItems) {
       const t = this.parseTrackFromListItem(r);
       if (t && !seen.has(t.id)) {
@@ -426,23 +552,27 @@ class YouTubeMusicClient {
     const clean = String(query || '').trim();
     if (!clean) return [];
     await this.ensureVisitorData();
-    const root = await this.postJson(
-      `${YTM_API}search?prettyPrint=false`,
-      {
-        context: this.webRemixContext(),
-        query: clean,
-        params: 'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D'
-      },
-      this.ytmHeaders()
-    );
-    const filtered = root ? this.collectTracks(root) : [];
-    if (filtered.length > 0) return filtered.slice(0, limit);
-    const broad = await this.postJson(
-      `${YTM_API}search?prettyPrint=false`,
-      { context: this.webRemixContext(), query: clean },
-      this.ytmHeaders()
-    );
-    return broad ? this.collectTracks(broad).slice(0, limit) : [];
+    // Run unfiltered YouTube Music search (captures Top Result card + Video/VEVO/Raw uploads!)
+    // AND Songs-filtered search in parallel, then merge cleanly by relevance!
+    const [broadRoot, songsRoot] = await Promise.all([
+      this.postJson(
+        `${YTM_API}search?prettyPrint=false`,
+        { context: this.webRemixContext(), query: clean },
+        this.ytmHeaders()
+      ),
+      this.postJson(
+        `${YTM_API}search?prettyPrint=false`,
+        {
+          context: this.webRemixContext(),
+          query: clean,
+          params: 'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D'
+        },
+        this.ytmHeaders()
+      )
+    ]);
+    const generalTracks = broadRoot ? this.collectTracks(broadRoot) : [];
+    const songTracks = songsRoot ? this.collectTracks(songsRoot) : [];
+    return mergeUnifiedSearchResults(clean, generalTracks, songTracks, limit);
   }
 
   async searchMusicVideos(query, limit = 8) {
@@ -1157,5 +1287,6 @@ module.exports = {
   parseDurationToMs,
   extractVideoIdFromUrl,
   argbIntToRgb,
-  computeProbeOffset
+  computeProbeOffset,
+  mergeUnifiedSearchResults
 };

@@ -12,7 +12,8 @@ const {
   parseDurationToMs,
   extractVideoIdFromUrl,
   argbIntToRgb,
-  computeProbeOffset
+  computeProbeOffset,
+  mergeUnifiedSearchResults
 } = require('../services/ytmClient');
 const {
   AnimatedBannerService,
@@ -855,7 +856,21 @@ test('cliGuards blocks truncated/system screenshot paths (prevents C:\\Users\\D 
   assert.match(mainJs, /process\.exitCode = 1/);
 });
 
-test('Live YouTube Music search and audio stream resolution succeed', { skip: Boolean(process.env.CI) }, async () => {
+test('mergeUnifiedSearchResults surfaces Video-only YTM releases (e.g. EM GHÉT CÔ ĐƠN) ahead of unrelated Songs-tab hits', () => {
+  const general = [
+    { id: '6L5tvk_WLCQ', title: 'EM GHÉT CÔ ĐƠN (DangrangtoVEVO)', artist: 'DRT-vevo', durationMs: 205000, isTopResult: true },
+    { id: '2AghE6D1DKU', title: 'em ghet co don (raw) - dangrangto', artist: 'Fan a Trần Lả Lướt', durationMs: 0 }
+  ];
+  const songs = [
+    { id: 'DMUdr8Druqw', title: 'CÔ BÉ DỖI HỜN', artist: 'Ruby Dong', durationMs: 285000 },
+    { id: 'LHV_MFrQlZ8', title: 'Anh Lại Một Mình', artist: 'KEYO', durationMs: 254000 }
+  ];
+  const merged = mergeUnifiedSearchResults('em ghét cô đơn', general, songs, 10);
+  assert.equal(merged[0].id, '6L5tvk_WLCQ');
+  assert.equal(merged[1].id, '2AghE6D1DKU');
+});
+
+test('Live YouTube Music search finds both studio Songs AND Video-only uploads (em ghét cô đơn) and resolves audio', { skip: Boolean(process.env.CI) }, async () => {
   const ytm = new YouTubeMusicClient();
   const tracks = await ytm.searchSongs('Sơn Tùng M-TP Chúng Ta Của Hiện Tại', 5);
   assert.ok(tracks.length > 0, 'Expected at least 1 YTM search hit');
@@ -863,4 +878,8 @@ test('Live YouTube Music search and audio stream resolution succeed', { skip: Bo
   const stream = await ytm.resolveAudioStream(tracks[0].id, 256);
   assert.ok(stream && stream.url && stream.url.startsWith('https://'), 'Expected playable HTTPS audio stream');
   assert.match(stream.mimeType, /^audio\//i);
+
+  const vidOnly = await ytm.searchSongs('em ghét cô đơn', 5);
+  assert.ok(vidOnly.length > 0, 'Expected hits for em ghét cô đơn');
+  assert.match(vidOnly[0].title, /em ghét cô đơn|em ghet co don/i, `Expected EM GHÉT CÔ ĐƠN at #1, got ${vidOnly[0].title}`);
 });

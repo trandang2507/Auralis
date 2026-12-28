@@ -251,6 +251,27 @@ class AuralisUnitTests {
     }
 
     @Test
+    fun mergeUnifiedSearchResults_surfacesVideoOnlyReleasesAheadOfUnrelatedSongs() {
+        val general = listOf(
+            Track(id = "6L5tvk_WLCQ", title = "EM GHÉT CÔ ĐƠN (DangrangtoVEVO)", artist = "DRT-vevo", durationMs = 205_000L),
+            Track(id = "2AghE6D1DKU", title = "em ghet co don (raw) - dangrangto", artist = "Fan a Trần Lả Lướt", durationMs = 0L)
+        )
+        val songs = listOf(
+            Track(id = "DMUdr8Druqw", title = "CÔ BÉ DỖI HỜN", artist = "Ruby Dong", durationMs = 285_000L),
+            Track(id = "LHV_MFrQlZ8", title = "Anh Lại Một Mình", artist = "KEYO", durationMs = 254_000L)
+        )
+        val merged = YouTubeMusicClient.mergeUnifiedSearchResults(
+            query = "em ghét cô đơn",
+            generalTracks = general,
+            songTracks = songs,
+            topResultId = "6L5tvk_WLCQ",
+            limit = 10
+        )
+        assertEquals("6L5tvk_WLCQ", merged[0].id)
+        assertEquals("2AghE6D1DKU", merged[1].id)
+    }
+
+    @Test
     fun musicImporter_detectsPlatformsAndExtractsPlaylistIds() {
         assertEquals("Spotify", MusicImporter.detectPlatformLabel("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"))
         assertEquals("Apple Music", MusicImporter.detectPlatformLabel("https://music.apple.com/vn/playlist/hits/pl.1234"))
