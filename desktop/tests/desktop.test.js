@@ -39,7 +39,9 @@ const {
   StreamProxyServer,
   BOUNDED_CHUNK_BYTES,
   parseHttpRange,
-  parseTotalFromContentRange
+  parseTotalFromContentRange,
+  extractYouTubeThumbVideoId,
+  buildYouTubeHdThumbCandidates
 } = require('../services/streamProxy');
 const { AuralisConnectServer } = require('../services/connectServer');
 const {
@@ -1056,4 +1058,22 @@ test('pickBestDesktopVideoFormat unlocks sharp 2K QHD VP9 (1440p & ultrawide 256
   // When only 1080p exists, must pick highest bitrate (itag 137 @ 3.2 Mbps over itag 248 @ 1.5 Mbps)
   const fhdOnly = formatsWide.filter((f) => f.width <= 1920);
   assert.equal(pickBestDesktopVideoFormat(fhdOnly).itag, 137);
+});
+
+test('StreamProxy upgrades blurry YouTube hqdefault?sqp thumbnails to 1280x720 maxresdefault HD with safe fallback', () => {
+  const blurryHq = 'https://i.ytimg.com/vi/6L5tvk_WLCQ/hqdefault.jpg?sqp=-oaymwEWCJADEOEBIAQqCggAEOADGC0guwJIWg&rs=AMzJL3k5lG4PN2HSdWvQw08yhgJd34XpKg';
+  assert.equal(extractYouTubeThumbVideoId(blurryHq), '6L5tvk_WLCQ');
+  const cands = buildYouTubeHdThumbCandidates(blurryHq);
+  assert.deepEqual(cands, [
+    'https://i.ytimg.com/vi/6L5tvk_WLCQ/maxresdefault.jpg',
+    'https://i.ytimg.com/vi/6L5tvk_WLCQ/sddefault.jpg',
+    blurryHq
+  ]);
+  // Already maxresdefault or googleusercontent stays untouched
+  assert.deepEqual(
+    buildYouTubeHdThumbCandidates('https://i.ytimg.com/vi/6L5tvk_WLCQ/maxresdefault.jpg'),
+    ['https://i.ytimg.com/vi/6L5tvk_WLCQ/maxresdefault.jpg']
+  );
+  const gUrl = 'https://lh3.googleusercontent.com/abc=w1200-h1200-l90-rj';
+  assert.deepEqual(buildYouTubeHdThumbCandidates(gUrl), [gUrl]);
 });

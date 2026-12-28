@@ -19,8 +19,8 @@ function isLikelyStaticStillVideo(desc, contentLength, durationSec) {
   if (/tunestotube\.com|uploaded\s+in\s+hd\s*@/i.test(String(desc || ''))) return true;
   const dur = Number(durationSec) || 0;
   const bytes = Number(contentLength) || 0;
-  // Real moving 480p-1080p MVs exceed ~200+ kbps (>25 KB/s); static single-image uploads compress to ~25-100 kbps (<20 KB/s)
-  if (dur >= 30 && bytes > 0 && bytes / dur < 20_000) return true;
+  // Real moving 720p-4K MVs exceed ~800+ kbps (>100 KB/s); static single-image uploads compress to ~25-180 kbps (<28 KB/s)
+  if (dur >= 30 && bytes > 0 && bytes / dur < 28_000) return true;
   return false;
 }
 

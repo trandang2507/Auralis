@@ -513,6 +513,15 @@
     return { left, top, width: cw, height: ch };
   }
 
+  function resolveDisplayArtUrl(rawUrl) {
+    if (!rawUrl) return '../assets/auralis.png';
+    if (cleanedArtCache.has(rawUrl)) return cleanedArtCache.get(rawUrl);
+    if (isYouTubeThumbUrl(rawUrl) && state.proxyBaseUrl) {
+      return `${state.proxyBaseUrl}/stream/art?url=${encodeURIComponent(rawUrl)}`;
+    }
+    return rawUrl;
+  }
+
   function applyTrackArtworkUrls(artUrl) {
     $('#dockArt').src = artUrl;
     $('#stageArtImg').src = artUrl;
@@ -525,6 +534,7 @@
 
   function extractDominantRgb(artworkUrl, trackId = null) {
     if (!artworkUrl || !state.proxyBaseUrl) return;
+    const proxiedArtUrl = `${state.proxyBaseUrl}/stream/art?url=${encodeURIComponent(artworkUrl)}`;
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
@@ -553,7 +563,10 @@
               outC.width = crop.width;
               outC.height = crop.height;
               const outCtx = outC.getContext('2d');
+              outCtx.imageSmoothingEnabled = true;
+              outCtx.imageSmoothingQuality = 'high';
               outCtx.drawImage(img, crop.left, crop.top, crop.width, crop.height, 0, 0, crop.width, crop.height);
+              // Lossless PNG preserves razor-sharp detail on cropped 1280x720 maxresdefault covers
               outC.toBlob(
                 (blob) => {
                   if (!blob) return;
@@ -562,16 +575,21 @@
                     const firstKey = cleanedArtCache.keys().next().value;
                     const oldUrl = cleanedArtCache.get(firstKey);
                     cleanedArtCache.delete(firstKey);
-                    if (oldUrl) URL.revokeObjectURL(oldUrl);
+                    if (oldUrl && oldUrl.startsWith('blob:')) URL.revokeObjectURL(oldUrl);
                   }
                   cleanedArtCache.set(artworkUrl, cleanUrl);
                   if (!trackId || engine?.currentTrack?.id === trackId) {
                     applyTrackArtworkUrls(cleanUrl);
                   }
                 },
-                'image/jpeg',
-                0.93
+                'image/png'
               );
+            } else if (iw >= 640) {
+              // Full-bleed HD maxresdefault/sddefault thumbnail upgraded via /stream/art -> apply crisp HD image
+              cleanedArtCache.set(artworkUrl, proxiedArtUrl);
+              if (!trackId || engine?.currentTrack?.id === trackId) {
+                applyTrackArtworkUrls(proxiedArtUrl);
+              }
             }
           }
         }
@@ -615,7 +633,7 @@
         // ignore pigment extraction errors
       }
     };
-    img.src = `${state.proxyBaseUrl}/stream/art?url=${encodeURIComponent(artworkUrl)}`;
+    img.src = proxiedArtUrl;
   }
 
   /* ---- Motion Video (Apple Motion HLS + Audio-Synced Official YouTube MV) Helper ---- */
@@ -1087,7 +1105,7 @@
     if (!track) return;
     const { preservePositionMs = null, skipSave = false, skipHistory = false } = opts;
     const rawArt = track.artworkUrl || '../assets/auralis.png';
-    const art = cleanedArtCache.get(rawArt) || rawArt;
+    const art = resolveDisplayArtUrl(rawArt);
     applyTrackArtworkUrls(art);
     $('#dockTitle').textContent = track.title;
     $('#dockArtist').textContent = track.artist;
@@ -3808,7 +3826,7 @@
       playTrackWithSmartRadio(state.heroTracks[state.heroIdx]);
     } else if (activeTrack) {
       const rawArt = activeTrack.artworkUrl || '../assets/auralis.png';
-      const art = cleanedArtCache.get(rawArt) || rawArt;
+      const art = resolveDisplayArtUrl(rawArt);
       if (!$('#cinemaCardPoster').getAttribute('src') || $('#cinemaTitle').textContent === 'Chưa phát bài hát') {
         $('#cinemaBgPoster').src = art;
         $('#cinemaBgDrift').src = art;

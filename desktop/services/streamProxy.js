@@ -36,6 +36,23 @@ function parseTotalFromContentRange(headerVal) {
   return Number.isFinite(total) && total > 0 ? total : null;
 }
 
+function extractYouTubeThumbVideoId(url) {
+  if (!url || typeof url !== 'string') return null;
+  const m = url.match(/^https?:\/\/(?:i\d?\.ytimg\.com|img\.youtube\.com)\/vi(?:_webp)?\/([A-Za-z0-9_-]{11})\//i);
+  return m ? m[1] : null;
+}
+
+function buildYouTubeHdThumbCandidates(targetUrl) {
+  const vid = extractYouTubeThumbVideoId(targetUrl);
+  if (!vid) return [targetUrl];
+  if (/\/maxresdefault\.(?:jpg|webp)/i.test(targetUrl)) return [targetUrl];
+  return [
+    `https://i.ytimg.com/vi/${vid}/maxresdefault.jpg`,
+    `https://i.ytimg.com/vi/${vid}/sddefault.jpg`,
+    targetUrl
+  ];
+}
+
 /**
  * Localhost HTTP proxy that:
  *  - Translates Chromium's open-ended (`Range: bytes=0-`) or no-Range requests into seamless
@@ -49,6 +66,7 @@ class StreamProxyServer {
     this.ytmClient = ytmClient;
     this.server = null;
     this.port = 0;
+    this.ytThumbUpgradeCache = new Map();
   }
 
   async start() {
@@ -195,19 +213,46 @@ class StreamProxyServer {
         res.end();
         return;
       }
-      const resp = await fetch(target, { headers: { 'User-Agent': 'Mozilla/5.0' } });
-      if (!resp.ok) {
-        res.writeHead(resp.status);
+      const ytVid = extractYouTubeThumbVideoId(target);
+      const cachedUpgrade = ytVid ? this.ytThumbUpgradeCache.get(ytVid) : null;
+      const candidates = cachedUpgrade
+        ? [cachedUpgrade, target]
+        : buildYouTubeHdThumbCandidates(target);
+
+      let bestBuf = null;
+      let bestType = 'image/jpeg';
+      let lastStatus = 404;
+
+      for (let i = 0; i < candidates.length; i++) {
+        const candUrl = candidates[i];
+        const isLast = i === candidates.length - 1;
+        const resp = await fetch(candUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }).catch(() => null);
+        if (!resp) continue;
+        lastStatus = resp.status;
+        if (!resp.ok) continue;
+        const buf = Buffer.from(await resp.arrayBuffer());
+        // Skip YouTube's tiny ~1KB 120x90 grey missing-thumbnail placeholder on maxres/sd probes
+        if (!isLast && buf.length < 4096) continue;
+        bestBuf = buf;
+        bestType = resp.headers.get('content-type') || 'image/jpeg';
+        if (ytVid && !cachedUpgrade) {
+          if (this.ytThumbUpgradeCache.size > 256) this.ytThumbUpgradeCache.clear();
+          this.ytThumbUpgradeCache.set(ytVid, candUrl);
+        }
+        break;
+      }
+
+      if (!bestBuf) {
+        res.writeHead(lastStatus);
         res.end();
         return;
       }
-      const buf = Buffer.from(await resp.arrayBuffer());
       res.writeHead(200, {
-        'Content-Type': resp.headers.get('content-type') || 'image/jpeg',
+        'Content-Type': bestType,
         'Cache-Control': 'public, max-age=86400',
-        'Content-Length': buf.length
+        'Content-Length': bestBuf.length
       });
-      res.end(buf);
+      res.end(bestBuf);
       return;
     }
 
@@ -466,4 +511,11 @@ class StreamProxyServer {
   }
 }
 
-module.exports = { StreamProxyServer, BOUNDED_CHUNK_BYTES, parseHttpRange, parseTotalFromContentRange };
+module.exports = {
+  StreamProxyServer,
+  BOUNDED_CHUNK_BYTES,
+  parseHttpRange,
+  parseTotalFromContentRange,
+  extractYouTubeThumbVideoId,
+  buildYouTubeHdThumbCandidates
+};
