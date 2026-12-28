@@ -73,9 +73,11 @@ fun SquigglySeekBar(
     squigglyEnabled: Boolean,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit,
+    tintOverride: Color? = null,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalAuralisColors.current
+    val baseTint = tintOverride ?: ext.playerOnSurface
     val haptics = LocalAuralisHaptics.current
     val density = LocalDensity.current
 
@@ -208,7 +210,7 @@ fun SquigglySeekBar(
                 val top = cy - trackH / 2f
 
                 drawRoundRect(
-                    color = ext.playerOnSurface.copy(alpha = 0.20f + 0.08f * scrubLift),
+                    color = baseTint.copy(alpha = 0.20f + 0.08f * scrubLift),
                     topLeft = Offset(startX, top),
                     size = Size(totalW, trackH),
                     cornerRadius = radius
@@ -216,7 +218,7 @@ fun SquigglySeekBar(
                 val fillW = (activeEndX - startX).coerceAtLeast(0f)
                 if (fillW > 0.5f) {
                     drawRoundRect(
-                        color = ext.playerOnSurface.copy(alpha = 0.94f),
+                        color = baseTint.copy(alpha = 0.94f),
                         topLeft = Offset(startX, top),
                         size = Size(fillW.coerceAtLeast(trackH), trackH),
                         cornerRadius = radius
@@ -229,7 +231,7 @@ fun SquigglySeekBar(
                 // Unplayed smooth hairline ahead of playhead
                 if (activeEndX < endX - 3.dp.toPx()) {
                     drawLine(
-                        color = ext.playerOnSurface.copy(alpha = 0.22f),
+                        color = baseTint.copy(alpha = 0.22f),
                         start = Offset((activeEndX + 3.dp.toPx()).coerceAtMost(endX), cy),
                         end = Offset(endX, cy),
                         strokeWidth = trackStrokePx,
@@ -247,7 +249,7 @@ fun SquigglySeekBar(
                 val maxBarH = (16.5.dp.toPx() + 2.5.dp.toPx() * scrubLift)
 
                 if (barCount >= 1) {
-                    val activeColor = ext.playerOnSurface.copy(alpha = 0.94f)
+                    val activeColor = baseTint.copy(alpha = 0.94f)
                     for (i in 0 until barCount) {
                         val bx = startX + i * pitch
                         val norm = if (barCount > 1) i.toFloat() / (barCount - 1).toFloat() else 0f
@@ -268,7 +270,7 @@ fun SquigglySeekBar(
                     }
                 } else if (activeEndX > startX + 1f) {
                     drawLine(
-                        color = ext.playerOnSurface.copy(alpha = 0.94f),
+                        color = baseTint.copy(alpha = 0.94f),
                         start = Offset(startX, cy),
                         end = Offset(activeEndX, cy),
                         strokeWidth = trackStrokePx,
@@ -279,7 +281,7 @@ fun SquigglySeekBar(
                 // Crisp circular playhead thumb (swells softly while scrubbing)
                 val thumbR = 5.2.dp.toPx() + 1.8.dp.toPx() * scrubLift
                 drawCircle(
-                    color = ext.playerOnSurface,
+                    color = baseTint,
                     radius = thumbR,
                     center = Offset(activeEndX, cy)
                 )

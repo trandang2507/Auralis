@@ -51,6 +51,43 @@ internal data class KenBurnsTransform(
     val panFraction: Float
 )
 
+internal data class VideoScaleTransform(
+    val scaleX: Float,
+    val scaleY: Float
+)
+
+/**
+ * Pure aspect-preserving video scale transform for TextureView.
+ * Smoothly interpolates landscape videos (e.g. 16:9 Official MVs) between full-bleed centerCrop
+ * (cinemaFitFraction = 0f) and full-width un-cropped 16:9 cinema letterbox (cinemaFitFraction = 1f)
+ * while maintaining exact video aspect ratio at every intermediate frame (zero stretching!).
+ */
+internal fun computeCinemaVideoScale(
+    viewW: Float,
+    viewH: Float,
+    videoW: Int,
+    videoH: Int,
+    cinemaFitFraction: Float
+): VideoScaleTransform {
+    if (viewW <= 0f || viewH <= 0f || videoW <= 0 || videoH <= 0) {
+        return VideoScaleTransform(1f, 1f)
+    }
+    val videoRatio = videoW.toFloat() / videoH.toFloat()
+    val viewRatio = viewW / viewH
+    val fit = cinemaFitFraction.coerceIn(0f, 1f)
+    return if (videoRatio > viewRatio) {
+        if (videoRatio > 1.15f && fit > 0.0001f) {
+            val cropScaleX = videoRatio / viewRatio
+            val k = cropScaleX + (1f - cropScaleX) * fit
+            VideoScaleTransform(scaleX = k, scaleY = k * (viewRatio / videoRatio))
+        } else {
+            VideoScaleTransform(scaleX = videoRatio / viewRatio, scaleY = 1f)
+        }
+    } else {
+        VideoScaleTransform(scaleX = 1f, scaleY = viewRatio / videoRatio)
+    }
+}
+
 /**
  * C1-continuous Ken Burns transform anchored at neutral (scale = 1.0, pan = 0.0) when phase = 0
  * OR weight = 0. Prevents single-frame scale/position jumps when swipes start or settle.
@@ -87,6 +124,7 @@ fun AnimatedCoverBanner(
     enabled: Boolean,
     enableKenBurns: Boolean = true,
     crossfadeMs: Int = 0,
+    cinemaFitFraction: Float = 0f,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -146,6 +184,7 @@ fun AnimatedCoverBanner(
 
     Box(modifier = modifier.fillMaxSize().clipToBounds()) {
         // Layer 0: Always-ready crisp 1200px HD artwork (0ms instant paint, zero black frame, zero recomposition!)
+        // When landscape cinema letterbox is active and the MV has rendered, fade static cover into OLED black bars.
         HighResBannerImage(
             artworkUrl = artworkUrl,
             contentDescription = contentDescription,
@@ -160,6 +199,9 @@ fun AnimatedCoverBanner(
                     scaleX = transform.scale
                     scaleY = transform.scale
                     translationX = size.width * transform.panFraction
+                    if (cinemaFitFraction > 0.01f) {
+                        alpha = (1f - videoAlphaState.value * cinemaFitFraction).coerceIn(0f, 1f)
+                    }
                 }
         )
 
@@ -226,7 +268,9 @@ fun AnimatedCoverBanner(
                         if (videoSize.width > 0 && videoSize.height > 0) {
                             videoW = videoSize.width
                             videoH = videoSize.height
-                            textureViewRef?.let { tv -> applyCenterCropMatrix(tv, videoW, videoH) }
+                            textureViewRef?.let { tv ->
+                                applyVideoTransformMatrix(tv, videoW, videoH, cinemaFitFraction)
+                            }
                         }
                     }
 
@@ -261,6 +305,14 @@ fun AnimatedCoverBanner(
                 }
             }
 
+            // Re-apply smooth aspect-preserving transform whenever cinemaFitFraction morphs
+            LaunchedEffect(textureViewRef, videoW, videoH, cinemaFitFraction) {
+                val tv = textureViewRef ?: return@LaunchedEffect
+                if (videoW > 0 && videoH > 0) {
+                    applyVideoTransformMatrix(tv, videoW, videoH, cinemaFitFraction)
+                }
+            }
+
             AndroidView(
                 factory = { ctx ->
                     TextureView(ctx).apply {
@@ -268,7 +320,7 @@ fun AnimatedCoverBanner(
                         textureViewRef = this
                         addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
                             if (videoW > 0 && videoH > 0) {
-                                applyCenterCropMatrix(this, videoW, videoH)
+                                applyVideoTransformMatrix(this, videoW, videoH, cinemaFitFraction)
                             }
                         }
                         videoPlayer.setVideoTextureView(this)
@@ -277,7 +329,7 @@ fun AnimatedCoverBanner(
                 update = { tv ->
                     textureViewRef = tv
                     if (videoW > 0 && videoH > 0) {
-                        applyCenterCropMatrix(tv, videoW, videoH)
+                        applyVideoTransformMatrix(tv, videoW, videoH, cinemaFitFraction)
                     }
                 },
                 modifier = Modifier
@@ -288,24 +340,25 @@ fun AnimatedCoverBanner(
     }
 }
 
-private fun applyCenterCropMatrix(tv: TextureView, videoW: Int, videoH: Int) {
+private fun applyVideoTransformMatrix(
+    tv: TextureView,
+    videoW: Int,
+    videoH: Int,
+    cinemaFitFraction: Float
+) {
     val viewW = tv.width.toFloat()
     val viewH = tv.height.toFloat()
     if (viewW <= 0f || viewH <= 0f || videoW <= 0 || videoH <= 0) return
 
-    val videoRatio = videoW.toFloat() / videoH.toFloat()
-    val viewRatio = viewW / viewH
-    val scaleX: Float
-    val scaleY: Float
-    if (videoRatio > viewRatio) {
-        scaleX = videoRatio / viewRatio
-        scaleY = 1f
-    } else {
-        scaleX = 1f
-        scaleY = viewRatio / videoRatio
-    }
+    val transform = computeCinemaVideoScale(
+        viewW = viewW,
+        viewH = viewH,
+        videoW = videoW,
+        videoH = videoH,
+        cinemaFitFraction = cinemaFitFraction
+    )
     val matrix = Matrix().apply {
-        setScale(scaleX, scaleY, viewW / 2f, viewH / 2f)
+        setScale(transform.scaleX, transform.scaleY, viewW / 2f, viewH / 2f)
     }
     tv.setTransform(matrix)
 }

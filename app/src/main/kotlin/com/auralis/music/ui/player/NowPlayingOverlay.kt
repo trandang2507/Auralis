@@ -41,6 +41,7 @@ import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -90,6 +91,7 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Favorite
@@ -140,6 +142,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -841,6 +844,33 @@ fun FullNowPlayingScreen(
         val tEase = FastOutSlowInEasing.transform(t)
         val qEase = FastOutSlowInEasing.transform(q)
 
+        val isGlassMvMode = lyricStyle == LyricStyle.GLASS_MV_CARD
+        val glassMvModeWeight by animateFloatAsState(
+            targetValue = if (isGlassMvMode) 1f else 0f,
+            animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+            label = "glassMvModeWeight"
+        )
+        val cinemaFactor = (tEase * glassMvModeWeight).coerceIn(0f, 1f)
+        var cinemaChromeHidden by remember { mutableStateOf(false) }
+        LaunchedEffect(isGlassMvMode, t < 0.35f, q > 0.1f) {
+            if (!isGlassMvMode || t < 0.35f || q > 0.1f) {
+                cinemaChromeHidden = false
+            }
+        }
+        val chromeAlpha by animateFloatAsState(
+            targetValue = if (isGlassMvMode && t > 0.65f && cinemaChromeHidden) 0f else 1f,
+            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+            label = "cinemaChromeAlpha"
+        )
+
+        // Ensure crisp contrast on OLED black Cinema MV stage even when app is in Light Mode
+        val controlsTint = lerpColor(ext.playerOnSurface, Color.White, cinemaFactor)
+        val controlsSubtleTint = lerpColor(ext.playerOnSurfaceSubtle, Color.White.copy(alpha = 0.72f), cinemaFactor)
+        val effectivePillFill = lerpColor(pillFill, Color.White.copy(alpha = 0.16f), cinemaFactor)
+        val effectivePillActiveFill = lerpColor(pillActiveFill, Color.White.copy(alpha = 0.30f), cinemaFactor)
+        val effectivePeekCardBg = lerpColor(peekCardBg, Color(0xFF141418).copy(alpha = 0.78f), cinemaFactor)
+        val effectivePeekCardBorder = lerpColor(peekCardBorder, Color.White.copy(alpha = 0.14f), cinemaFactor)
+
         // Exact responsive anchor geometry (zero jump, works across all screen aspect ratios)
         val peekCardH = 62.dp
         val controlsBlockH = 148.dp
@@ -849,19 +879,29 @@ fun FullNowPlayingScreen(
         val miniHeaderTop = statusBarTop + 32.dp
         val artH0 = (controlsTop - 4.dp).coerceIn(screenH * 0.50f, screenH * 0.62f)
 
-        // 1) Shared Morphing Album Cover geometry (Full-Bleed -> Mid-drag Rounded Square -> 56dp Mini Header!)
-        val artW = lerp(screenW, 56.dp, tEase)
-        val artH = lerp(artH0, 56.dp, tEase)
-        val artX = lerp(0.dp, 22.dp, tEase)
-        val artY = lerp(0.dp, miniHeaderTop, tEase)
-        val artCorner = lerp(0.dp, 12.dp, tEase)
-        val artEdgeSolid = (t / 0.42f).coerceIn(0f, 1f)
+        // 1) Shared Morphing Album Cover / Cinema MV geometry:
+        //    Normal modes: Full-Bleed -> 56dp Mini Header.
+        //    GLASS_MV_CARD mode: Full-Bleed Cover -> Full-Screen OLED 16:9 Cinema MV (same ExoPlayer, zero restart!).
+        val targetArtW = lerp(56.dp, screenW, glassMvModeWeight)
+        val targetArtH = lerp(56.dp, screenH, glassMvModeWeight)
+        val targetArtX = lerp(22.dp, 0.dp, glassMvModeWeight)
+        val targetArtY = lerp(miniHeaderTop, 0.dp, glassMvModeWeight)
+        val targetArtCorner = lerp(12.dp, 0.dp, glassMvModeWeight)
 
-        // 2) Shared Title + Artist geometry (glides across shrinking cover into top-left beside 56dp thumb!)
+        val artW = lerp(screenW, targetArtW, tEase)
+        val artH = lerp(artH0, targetArtH, tEase)
+        val artX = lerp(0.dp, targetArtX, tEase)
+        val artY = lerp(0.dp, targetArtY, tEase)
+        val artCorner = lerp(0.dp, targetArtCorner, tEase)
+        val artEdgeSolid = ((t / 0.42f).coerceIn(0f, 1f)).coerceAtLeast(cinemaFactor)
+
+        // 2) Shared Title + Artist geometry (glides across shrinking cover into top-left beside 56dp thumb;
+        //    fades cleanly out in GLASS_MV_CARD because the floating glass card carries the cover/title header!)
         val titleX = lerp(24.dp, 92.dp, tEase)
         val titleY = lerp(titleTop0, miniHeaderTop + 4.dp, tEase)
         val titleRightPad = lerp(112.dp, 24.dp, tEase)
         val titleScale = lerpFloat(1.0f, 0.79f, tEase)
+        val titleVisibilityAlpha = (1f - cinemaFactor * 1.45f).coerceIn(0f, 1f)
         val badgeAlpha = (1f - t * 2.4f).coerceIn(0f, 1f)
 
         // 3) Shared ♡ and ^ Glass Buttons (orbit smoothly from horizontal [♡][^] into vertical right-side stack!)
@@ -902,12 +942,20 @@ fun FullNowPlayingScreen(
                     onDragStopped = { velY -> settleVerticalGesture(velY) }
                 )
         ) {
-            // LAYER 0: Rich Saturated Velvet OLED Ambient Blur Backdrop
+            // LAYER 0: Rich Saturated Velvet OLED Ambient Blur Backdrop (+ pure OLED black scrim in Cinema MV mode)
             AuralisAmbientBlurBackdrop(
                 visuals = visuals,
                 blurStyle = blurStyle,
                 isPlaying = state.isPlaying
             )
+            if (cinemaFactor > 0.005f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = cinemaFactor }
+                        .background(Color.Black)
+                )
+            }
 
             // LAYER 1..6: Primary Cover <-> Lyrics Shared-Element Morph Canvas (recedes gracefully when Queue rises)
             if (primaryLayerAlpha > 0.005f || nestedDragOriginStage == 1) {
@@ -920,7 +968,7 @@ fun FullNowPlayingScreen(
                         alpha = primaryLayerAlpha
                     }
             ) {
-                // LAYER 1: SINGLE SHARED MORPHING 1200px HD ALBUM COVER
+                // LAYER 1: SINGLE SHARED MORPHING 1200px HD ALBUM COVER / FULL-SCREEN CINEMA MV
                 Box(
                     modifier = Modifier
                         .offset {
@@ -931,17 +979,21 @@ fun FullNowPlayingScreen(
                         }
                         .size(width = artW, height = artH)
                         .graphicsLayer {
-                            shadowElevation = tEase * with(density) { 16.dp.toPx() }
+                            shadowElevation = tEase * (1f - glassMvModeWeight) * with(density) { 16.dp.toPx() }
                             shape = RoundedCornerShape(artCorner)
                             clip = true
                         }
                         .onGloballyPositioned { coverTopLeftInRoot = it.boundsInRoot().topLeft }
-                        .pointerInput(track.id, isFavorite) {
+                        .pointerInput(track.id, isFavorite, isGlassMvMode) {
                             detectTapGestures(
                                 onTap = {
                                     if (stage.value > 0.65f) {
                                         haptics.trigger(HapticCue.TAP)
-                                        animateToStage(0f)
+                                        if (isGlassMvMode) {
+                                            cinemaChromeHidden = !cinemaChromeHidden
+                                        } else {
+                                            animateToStage(0f)
+                                        }
                                     }
                                 },
                                 onDoubleTap = { localPos ->
@@ -1035,9 +1087,10 @@ fun FullNowPlayingScreen(
                             animatedBanner = if (animatedBanner?.trackId == artTrackId) animatedBanner else null,
                             isPlaying = state.isPlaying,
                             playbackPositionMs = displayPosMs,
-                            isVisible = t < 0.72f && q < 0.12f,
+                            isVisible = (t < 0.72f || isGlassMvMode) && q < 0.12f,
                             enabled = animatedBannerEnabled,
                             crossfadeMs = 0,
+                            cinemaFitFraction = cinemaFactor,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -1059,96 +1112,126 @@ fun FullNowPlayingScreen(
                     }
                 }
 
-                // LAYER 2: RISING EXPANDABLE LYRICS STAGE (physically blooms upward from the bottom Lyrics Peek Card!)
-                Box(
-                    modifier = Modifier
-                        .offset {
-                            IntOffset(
-                                with(density) { lyricsBoxSidePad.roundToPx() },
-                                with(density) { lyricsBoxTop.roundToPx() }
+                // LAYER 2: RISING EXPANDABLE LYRICS STAGE (standard full stage OR draggable Liquid-Glass MV Card!)
+                if (!isGlassMvMode || lyricsPeekLabelAlpha > 0.01f) {
+                    Box(
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    with(density) { lyricsBoxSidePad.roundToPx() },
+                                    with(density) { lyricsBoxTop.roundToPx() }
+                                )
+                            }
+                            .width((screenW - lyricsBoxSidePad * 2).coerceAtLeast(100.dp))
+                            .height(lyricsBoxH)
+                            .clip(RoundedCornerShape(topStart = lyricsBoxCorner, topEnd = lyricsBoxCorner))
+                            .background(peekCardBg.copy(alpha = peekCardBg.alpha * (1f - t * 0.96f).coerceIn(0f, 1f)))
+                            .border(
+                                width = if (t < 0.65f) 0.75.dp else 0.dp,
+                                color = peekCardBorder.copy(alpha = peekCardBorder.alpha * (1f - t * 1.5f).coerceIn(0f, 1f)),
+                                shape = RoundedCornerShape(topStart = lyricsBoxCorner, topEnd = lyricsBoxCorner)
                             )
+                    ) {
+                        // Expanded full live synced lyrics canvas (standard modes)
+                        if (!isGlassMvMode && (lyricsFullAlpha > 0.01f || nestedDragOriginStage == 1)) {
+                            CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
+                                SyncedLyricsStage(
+                                    lyrics = lyrics,
+                                    lyricStyle = lyricStyle,
+                                    lyricScale = lyricScale,
+                                    lyricOffsetMs = lyricOffsetMs,
+                                    lyricDistanceBlur = lyricDistanceBlur,
+                                    lyricGlow = lyricGlow,
+                                    glowColor = visuals.primaryGlow,
+                                    isLoading = isLoadingLyrics,
+                                    positionMs = displayPosMs,
+                                    listState = lyricsListState,
+                                    plainScrollState = plainLyricsScrollState,
+                                    userScrollEnabled = true,
+                                    onSeekTo = { targetMs ->
+                                        haptics.trigger(HapticCue.TICK)
+                                        onSeekTo(targetMs)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(end = 44.dp)
+                                        .graphicsLayer {
+                                            alpha = lyricsFullAlpha
+                                            val sc = lerpFloat(0.94f, 1.0f, tEase)
+                                            scaleX = sc
+                                            scaleY = sc
+                                        }
+                                )
+                            }
                         }
-                        .width((screenW - lyricsBoxSidePad * 2).coerceAtLeast(100.dp))
-                        .height(lyricsBoxH)
-                        .clip(RoundedCornerShape(topStart = lyricsBoxCorner, topEnd = lyricsBoxCorner))
-                        .background(peekCardBg.copy(alpha = peekCardBg.alpha * (1f - t * 0.96f).coerceIn(0f, 1f)))
-                        .border(
-                            width = if (t < 0.65f) 0.75.dp else 0.dp,
-                            color = peekCardBorder.copy(alpha = peekCardBorder.alpha * (1f - t * 1.5f).coerceIn(0f, 1f)),
-                            shape = RoundedCornerShape(topStart = lyricsBoxCorner, topEnd = lyricsBoxCorner)
-                        )
-                ) {
-                    // Expanded full live synced lyrics canvas (rises smoothly right behind the pinned seekbar & controls during mid-drag!)
-                    if (lyricsFullAlpha > 0.01f || nestedDragOriginStage == 1) {
-                        CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
-                            SyncedLyricsStage(
-                                lyrics = lyrics,
-                                lyricStyle = lyricStyle,
-                                lyricScale = lyricScale,
-                                lyricOffsetMs = lyricOffsetMs,
-                                lyricDistanceBlur = lyricDistanceBlur,
-                                lyricGlow = lyricGlow,
-                                glowColor = visuals.primaryGlow,
-                                isLoading = isLoadingLyrics,
-                                positionMs = displayPosMs,
-                                listState = lyricsListState,
-                                plainScrollState = plainLyricsScrollState,
-                                userScrollEnabled = true,
-                                onSeekTo = { targetMs ->
-                                    haptics.trigger(HapticCue.TICK)
-                                    onSeekTo(targetMs)
-                                },
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(end = 44.dp)
-                                    .graphicsLayer {
-                                        alpha = lyricsFullAlpha
-                                        val sc = lerpFloat(0.94f, 1.0f, tEase)
-                                        scaleX = sc
-                                        scaleY = sc
-                                    }
-                            )
-                        }
-                    }
 
-                    // Collapsed bottom Lyrics Peek Pill header (fades out cleanly as card expands into lyrics)
-                    if (lyricsPeekLabelAlpha > 0.01f) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(peekCardH)
-                                .graphicsLayer { alpha = lyricsPeekLabelAlpha }
-                                .clickable(enabled = t < 0.3f) {
-                                    haptics.trigger(HapticCue.TAP)
-                                    animateToStage(1f)
-                                }
-                                .padding(horizontal = 20.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = currentLyricPreview,
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontSize = 15.5.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                color = ext.playerOnSurface.copy(alpha = if (lyrics.hasSynced) 0.92f else 0.62f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Icon(
-                                imageVector = Icons.Rounded.Lyrics,
-                                contentDescription = "Xem lời",
-                                tint = ext.playerOnSurfaceSubtle.copy(alpha = 0.70f),
-                                modifier = Modifier.size(18.dp)
-                            )
+                        // Collapsed bottom Lyrics Peek Pill header (fades out cleanly as card expands into lyrics)
+                        if (lyricsPeekLabelAlpha > 0.01f) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(peekCardH)
+                                    .graphicsLayer { alpha = lyricsPeekLabelAlpha }
+                                    .clickable(enabled = t < 0.3f) {
+                                        haptics.trigger(HapticCue.TAP)
+                                        animateToStage(1f)
+                                    }
+                                    .padding(horizontal = 20.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = currentLyricPreview,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = ext.playerOnSurface.copy(alpha = if (lyrics.hasSynced) 0.92f else 0.62f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = Icons.Rounded.Lyrics,
+                                    contentDescription = "Xem lời",
+                                    tint = ext.playerOnSurfaceSubtle.copy(alpha = 0.70f),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
 
+                // LAYER 2B: FLOATING DRAGGABLE LIQUID-GLASS MV LYRICS CARD (LyricStyle.GLASS_MV_CARD)
+                if (isGlassMvMode && (lyricsFullAlpha > 0.01f || nestedDragOriginStage == 1)) {
+                    FloatingGlassMvLyricsCard(
+                        track = track,
+                        lyrics = lyrics,
+                        lyricScale = lyricScale,
+                        lyricOffsetMs = lyricOffsetMs,
+                        lyricDistanceBlur = lyricDistanceBlur,
+                        lyricGlow = lyricGlow,
+                        glowColor = visuals.primaryGlow,
+                        isLoadingLyrics = isLoadingLyrics,
+                        positionMs = displayPosMs,
+                        listState = lyricsListState,
+                        plainScrollState = plainLyricsScrollState,
+                        screenW = screenW,
+                        screenH = screenH,
+                        topBound = statusBarTop + 28.dp,
+                        bottomBound = if (cinemaChromeHidden) screenH - navBarBottom - 20.dp else controlsTop - 10.dp,
+                        appearAlpha = lyricsFullAlpha,
+                        appearScale = lerpFloat(0.92f, 1.0f, tEase),
+                        onSeekTo = { targetMs ->
+                            haptics.trigger(HapticCue.TICK)
+                            onSeekTo(targetMs)
+                        }
+                    )
+                }
+
                 // LAYER 3: SINGLE SHARED GLIDING TITLE + OPUS BADGE + ARTIST
+                if (titleVisibilityAlpha > 0.01f) {
                 Column(
                     modifier = Modifier
                         .offset {
@@ -1161,12 +1244,13 @@ fun FullNowPlayingScreen(
                         .graphicsLayer {
                             scaleX = titleScale
                             scaleY = titleScale
+                            alpha = titleVisibilityAlpha
                             transformOrigin = TransformOrigin(0f, 0.35f)
                         }
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                            enabled = t > 0.65f
+                            enabled = t > 0.65f && !isGlassMvMode
                         ) {
                             haptics.trigger(HapticCue.TAP)
                             animateToStage(0f)
@@ -1232,14 +1316,17 @@ fun FullNowPlayingScreen(
                         color = ext.playerOnSurfaceSubtle
                     )
                 }
+                }
 
                 // LAYER 4: SINGLE SHARED ORBITING ♡ AND ^ ACTION BUTTONS
+                if (chromeAlpha > 0.01f) {
                 FlagshipCircleActionButton(
                     icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     contentDescription = "Yêu thích",
-                    tint = if (isFavorite) ext.accentRose else ext.playerOnSurface.copy(alpha = 0.92f),
-                    containerColor = if (isFavorite) pillActiveFill else pillFill,
+                    tint = if (isFavorite) ext.accentRose else controlsTint.copy(alpha = 0.92f),
+                    containerColor = if (isFavorite) effectivePillActiveFill else effectivePillFill,
                     onClick = {
+                        if (chromeAlpha < 0.35f) return@FlagshipCircleActionButton
                         if (!isFavorite) {
                             haptics.trigger(HapticCue.LIKE)
                             likeBurstState.trigger()
@@ -1262,24 +1349,28 @@ fun FullNowPlayingScreen(
                             val combined = favScale * likeBurstState.buttonLandingScale.value
                             scaleX = combined
                             scaleY = combined
+                            alpha = chromeAlpha
                         }
                 )
 
                 FlagshipCircleActionButton(
                     icon = Icons.Rounded.KeyboardArrowUp,
                     contentDescription = "Tùy chọn",
-                    tint = ext.playerOnSurface.copy(alpha = 0.92f),
-                    containerColor = pillFill,
+                    tint = controlsTint.copy(alpha = 0.92f),
+                    containerColor = effectivePillFill,
                     onClick = {
+                        if (chromeAlpha < 0.35f) return@FlagshipCircleActionButton
                         haptics.trigger(HapticCue.TAP)
                         showQuickMenuSheet = true
                     },
-                    modifier = Modifier.offset {
-                        IntOffset(
-                            with(density) { chevronX.roundToPx() },
-                            with(density) { chevronY.roundToPx() }
-                        )
-                    }
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                with(density) { chevronX.roundToPx() },
+                                with(density) { chevronY.roundToPx() }
+                            )
+                        }
+                        .graphicsLayer { alpha = chromeAlpha }
                 )
 
                 // LAYER 5: ROCK-STEADY PINNED SEEKBAR + OVERSIZED ⏪ ⏸ ⏩ TRANSPORT CONTROLS
@@ -1288,6 +1379,7 @@ fun FullNowPlayingScreen(
                         .offset { IntOffset(0, with(density) { controlsTop.roundToPx() }) }
                         .fillMaxWidth()
                         .padding(horizontal = 24.dp)
+                        .graphicsLayer { alpha = chromeAlpha }
                 ) {
                     SquigglySeekBar(
                         value = displayPosMs.toFloat().coerceIn(0f, safeDuration.toFloat()),
@@ -1295,6 +1387,7 @@ fun FullNowPlayingScreen(
                         isPlaying = state.isPlaying,
                         squigglyEnabled = squigglySeekBar,
                         onValueChange = {
+                            if (chromeAlpha < 0.35f) return@SquigglySeekBar
                             isScrubbing = true
                             scrubPositionMs = it
                         },
@@ -1302,6 +1395,7 @@ fun FullNowPlayingScreen(
                             onSeekTo(scrubPositionMs.toLong())
                             isScrubbing = false
                         },
+                        tintOverride = controlsTint,
                         modifier = Modifier.fillMaxWidth()
                     )
 
@@ -1312,12 +1406,12 @@ fun FullNowPlayingScreen(
                         Text(
                             text = formatMillis(displayPosMs),
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
-                            color = ext.playerOnSurfaceSubtle
+                            color = controlsSubtleTint
                         )
                         Text(
                             text = formatMillis(state.durationMs),
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
-                            color = ext.playerOnSurfaceSubtle
+                            color = controlsSubtleTint
                         )
                     }
 
@@ -1326,7 +1420,7 @@ fun FullNowPlayingScreen(
                     FlagshipCenteredTransportRow(
                         isPlaying = state.isPlaying,
                         isBuffering = state.isBuffering,
-                        tint = ext.playerOnSurface,
+                        tint = controlsTint,
                         prevKickX = prevKickX.value,
                         nextKickX = nextKickX.value,
                         onPrevious = ::triggerSkipPrevious,
@@ -1336,7 +1430,7 @@ fun FullNowPlayingScreen(
                 }
 
                 // LAYER 6: BOTTOM "BÀI TIẾP THEO" PEEKING CARD (glides smoothly into bottom edge as Lyrics opens!)
-                val upNextPeekAlpha = ((t - 0.30f) / 0.55f).coerceIn(0f, 1f) * (1f - q * 2.5f).coerceIn(0f, 1f)
+                val upNextPeekAlpha = ((t - 0.30f) / 0.55f).coerceIn(0f, 1f) * (1f - q * 2.5f).coerceIn(0f, 1f) * chromeAlpha
                 if (upNextPeekAlpha > 0.01f) {
                     val peekSlideY = (1f - tEase) * with(density) { 64.dp.toPx() }
                     Box(
@@ -1350,10 +1444,10 @@ fun FullNowPlayingScreen(
                                 translationY = peekSlideY
                             }
                             .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                            .background(peekCardBg)
+                            .background(effectivePeekCardBg)
                             .border(
                                 width = 0.75.dp,
-                                color = peekCardBorder,
+                                color = effectivePeekCardBorder,
                                 shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
                             )
                             .clickable(enabled = upNextPeekAlpha > 0.4f) {
@@ -1378,7 +1472,7 @@ fun FullNowPlayingScreen(
                                     Text(
                                         text = "Bài tiếp theo",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = ext.playerOnSurfaceSubtle
+                                        color = controlsSubtleTint
                                     )
                                     Text(
                                         text = "${nextTrack.title} - ${nextTrack.displayArtist}",
@@ -1386,23 +1480,24 @@ fun FullNowPlayingScreen(
                                             fontSize = 14.5.sp,
                                             fontWeight = FontWeight.Bold
                                         ),
-                                        color = ext.playerOnSurface,
+                                        color = controlsTint,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             } else {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("Bài tiếp theo", style = MaterialTheme.typography.labelSmall, color = ext.playerOnSurfaceSubtle)
+                                    Text("Bài tiếp theo", style = MaterialTheme.typography.labelSmall, color = controlsSubtleTint)
                                     Text(
                                         text = "Xem hàng chờ phát (${state.queue.size} bài)",
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = ext.playerOnSurface
+                                        color = controlsTint
                                     )
                                 }
                             }
                         }
                     }
+                }
                 }
             }
             }
@@ -1546,7 +1641,7 @@ fun FullNowPlayingScreen(
                         .height(4.dp)
                         .clip(CircleShape)
                         .background(
-                            if (t < 0.4f) Color.White.copy(alpha = 0.58f)
+                            if (t < 0.4f || isGlassMvMode) Color.White.copy(alpha = 0.54f)
                             else ext.playerOnSurface.copy(alpha = 0.38f)
                         )
                 )
@@ -2174,6 +2269,245 @@ private fun PressScaleGlyphButton(
 
 private val LyricGlideEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
+/**
+ * Draggable Liquid-Glass Floating Lyrics Card overlaid over the full-screen Cinema MV stage
+ * (LyricStyle.GLASS_MV_CARD). Features frosted specular glass transparency, mini cover + title/artist
+ * header (double-tap header resets position), and our smooth 120fps multi-line synced scrolling lyrics.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FloatingGlassMvLyricsCard(
+    track: Track,
+    lyrics: LyricsResult,
+    lyricScale: Float,
+    lyricOffsetMs: Int,
+    lyricDistanceBlur: Boolean,
+    lyricGlow: Boolean,
+    glowColor: Color,
+    isLoadingLyrics: Boolean,
+    positionMs: Long,
+    listState: LazyListState,
+    plainScrollState: ScrollState,
+    screenW: Dp,
+    screenH: Dp,
+    topBound: Dp,
+    bottomBound: Dp,
+    appearAlpha: Float,
+    appearScale: Float,
+    onSeekTo: (Long) -> Unit
+) {
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val haptics = LocalAuralisHaptics.current
+
+    val cardW = (screenW * 0.72f).coerceIn(246.dp, 316.dp)
+    val cardH = 208.dp
+    val sideMarginPx = with(density) { 12.dp.toPx() }
+    val cardWPx = with(density) { cardW.toPx() }
+    val cardHPx = with(density) { cardH.toPx() }
+    val screenWPx = with(density) { screenW.toPx() }
+    val minXPx = sideMarginPx
+    val maxXPx = (screenWPx - cardWPx - sideMarginPx).coerceAtLeast(minXPx)
+    val minYPx = with(density) { topBound.toPx() }
+    val maxYPx = (with(density) { bottomBound.toPx() } - cardHPx).coerceAtLeast(minYPx)
+
+    // Default left-center framing directly over the 16:9 MV band
+    val defaultXPx = with(density) { 18.dp.toPx() }.coerceIn(minXPx, maxXPx)
+    val defaultYPx = (with(density) { screenH.toPx() } * 0.44f - cardHPx * 0.50f).coerceIn(minYPx, maxYPx)
+
+    val offsetX = remember { Animatable(defaultXPx) }
+    val offsetY = remember { Animatable(defaultYPx) }
+    var isDraggingCard by remember { mutableStateOf(false) }
+
+    // Keep card cleanly clamped whenever controls appear/disappear or bounds update
+    LaunchedEffect(minXPx, maxXPx, minYPx, maxYPx) {
+        if (!isDraggingCard) {
+            val cx = offsetX.value.coerceIn(minXPx, maxXPx)
+            val cy = offsetY.value.coerceIn(minYPx, maxYPx)
+            if (abs(cx - offsetX.value) > 1f) {
+                launch { offsetX.animateTo(cx, spring(dampingRatio = 0.88f, stiffness = 360f)) }
+            }
+            if (abs(cy - offsetY.value) > 1f) {
+                launch { offsetY.animateTo(cy, spring(dampingRatio = 0.88f, stiffness = 360f)) }
+            }
+        }
+    }
+
+    val dragLiftScale by animateFloatAsState(
+        targetValue = if (isDraggingCard) 1.03f else 1f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+        label = "glassCardDragLift"
+    )
+
+    val cardShape = RoundedCornerShape(22.dp)
+    val headerShadow = remember {
+        Shadow(
+            color = Color.Black.copy(alpha = 0.72f),
+            offset = Offset(0f, 1.5f),
+            blurRadius = 10f
+        )
+    }
+
+    val latestMinX by rememberUpdatedState(minXPx)
+    val latestMaxX by rememberUpdatedState(maxXPx)
+    val latestMinY by rememberUpdatedState(minYPx)
+    val latestMaxY by rememberUpdatedState(maxYPx)
+    val latestDefaultX by rememberUpdatedState(defaultXPx)
+    val latestDefaultY by rememberUpdatedState(defaultYPx)
+
+    Box(
+        modifier = Modifier
+            .offset { IntOffset(offsetX.value.roundToInt(), offsetY.value.roundToInt()) }
+            .size(width = cardW, height = cardH)
+            .graphicsLayer {
+                alpha = appearAlpha
+                val sc = appearScale * dragLiftScale
+                scaleX = sc
+                scaleY = sc
+                shadowElevation = with(density) { (if (isDraggingCard) 26.dp else 18.dp).toPx() }
+                shape = cardShape
+                clip = true
+                ambientShadowColor = Color.Black.copy(alpha = 0.65f)
+                spotShadowColor = Color.Black.copy(alpha = 0.72f)
+            }
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.25f),
+                        Color.White.copy(alpha = 0.11f),
+                        Color(0xFF0A0C12).copy(alpha = 0.26f)
+                    )
+                )
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.68f),
+                        Color.White.copy(alpha = 0.20f),
+                        Color.White.copy(alpha = 0.44f)
+                    )
+                ),
+                shape = cardShape
+            )
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Draggable glass header: mini cover + song title + artist + subtle grip (double-tap resets position)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                haptics.trigger(HapticCue.TAP)
+                                scope.launch {
+                                    launch { offsetX.animateTo(latestDefaultX, spring(dampingRatio = 0.86f, stiffness = 340f)) }
+                                    launch { offsetY.animateTo(latestDefaultY, spring(dampingRatio = 0.86f, stiffness = 340f)) }
+                                }
+                            }
+                        )
+                    }
+                    .pointerInput(Unit) {
+                        detectDragGestures(
+                            onDragStart = {
+                                isDraggingCard = true
+                                haptics.trigger(HapticCue.TICK)
+                            },
+                            onDragEnd = {
+                                isDraggingCard = false
+                                scope.launch {
+                                    val cx = offsetX.value.coerceIn(latestMinX, latestMaxX)
+                                    val cy = offsetY.value.coerceIn(latestMinY, latestMaxY)
+                                    launch { offsetX.animateTo(cx, spring(dampingRatio = 0.86f, stiffness = 380f)) }
+                                    launch { offsetY.animateTo(cy, spring(dampingRatio = 0.86f, stiffness = 380f)) }
+                                }
+                            },
+                            onDragCancel = { isDraggingCard = false },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                scope.launch {
+                                    offsetX.snapTo((offsetX.value + dragAmount.x).coerceIn(latestMinX - 24f, latestMaxX + 24f))
+                                    offsetY.snapTo((offsetY.value + dragAmount.y).coerceIn(latestMinY - 24f, latestMaxY + 24f))
+                                }
+                            }
+                        )
+                    }
+                    .padding(start = 12.dp, end = 10.dp, top = 11.dp, bottom = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                ) {
+                    TrackArtwork(
+                        artworkUrl = track.artworkUrl,
+                        contentDescription = track.title,
+                        size = 34.dp,
+                        cornerRadius = 8.dp
+                    )
+                }
+                Spacer(Modifier.width(9.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            shadow = headerShadow
+                        ),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = track.displayArtist,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            shadow = headerShadow
+                        ),
+                        color = Color.White.copy(alpha = 0.90f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.DragIndicator,
+                    contentDescription = "Kéo khung lời",
+                    tint = Color.White.copy(alpha = if (isDraggingCard) 0.88f else 0.45f),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            // Live multi-line smooth scrolling lyrics inside the translucent glass frame
+            CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
+                SyncedLyricsStage(
+                    lyrics = lyrics,
+                    lyricStyle = LyricStyle.GLASS_MV_CARD,
+                    lyricScale = lyricScale,
+                    lyricOffsetMs = lyricOffsetMs,
+                    lyricDistanceBlur = lyricDistanceBlur,
+                    lyricGlow = lyricGlow,
+                    glowColor = glowColor,
+                    isLoading = isLoadingLyrics,
+                    positionMs = positionMs,
+                    listState = listState,
+                    plainScrollState = plainScrollState,
+                    userScrollEnabled = true,
+                    compactGlassMode = true,
+                    onSeekTo = onSeekTo,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(horizontal = 12.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun SyncedLyricsStage(
     lyrics: LyricsResult,
@@ -2188,18 +2522,30 @@ private fun SyncedLyricsStage(
     listState: LazyListState = rememberLazyListState(),
     plainScrollState: ScrollState = rememberScrollState(),
     userScrollEnabled: Boolean = true,
+    compactGlassMode: Boolean = false,
     onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val ext = LocalAuralisColors.current
     val safeScale = lyricScale.coerceIn(0.80f, 1.45f)
     val adjustedPosMs = (positionMs + lyricOffsetMs).coerceAtLeast(0L)
+    val fgPrimary = if (compactGlassMode) Color.White else ext.playerOnSurface
+    val fgSubtle = if (compactGlassMode) Color.White.copy(alpha = 0.80f) else ext.playerOnSurfaceSubtle
     if (isLoading) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CircularProgressIndicator(color = ext.playerOnSurface, strokeWidth = 2.5.dp)
-                Spacer(Modifier.height(12.dp))
-                Text("Đang tìm lời bài hát đồng bộ...", color = ext.playerOnSurfaceSubtle)
+                CircularProgressIndicator(
+                    color = fgPrimary,
+                    strokeWidth = if (compactGlassMode) 2.dp else 2.5.dp,
+                    modifier = Modifier.size(if (compactGlassMode) 22.dp else 34.dp)
+                )
+                Spacer(Modifier.height(if (compactGlassMode) 6.dp else 12.dp))
+                Text(
+                    "Đang tìm lời bài hát đồng bộ...",
+                    color = fgSubtle,
+                    style = if (compactGlassMode) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center
+                )
             }
         }
         return
@@ -2220,10 +2566,14 @@ private fun SyncedLyricsStage(
             glowColor = glowColor,
             listState = listState,
             userScrollEnabled = userScrollEnabled,
+            compactGlassMode = compactGlassMode,
             onSeekTo = onSeekTo,
             modifier = modifier
         )
     } else if (!lyrics.plainLyrics.isNullOrBlank()) {
+        val glassPlainShadow = if (compactGlassMode) {
+            Shadow(color = Color.Black.copy(alpha = 0.72f), offset = Offset(0f, 1.5f), blurRadius = 10f)
+        } else null
         Column(
             modifier = modifier
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
@@ -2240,27 +2590,35 @@ private fun SyncedLyricsStage(
                     }
                 }
                 .verticalScroll(plainScrollState, enabled = userScrollEnabled)
-                .padding(vertical = 28.dp)
+                .padding(vertical = if (compactGlassMode) 12.dp else 28.dp)
         ) {
             Text(
                 text = lyrics.plainLyrics,
                 style = MaterialTheme.typography.titleLarge.copy(
-                    fontSize = (21f * safeScale).sp,
-                    lineHeight = (31f * safeScale).sp,
-                    fontWeight = FontWeight.Bold
+                    fontSize = ((if (compactGlassMode) 15.5f else 21f) * safeScale).sp,
+                    lineHeight = ((if (compactGlassMode) 22f else 31f) * safeScale).sp,
+                    fontWeight = FontWeight.Bold,
+                    shadow = glassPlainShadow
                 ),
-                color = ext.playerOnSurface.copy(alpha = 0.90f)
+                textAlign = if (compactGlassMode) TextAlign.Center else TextAlign.Start,
+                color = fgPrimary.copy(alpha = 0.94f),
+                modifier = Modifier.fillMaxWidth()
             )
         }
     } else {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
-                Icon(Icons.Rounded.Lyrics, null, tint = ext.playerOnSurfaceSubtle, modifier = Modifier.size(40.dp))
-                Spacer(Modifier.height(10.dp))
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(if (compactGlassMode) 12.dp else 24.dp)) {
+                Icon(
+                    Icons.Rounded.Lyrics,
+                    null,
+                    tint = fgSubtle,
+                    modifier = Modifier.size(if (compactGlassMode) 24.dp else 40.dp)
+                )
+                Spacer(Modifier.height(if (compactGlassMode) 6.dp else 10.dp))
                 Text(
                     text = "Bài hát này chưa có lời đồng bộ",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = ext.playerOnSurface,
+                    style = if (compactGlassMode) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleMedium,
+                    color = fgPrimary,
                     textAlign = TextAlign.Center
                 )
             }
@@ -2279,12 +2637,14 @@ private fun SyncedLyricsList(
     glowColor: Color,
     listState: LazyListState,
     userScrollEnabled: Boolean,
+    compactGlassMode: Boolean = false,
     onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var viewportHeightPx by remember { mutableIntStateOf(600) }
+    var viewportHeightPx by remember { mutableIntStateOf(if (compactGlassMode) 360 else 600) }
     var userScrollPauseUntilMs by remember { mutableStateOf(0L) }
     var forceResumeCounter by remember { mutableIntStateOf(0) }
+    val focalFraction = if (compactGlassMode) 0.30f else 0.25f
 
     // Respect manual user scrolling: pause auto-scroll briefly while user reads ahead/behind
     LaunchedEffect(listState) {
@@ -2299,7 +2659,7 @@ private fun SyncedLyricsList(
     }
 
     // Silky Apple-Music-grade critically-damped spring scroll (replaces jerky default animateScrollToItem)
-    LaunchedEffect(activeIndex, viewportHeightPx, forceResumeCounter) {
+    LaunchedEffect(activeIndex, viewportHeightPx, forceResumeCounter, compactGlassMode) {
         if (activeIndex < 0 || lines.isEmpty()) return@LaunchedEffect
         val now = SystemClock.uptimeMillis()
         if (now < userScrollPauseUntilMs || listState.isScrollInProgress) return@LaunchedEffect
@@ -2311,7 +2671,7 @@ private fun SyncedLyricsList(
                 itemOffsetPx = visibleItem.offset,
                 beforeContentPaddingPx = layoutInfo.beforeContentPadding,
                 viewportHeightPx = viewportHeightPx,
-                focalFraction = 0.25f
+                focalFraction = focalFraction
             )
             if (abs(deltaPx) > 1.5f) {
                 runCatching {
@@ -2326,7 +2686,7 @@ private fun SyncedLyricsList(
             }
         } else {
             // Far seek (e.g. user scrubbed seekbar): bring target smoothly into view then settle
-            val targetOffset = -((viewportHeightPx * 0.25f).roundToInt() - layoutInfo.beforeContentPadding).coerceAtLeast(0)
+            val targetOffset = -((viewportHeightPx * focalFraction).roundToInt() - layoutInfo.beforeContentPadding).coerceAtLeast(0)
             if (abs(activeIndex - listState.firstVisibleItemIndex) > 10) {
                 runCatching {
                     listState.scrollToItem(
@@ -2342,7 +2702,7 @@ private fun SyncedLyricsList(
                         itemOffsetPx = nowVisible.offset,
                         beforeContentPaddingPx = afterInfo.beforeContentPadding,
                         viewportHeightPx = viewportHeightPx,
-                        focalFraction = 0.25f
+                        focalFraction = focalFraction
                     )
                     if (abs(deltaPx) > 1.5f) {
                         runCatching {
@@ -2361,21 +2721,25 @@ private fun SyncedLyricsList(
         }
     }
 
-    val isCentered = lyricStyle == LyricStyle.MINIMAL_FUME
+    val isCentered = compactGlassMode || lyricStyle == LyricStyle.MINIMAL_FUME
 
     LazyColumn(
         state = listState,
         userScrollEnabled = userScrollEnabled,
-        contentPadding = PaddingValues(top = 42.dp, bottom = 180.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp),
+        contentPadding = if (compactGlassMode) {
+            PaddingValues(top = 18.dp, bottom = 68.dp)
+        } else {
+            PaddingValues(top = 42.dp, bottom = 180.dp)
+        },
+        verticalArrangement = Arrangement.spacedBy(if (compactGlassMode) 11.dp else 22.dp),
         modifier = modifier
-            .onSizeChanged { viewportHeightPx = it.height.coerceAtLeast(200) }
+            .onSizeChanged { viewportHeightPx = it.height.coerceAtLeast(100) }
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .drawWithCache {
                 val edgeMask = Brush.verticalGradient(
                     0.00f to Color.Transparent,
-                    0.09f to Color.Black,
-                    0.85f to Color.Black,
+                    (if (compactGlassMode) 0.14f else 0.09f) to Color.Black,
+                    (if (compactGlassMode) 0.80f else 0.85f) to Color.Black,
                     1.00f to Color.Transparent
                 )
                 onDrawWithContent {
@@ -2396,6 +2760,7 @@ private fun SyncedLyricsList(
                 lyricDistanceBlur = lyricDistanceBlur,
                 lyricGlow = lyricGlow,
                 glowColor = glowColor,
+                compactGlassMode = compactGlassMode,
                 onTapLine = {
                     userScrollPauseUntilMs = 0L
                     forceResumeCounter++
@@ -2423,6 +2788,7 @@ private fun SyncedLyricLineItem(
     lyricDistanceBlur: Boolean,
     lyricGlow: Boolean,
     glowColor: Color,
+    compactGlassMode: Boolean = false,
     onTapLine: () -> Unit
 ) {
     val ext = LocalAuralisColors.current
@@ -2432,6 +2798,11 @@ private fun SyncedLyricLineItem(
     val alphaState = animateFloatAsState(
         targetValue = when {
             isCurrent -> 1.0f
+            compactGlassMode -> when (distance) {
+                1 -> 0.56f
+                2 -> 0.32f
+                else -> 0.16f
+            }
             !lyricDistanceBlur -> 0.56f
             distance == 1 -> 0.42f
             distance == 2 -> 0.26f
@@ -2443,13 +2814,13 @@ private fun SyncedLyricLineItem(
     val scaleState = animateFloatAsState(
         targetValue = when {
             isCurrent -> 1.02f
-            distance == 1 -> 0.89f
-            else -> 0.84f
+            distance == 1 -> if (compactGlassMode) 0.90f else 0.89f
+            else -> if (compactGlassMode) 0.85f else 0.84f
         },
         animationSpec = spring(dampingRatio = 0.86f, stiffness = 175f),
         label = "lyricScale"
     )
-    val wavePx = with(localDensity) { 5.dp.toPx() }
+    val wavePx = with(localDensity) { (if (compactGlassMode) 3.dp else 5.dp).toPx() }
     val waveOffsetYState = animateFloatAsState(
         targetValue = when {
             isCurrent -> 0f
@@ -2460,7 +2831,7 @@ private fun SyncedLyricLineItem(
         label = "lyricWaveY"
     )
     val tiltXState = animateFloatAsState(
-        targetValue = if (lyricStyle == LyricStyle.KINETIC_TILT) {
+        targetValue = if (!compactGlassMode && lyricStyle == LyricStyle.KINETIC_TILT) {
             (signedDelta.coerceIn(-3, 3) * -5.5f)
         } else 0f,
         animationSpec = spring(dampingRatio = 0.88f, stiffness = 165f),
@@ -2469,6 +2840,7 @@ private fun SyncedLyricLineItem(
     val targetBlurPx = with(localDensity) {
         when {
             !lyricDistanceBlur || isCurrent || Build.VERSION.SDK_INT < Build.VERSION_CODES.S -> 0f
+            compactGlassMode -> if (distance == 1) 0.55.dp.toPx() else 1.25.dp.toPx()
             distance == 1 -> 1.05.dp.toPx()
             else -> 2.15.dp.toPx()
         }
@@ -2479,30 +2851,36 @@ private fun SyncedLyricLineItem(
         label = "lyricBlurPx"
     )
     val glowAlpha by animateFloatAsState(
-        targetValue = if (isCurrent && lyricGlow) {
+        targetValue = if (!compactGlassMode && isCurrent && lyricGlow) {
             if (ext.isDark) 0.68f else 0.34f
         } else 0f,
         animationSpec = tween(durationMillis = 400, easing = LyricGlideEasing),
         label = "lyricGlowAlpha"
     )
-    val activeShadow = if (glowAlpha > 0.015f) {
-        Shadow(
+    val activeShadow = when {
+        compactGlassMode -> Shadow(
+            color = Color.Black.copy(alpha = if (isCurrent) 0.78f else 0.55f),
+            offset = Offset(0f, 1.5f),
+            blurRadius = if (isCurrent) 11f else 7f
+        )
+        glowAlpha > 0.015f -> Shadow(
             color = glowColor.copy(alpha = glowAlpha),
             offset = Offset.Zero,
             blurRadius = 24f
         )
-    } else null
+        else -> null
+    }
 
     Text(
         text = line.text,
         style = MaterialTheme.typography.headlineMedium.copy(
-            fontSize = (29f * safeScale).sp,
-            lineHeight = (35f * safeScale).sp,
+            fontSize = ((if (compactGlassMode) 17.5f else 29f) * safeScale).sp,
+            lineHeight = ((if (compactGlassMode) 22.5f else 35f) * safeScale).sp,
             fontWeight = FontWeight.ExtraBold,
-            letterSpacing = (-0.04).em,
+            letterSpacing = (if (compactGlassMode) (-0.02).em else (-0.04).em),
             shadow = activeShadow
         ),
-        color = ext.playerOnSurface,
+        color = if (compactGlassMode) Color.White else ext.playerOnSurface,
         textAlign = if (isCentered) TextAlign.Center else TextAlign.Start,
         modifier = Modifier
             .fillMaxWidth()
@@ -2520,9 +2898,9 @@ private fun SyncedLyricLineItem(
                     renderEffect = if (b > 0.25f) BlurEffect(b, b, TileMode.Decal) else null
                 }
             }
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onTapLine)
-            .padding(vertical = 3.dp)
+            .padding(vertical = if (compactGlassMode) 1.5.dp else 3.dp)
     )
 }
 

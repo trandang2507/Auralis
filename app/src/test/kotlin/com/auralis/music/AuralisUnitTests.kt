@@ -15,6 +15,7 @@ import com.auralis.music.playback.StreamRangeReader
 import com.auralis.music.ui.components.highResArtworkUrl
 import com.auralis.music.ui.effects.HapticCue
 import com.auralis.music.ui.effects.computeActiveLyricIndex
+import com.auralis.music.ui.effects.computeCinemaVideoScale
 import com.auralis.music.ui.effects.computeKenBurnsTransform
 import com.auralis.music.ui.effects.computeLyricScrollDeltaPx
 import com.auralis.music.ui.effects.detectInterludeGap
@@ -161,7 +162,8 @@ class AuralisUnitTests {
 
     @Test
     fun v12MotionEnums_areValidAndNonEmpty() {
-        assertEquals(3, LyricStyle.entries.size)
+        assertEquals(4, LyricStyle.entries.size)
+        assertTrue(LyricStyle.GLASS_MV_CARD in LyricStyle.entries)
         assertTrue(LyricStyle.entries.all { it.labelVi.isNotBlank() })
         assertTrue(HapticCue.entries.size >= 10)
     }
@@ -378,5 +380,32 @@ class AuralisUnitTests {
         assertEquals(0f, computeLyricScrollDeltaPx(160, 90, 1000, 0.25f), 1e-4f)
         // Item above focal band -> negative delta scrolls cleanly downward
         assertEquals(-110f, computeLyricScrollDeltaPx(50, 90, 1000, 0.25f), 1e-4f)
+    }
+
+    @Test
+    fun cinemaVideoScale_preservesExactAspectRatioAcrossFullMorph() {
+        // Portrait phone 1080x2400 displaying 16:9 Official MV (1920x1080)
+        val viewW = 1080f
+        val viewH = 2400f
+        val videoW = 1920
+        val videoH = 1080
+        val expectedRatio = videoW.toFloat() / videoH.toFloat()
+
+        // Fit = 0f -> full-bleed centerCrop (scaleY = 1.0)
+        val crop = computeCinemaVideoScale(viewW, viewH, videoW, videoH, cinemaFitFraction = 0f)
+        assertEquals(1f, crop.scaleY, 1e-4f)
+        assertEquals(expectedRatio, (viewW * crop.scaleX) / (viewH * crop.scaleY), 1e-3f)
+
+        // Fit = 1f -> full-width un-cropped 16:9 cinema letterbox (scaleX = 1.0)
+        val fit = computeCinemaVideoScale(viewW, viewH, videoW, videoH, cinemaFitFraction = 1f)
+        assertEquals(1f, fit.scaleX, 1e-4f)
+        assertEquals(expectedRatio, (viewW * fit.scaleX) / (viewH * fit.scaleY), 1e-3f)
+
+        // Every intermediate morph step preserves exact 16:9 ratio (zero stretching!)
+        for (i in 1..9) {
+            val frac = i / 10f
+            val mid = computeCinemaVideoScale(viewW, viewH, videoW, videoH, cinemaFitFraction = frac)
+            assertEquals(expectedRatio, (viewW * mid.scaleX) / (viewH * mid.scaleY), 1e-3f)
+        }
     }
 }

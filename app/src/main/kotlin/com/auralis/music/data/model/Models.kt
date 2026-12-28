@@ -95,7 +95,8 @@ enum class BlurStyle(val labelVi: String) {
 enum class LyricStyle(val labelVi: String) {
     LUMINOUS("Hào quang sâu"),
     KINETIC_TILT("Folia 3D động"),
-    MINIMAL_FUME("Tối giản giữa")
+    MINIMAL_FUME("Tối giản giữa"),
+    GLASS_MV_CARD("Kính nổi MV")
 }
 
 enum class RepeatModeState {
