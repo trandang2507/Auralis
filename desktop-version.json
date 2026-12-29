@@ -1,14 +1,14 @@
 {
-  "latestVersion": "1.0.31",
-  "minSupportedVersion": "1.0.31",
+  "latestVersion": "1.0.32",
+  "minSupportedVersion": "1.0.32",
   "forceUpdateWhenOnline": false,
-  "releaseTag": "v2.5.17",
-  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.17/Auralis-Desktop-v1.0.31-Setup.exe",
-  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.17/Auralis-Desktop-v1.0.31-Setup.exe",
-  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.17/Auralis-Desktop-v1.0.31-Portable.exe",
-  "sha256Setup": "02ff10eda6acbabfb0564fac932504ac001c16b35708f43a272fa28d6adf044e",
-  "sha256Portable": "f49ae90f1cc8e7d4ea992543235bec479ff24575f9935e038698fbce57383b3d",
-  "sizeBytesSetup": 98514107,
-  "sizeBytesPortable": 87192177,
-  "changelog": "Auralis Desktop v1.0.31 — Nâng cấp thuật toán Tìm kiếm & Đề xuất chuẩn YouTube Music:\r\n• Tìm kiếm ngữ nghĩa & cá nhân hóa theo lịch sử nghe trọn/yêu thích (vd: gõ \"one love\" → hiện đúng 1TINHYEU (cùng với Robber)).\r\n• Ưu tiên bản thu âm chính thức (Studio ATV) lên #1, lọc rác clip sân khấu/tập full 14p/[LYRICS]/Karaoke và thêm thẻ Kết quả hàng đầu nổi bật.\r\n• Radio & Trang chủ 2 đồ thị (RDAMVM + Tab Liên quan MPTRt_) + đa dạng nghệ sĩ MMR + mục Khám phá mới hợp gu + nút chỉnh gu Radio (Phù hợp · Khám phá · Đình đám · Quen thuộc) trong Hàng chờ."
+  "releaseTag": "v2.5.18",
+  "downloadUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.18/Auralis-Desktop-v1.0.32-Setup.exe",
+  "setupUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.18/Auralis-Desktop-v1.0.32-Setup.exe",
+  "portableUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.18/Auralis-Desktop-v1.0.32-Portable.exe",
+  "sha256Setup": "098ca48b4e248a73359eefd695b0732caa6ce683aa606d2d98d60bfea729efe9",
+  "sha256Portable": "80b00633537f41cba5a3f814ad68fbe1a12481bd7617c4a5dbeac0b20bb9ba27",
+  "sizeBytesSetup": 98520004,
+  "sizeBytesPortable": 87192029,
+  "changelog": "Auralis Desktop v1.0.32 — Đồng bộ tuyệt đối MV ↔ Nhạc ↔ Lời bài hát cho mọi bài hát:\r\n• Tự động đo độ lệch sóng âm MV ↔ Nhạc chính xác từng mili-giây bằng Audio Cross-Correlation (vd: SAIROI +1.40s, Đừng Làm Trái Tim Anh Đau +16.55s, Thiên Lý Ơi +60.55s), tự lưu bộ nhớ để lần mở sau khớp tức thì 0ms.\r\n• Khóa nhịp MV bằng bộ điều tốc PLL (±35ms siêu mượt không giật khung), đợi tua đúng khung hình mới hiển thị và dừng gọn cuối MV không tua vòng về 0:00.\r\n• Khớp lời bài hát LRCLib theo đúng thời lượng phiên bản (khóa cache videoId + thời lượng, hỗ trợ nhiều mốc thời gian/dòng, tự dịch mốc lời theo SponsorBlock khi phát thẳng MV có intro dài).\r\n• Sửa nhận diện Official MV cho nghệ danh gạch nối (vd: Jack-J97 -> J97 Entertainment)."
 }
