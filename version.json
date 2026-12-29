@@ -1,23 +1,23 @@
 {
-  "latestVersionCode": 266,
-  "latestVersionName": "2.5.16",
-  "minRequiredVersionCode": 266,
+  "latestVersionCode": 267,
+  "latestVersionName": "2.5.17",
+  "minRequiredVersionCode": 267,
   "forceUpdateWhenOnline": true,
-  "changelog": "• Tắt hoàn toàn phát MV YouTube trên điện thoại: chỉ ưu tiên ảnh bìa động Apple Motion khi có sẵn và dùng ảnh bìa tĩnh độ nét cao nếu không có.\n• Đưa màn hình Lời bài hát về giao diện gọn sạch như phiên bản trước (gỡ lớp làm mờ video nền khi kéo xem lời và các nút bật/tắt mờ nền thừa, vẫn giữ chuyển nhanh Lời ↔ Phổ âm thanh).",
-  "apkUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.16/Auralis-v2.5.16.apk",
-  "sha256": "90f6ccd2b86ee1a417da4ea2b5d0b1ac4b7ee0e90e7ea431b69589c8c3a0ed0f",
-  "sizeBytes": 18725997,
+  "changelog": "• Nâng cấp thuật toán Tìm kiếm & Đề xuất chuẩn YouTube Music: giữ trọn kết quả ngữ nghĩa xuyên ngôn ngữ (vd: gõ 'one love' → hiện đúng 1TINHYEU), cá nhân hóa theo lịch sử nghe trọn & yêu thích.\n• Ưu tiên Bản thu âm chính thức (Studio ATV) lên #1, lọc rác clip sân khấu 5 phút / tập full 14 phút / [LYRICS] / Karaoke mà vẫn giữ chuẩn nhạc độc quyền Video (như EM GHÉT CÔ ĐƠN).\n• Thêm thẻ Kết quả hàng đầu nổi bật khi tìm kiếm, Radio 2 đồ thị (RDAMVM + Tab Liên quan), chống lặp nghệ sĩ MMR, mục Khám phá mới hợp gu trên Trang chủ và nút chỉnh gu Radio (Phù hợp · Khám phá · Đình đám · Quen thuộc) trong Hàng chờ.",
+  "apkUrl": "https://github.com/trandang2507/Auralis/releases/download/v2.5.17/Auralis-v2.5.17.apk",
+  "sha256": "6ba71988cafcba18f7f943b38c32021539ed942773292fd6e045a1adb6f74745",
+  "sizeBytes": 18758765,
   "apk": {
     "originos": {
-      "sizeBytes": 18725997,
-      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.16/Auralis-v2.5.16.apk",
-      "sha256": "90f6ccd2b86ee1a417da4ea2b5d0b1ac4b7ee0e90e7ea431b69589c8c3a0ed0f"
+      "sizeBytes": 18758765,
+      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.17/Auralis-v2.5.17.apk",
+      "sha256": "6ba71988cafcba18f7f943b38c32021539ed942773292fd6e045a1adb6f74745"
     },
     "standard": {
-      "sizeBytes": 18725997,
-      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.16/Auralis-v2.5.16.apk",
-      "sha256": "90f6ccd2b86ee1a417da4ea2b5d0b1ac4b7ee0e90e7ea431b69589c8c3a0ed0f"
+      "sizeBytes": 18758765,
+      "url": "https://github.com/trandang2507/Auralis/releases/download/v2.5.17/Auralis-v2.5.17.apk",
+      "sha256": "6ba71988cafcba18f7f943b38c32021539ed942773292fd6e045a1adb6f74745"
     }
   },
-  "fallbackUrl": "https://github.com/trandang2507/Auralis/releases/tag/v2.5.16"
+  "fallbackUrl": "https://github.com/trandang2507/Auralis/releases/tag/v2.5.17"
 }
