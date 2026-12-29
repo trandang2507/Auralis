@@ -23,7 +23,11 @@ data class Track(
     val playCount: Int = 0,
     val lastPlayedAt: Long = 0L,
     val totalListenMs: Long = 0L,
-    val quickSkipCount: Int = 0
+    val quickSkipCount: Int = 0,
+    val musicVideoType: String = "",
+    val playCountApprox: Long = 0L,
+    val playCountLabel: String = "",
+    val isTopResult: Boolean = false
 ) {
     val displayArtist: String
         get() = artist.ifBlank { "Nghệ sĩ chưa rõ" }

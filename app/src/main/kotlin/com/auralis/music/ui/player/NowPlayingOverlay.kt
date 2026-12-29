@@ -180,6 +180,7 @@ import com.auralis.music.data.model.TrackSource
 import com.auralis.music.data.model.formatMillis
 import com.auralis.music.data.remote.AnimatedBannerMedia
 import com.auralis.music.playback.PlaybackUiState
+import com.auralis.music.playback.RadioTunerMode
 import com.auralis.music.ui.components.HighResBannerImage
 import com.auralis.music.ui.components.TrackArtwork
 import com.auralis.music.ui.components.preloadHighResArtwork
@@ -514,7 +515,8 @@ fun FullNowPlayingScreen(
     onUpdateEqBands: (List<Float>, String, Boolean) -> Unit = { _, _, _ -> },
     onToggleLoudnessNorm: (Boolean) -> Unit = {},
     onChangeBassBoost: (Int) -> Unit,
-    onSetSleepTimer: (Int?) -> Unit
+    onSetSleepTimer: (Int?) -> Unit,
+    onSelectRadioMode: (RadioTunerMode) -> Unit = {}
 ) {
     val track = state.currentTrack ?: return
     val ext = LocalAuralisColors.current
@@ -1701,6 +1703,35 @@ fun FullNowPlayingScreen(
                                 containerColor = if (state.repeatMode != RepeatModeState.OFF) pillActiveFill else pillFill,
                                 onClick = onCycleRepeat
                             )
+                        }
+                    }
+
+                    // YTM-style Radio Tuner Chips (re-tunes Up Next seamlessly without interrupting current song)
+                    FlowRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        RadioTunerMode.entries.forEach { mode ->
+                            val selected = state.radioMode == mode
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (selected) ext.chipSelectedBg else pillFill)
+                                    .clickable {
+                                        haptics.trigger(HapticCue.TAP)
+                                        onSelectRadioMode(mode)
+                                    }
+                                    .padding(horizontal = 13.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = mode.labelVi,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (selected) ext.chipSelectedFg else ext.playerOnSurface
+                                )
+                            }
                         }
                     }
 

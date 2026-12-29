@@ -35,6 +35,7 @@
     searchResults: [],
     queue: [],
     queueIdx: -1,
+    radioMode: 'balanced', // balanced | discover | popular | familiar
     shuffle: false,
     repeat: 'off', // off | all | one
     lyrics: { hasSynced: false, syncedLines: [], plainLyrics: null },
@@ -1016,13 +1017,26 @@
     }
   }
 
-  function extendSmartRadioQueue(seedTrack, expectedNonce = null) {
+  function extendSmartRadioQueue(seedTrack, expectedNonce = null, opts = {}) {
     if (!seedTrack || !window.auralis?.radio?.buildQueue) return;
-    const existingIds = state.queue.map((t) => t.id);
-    const recentIds = (state.store?.history || []).slice(0, 4).map((t) => t.id);
-    window.auralis.radio.buildQueue(seedTrack, existingIds, recentIds).then((nextTracks) => {
+    const mode = opts.mode || state.radioMode || 'balanced';
+    const replaceUpcoming = Boolean(opts.replaceUpcoming);
+    const existingIds = replaceUpcoming
+      ? state.queue.slice(0, Math.max(1, state.queueIdx + 1)).map((t) => t.id)
+      : state.queue.map((t) => t.id);
+    const recentIds = (state.store?.history || []).slice(0, 6).map((t) => t.id);
+    window.auralis.radio.buildQueue(seedTrack, existingIds, recentIds, { mode }).then((nextTracks) => {
       if (expectedNonce !== null && expectedNonce !== radioFetchNonce) return;
       if (!Array.isArray(nextTracks) || !nextTracks.length) return;
+      if (replaceUpcoming && state.queueIdx >= 0) {
+        const keep = state.queue.slice(0, state.queueIdx + 1);
+        const keepIds = new Set(keep.map((t) => t.id));
+        const fresh = nextTracks.filter((r) => r && r.id && !keepIds.has(r.id));
+        state.queue = [...keep, ...fresh];
+        renderQueue();
+        persistSessionSnapshot(false);
+        return;
+      }
       const existing = new Set(state.queue.map((t) => t.id));
       const fresh = nextTracks.filter((r) => r && r.id && !existing.has(r.id));
       if (fresh.length) {
@@ -1031,6 +1045,26 @@
         persistSessionSnapshot(false);
       }
     }).catch(() => {});
+  }
+
+  function setRadioTunerMode(nextMode) {
+    if (!nextMode || state.radioMode === nextMode) return;
+    state.radioMode = nextMode;
+    $$('#radioTunerRow .radio-tuner-chip').forEach((c) =>
+      c.classList.toggle('active', c.dataset.rmode === nextMode)
+    );
+    const cur = engine?.currentTrack;
+    if (cur) {
+      const nonce = ++radioFetchNonce;
+      const modeNames = {
+        balanced: 'Phù hợp',
+        discover: 'Khám phá mới',
+        popular: 'Đình đám',
+        familiar: 'Quen thuộc'
+      };
+      showToast(`Đang chỉnh Radio theo gu "${modeNames[nextMode] || nextMode}"...`);
+      extendSmartRadioQueue(cur, nonce, { mode: nextMode, replaceUpcoming: true });
+    }
   }
 
   async function playTrackWithSmartRadio(track) {
@@ -2118,6 +2152,63 @@
     }, 150);
   }
 
+  function renderSearchTopResult(topTrack) {
+    const wrap = $('#searchTopResultWrap');
+    if (!wrap) return;
+    if (!topTrack) {
+      wrap.classList.add('hidden');
+      wrap.innerHTML = '';
+      return;
+    }
+    const mvType = String(topTrack.musicVideoType || '').toUpperCase();
+    const typeLabel =
+      topTrack.source === 'LOCAL'
+        ? 'Tệp cục bộ'
+        : mvType === 'MUSIC_VIDEO_TYPE_ATV'
+          ? 'Bài hát'
+          : mvType === 'MUSIC_VIDEO_TYPE_OMV'
+            ? 'MV chính thức'
+            : 'Video';
+    const metaBits = [
+      topTrack.album || '',
+      topTrack.playCountLabel || '',
+      topTrack.durationMs ? fmtTime(topTrack.durationMs) : ''
+    ].filter(Boolean);
+    const loved = isFavorite(topTrack.id);
+
+    wrap.classList.remove('hidden');
+    wrap.innerHTML = `
+      <div class="search-top-section-label">Kết quả hàng đầu</div>
+      <div class="search-top-card" id="searchTopCard">
+        <img class="search-top-art" src="${escapeHtml(resolveDisplayArtUrl(topTrack.artworkUrl || '../assets/auralis.png'))}" alt="" />
+        <div class="search-top-meta">
+          <div class="search-top-badge-row">
+            <span class="search-top-type-pill">${escapeHtml(typeLabel)}</span>
+            ${metaBits.length ? `<span class="search-top-sub-meta">${escapeHtml(metaBits.join(' • '))}</span>` : ''}
+          </div>
+          <div class="search-top-title">${escapeHtml(topTrack.title)}</div>
+          <div class="search-top-artist">${escapeHtml(topTrack.artist)}</div>
+          <div class="search-top-actions">
+            <button id="searchTopPlayBtn" class="btn-primary compact">▶ Phát ngay</button>
+            <button id="searchTopFavBtn" class="btn-glass compact ${loved ? 'loved' : ''}">${loved ? '♥ Đã thích' : '♡ Yêu thích'}</button>
+            <button id="searchTopAddBtn" class="btn-glass compact">+ Playlist</button>
+          </div>
+        </div>
+      </div>
+      <div class="search-top-section-label">Bài hát &amp; Kết quả liên quan</div>`;
+
+    $('#searchTopCard')?.addEventListener('click', (e) => {
+      if (e.target.closest('button')) return;
+      playTrackWithSmartRadio(topTrack);
+    });
+    $('#searchTopPlayBtn')?.addEventListener('click', () => playTrackWithSmartRadio(topTrack));
+    $('#searchTopFavBtn')?.addEventListener('click', () => {
+      toggleFavorite(topTrack);
+      renderSearchTopResult(topTrack);
+    });
+    $('#searchTopAddBtn')?.addEventListener('click', () => openAddToPlaylistModal(topTrack));
+  }
+
   async function runSearch(query) {
     const q = String(query || '').trim();
     hideSearchSuggestions();
@@ -2134,14 +2225,34 @@
     renderRecentSearches();
 
     showSearchMode('results');
+    renderSearchTopResult(null);
     $('#searchStatus').textContent = `Đang tìm "${q}" trên kho nhạc trực tuyến và máy tính...`;
     const localHits = state.localTracks.filter((t) =>
       `${t.title} ${t.artist} ${t.album}`.toLowerCase().includes(q.toLowerCase())
     );
     const remoteHits = await window.auralis.ytm.search(q).catch(() => []);
-    state.searchResults = [...localHits, ...remoteHits];
+    state.searchResults = [...remoteHits, ...localHits.filter((l) => !remoteHits.some((r) => r.id === l.id))];
     $('#searchStatus').textContent = `Tìm thấy ${state.searchResults.length} bài hát cho "${q}"`;
-    renderTrackRows($('#searchResults'), state.searchResults, 'Không tìm thấy bài hát phù hợp.', { mode: 'radio' });
+    if (state.searchResults.length > 0) {
+      const [topHit, ...restHits] = state.searchResults;
+      renderSearchTopResult(topHit);
+      renderTrackRows($('#searchResults'), restHits, 'Không có thêm kết quả nào khác.', {
+        mode: 'radio',
+        badgeFn: (t) =>
+          t.album ||
+          t.playCountLabel ||
+          (t.musicVideoType === 'MUSIC_VIDEO_TYPE_ATV'
+            ? 'Bài hát'
+            : t.musicVideoType === 'MUSIC_VIDEO_TYPE_OMV'
+              ? 'MV'
+              : t.source === 'LOCAL'
+                ? 'Tệp cục bộ'
+                : 'Video')
+      });
+    } else {
+      renderSearchTopResult(null);
+      renderTrackRows($('#searchResults'), [], 'Không tìm thấy bài hát phù hợp.', { mode: 'radio' });
+    }
   }
 
   /* ---- Library Overview Dashboard, Monthly Recap & Playlists ---- */
@@ -4123,6 +4234,9 @@
       state.queueIdx = engine.currentTrack ? 0 : -1;
       renderQueue();
     };
+    $$('#radioTunerRow .radio-tuner-chip').forEach((chip) => {
+      chip.addEventListener('click', () => setRadioTunerMode(chip.dataset.rmode));
+    });
     $('#stageHeartBtn').onclick = () => toggleFavorite(engine.currentTrack);
     $('#stageAddPlBtn').onclick = () => openAddToPlaylistModal(engine.currentTrack);
     $('#stageOpenEqBtn').onclick = () => switchView('settings', 'audio-lab');

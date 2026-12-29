@@ -7,6 +7,11 @@ import com.auralis.music.data.model.TrackSource
 import com.auralis.music.data.remote.yt.AuralisEjsCipherSolver
 import com.auralis.music.data.remote.yt.AuralisPoTokenEngine
 import com.auralis.music.playback.SmartRecommendationEngine
+import com.auralis.music.playback.UserTasteVector
+import java.util.Locale
+import kotlin.math.log10
+import kotlin.math.max
+import kotlin.math.min
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -85,6 +90,18 @@ data class NewReleasesFeed(
     val globalTracks: List<Track> = emptyList(),
     val combinedTracks: List<Track> = emptyList(),
     val sections: List<HomeSection> = emptyList()
+)
+
+data class RadioTunerChip(
+    val label: String,
+    val params: String
+)
+
+data class SmartRadioBundle(
+    val automixTracks: List<Track> = emptyList(),
+    val relatedTabTracks: List<Track> = emptyList(),
+    val tunerChips: List<RadioTunerChip> = emptyList(),
+    val relatedBrowseId: String? = null
 )
 
 class YouTubeMusicClient(
@@ -227,14 +244,68 @@ class YouTubeMusicClient(
 
         private val SEARCH_NON_ALNUM_REGEX = Regex("[^a-z0-9\\s]")
         private val SEARCH_MULTI_SPACE_REGEX = Regex("\\s+")
-        private val SEARCH_NOISE_REGEX = Regex(
-            "\\b(karaoke|beat goc|beat chuan|nhac nen|sped up|speed up|nightcore|8d audio)\\b",
+        private val SEARCH_SEVERE_NOISE_REGEX = Regex(
+            "\\b(karaoke|beat goc|beat chuan|nhac nen|instrumental|off vocal|sped up|speed up|nightcore|8d audio|16d audio|ringtone|nhac chuong)\\b",
             RegexOption.IGNORE_CASE
         )
+        private val SEARCH_LYRICS_NOISE_REGEX = Regex(
+            "\\b(lyrics?\\s*video|vietsub|engsub|kara)\\b|\\[lyrics?\\]|\\(lyrics?\\)",
+            RegexOption.IGNORE_CASE
+        )
+        private val SEARCH_SPAM_NOISE_REGEX = Regex(
+            "\\b(reaction|teaser|trailer|parody|nhac che|full tap|tap full|1 hour|1 gio|nonstop|tuyen tap|lien khuc)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        private val SEARCH_DERIVATIVE_REGEX = Regex(
+            "\\b(remix|cover|mashup|slowed|reverb|vinahouse|lofi version|acoustic cover)\\b",
+            RegexOption.IGNORE_CASE
+        )
+        private val SEARCH_STAGE_CLIP_REGEX = Regex(
+            "\\b(live stage|san khau)\\b|\\[performance\\]",
+            RegexOption.IGNORE_CASE
+        )
+        private val COUNT_META_REGEX = Regex("(?:lượt xem|lượt phát|views?|plays?)\\b", RegexOption.IGNORE_CASE)
+        private val COUNT_PARSE_REGEX = Regex(
+            "(\\d+(?:[.,]\\d+)?)\\s*(tỷ|ty|tr|triệu|trieu|n|ng|nghìn|nghin|b|m|k)?\\s*(?:lượt xem|lượt phát|views?|plays?)",
+            RegexOption.IGNORE_CASE
+        )
+
+        fun parseApproxPlayCount(rawText: String?): Pair<Long, String> {
+            val text = rawText?.replace('\u00A0', ' ')?.trim().orEmpty()
+            if (text.isBlank() || !COUNT_META_REGEX.containsMatchIn(text)) return 0L to ""
+            val match = COUNT_PARSE_REGEX.find(text) ?: return 0L to ""
+            val num = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return 0L to ""
+            if (num <= 0.0) return 0L to ""
+            val mult = when (match.groupValues[2].lowercase(Locale.ROOT)) {
+                "tỷ", "ty", "b" -> 1_000_000_000.0
+                "tr", "triệu", "trieu", "m" -> 1_000_000.0
+                "n", "ng", "nghìn", "nghin", "k" -> 1_000.0
+                else -> 1.0
+            }
+            return Math.round(num * mult) to text
+        }
+
+        private fun musicVideoTypePriority(mvType: String?): Int = when (mvType?.uppercase(Locale.ROOT)) {
+            "MUSIC_VIDEO_TYPE_ATV" -> 4
+            "MUSIC_VIDEO_TYPE_OMV" -> 3
+            "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC" -> 2
+            "MUSIC_VIDEO_TYPE_UGC" -> 1
+            else -> 0
+        }
 
         private fun normalizeSearchText(raw: String?): String {
             val folded = SmartRecommendationEngine.stripDiacritics(raw)
             return SEARCH_MULTI_SPACE_REGEX.replace(SEARCH_NON_ALNUM_REGEX.replace(folded, " "), " ").trim()
+        }
+
+        private fun countMatchedTokens(tokens: List<String>, hayNorm: String): Int {
+            if (tokens.isEmpty() || hayNorm.isBlank()) return 0
+            val hayWords = hayNorm.split(" ").toHashSet()
+            var hit = 0
+            for (tok in tokens) {
+                if (if (tok.length <= 3) tok in hayWords else tok in hayNorm) hit++
+            }
+            return hit
         }
 
         private fun queryMatchScore(query: String, track: Track): Double {
@@ -243,17 +314,18 @@ class YouTubeMusicClient(
             if (tokens.isEmpty()) return 0.0
             val hay = normalizeSearchText("${track.title} ${track.artist}")
             if (hay.isBlank()) return 0.0
-            val matched = tokens.count { hay.contains(it) }
+            val matched = countMatchedTokens(tokens, hay)
             val normTitle = normalizeSearchText(track.title)
             val exactBonus = if (normQuery.isNotBlank() && normTitle.contains(normQuery)) 0.25 else 0.0
-            val noisePenalty = if (SEARCH_NOISE_REGEX.containsMatchIn(hay) && !SEARCH_NOISE_REGEX.containsMatchIn(normQuery)) -0.28 else 0.0
+            val noisePenalty = if (SEARCH_SEVERE_NOISE_REGEX.containsMatchIn(hay) && !SEARCH_SEVERE_NOISE_REGEX.containsMatchIn(normQuery)) -0.35 else 0.0
             return matched.toDouble() / tokens.size.toDouble() + exactBonus + noisePenalty
         }
 
         /**
-         * Merges 3 YouTube Music streams (Unfiltered Top Card + Songs tab + Full Videos tab) plus
-         * optional YouTube Web fallback tracks so Video-only / VEVO / Raw / Demo / Live uploads
-         * appear with exact durations while studio Songs win ties cleanly.
+         * YouTube-Music-grade Learning-to-Rank Search Merger (1:1 parity with Auralis Desktop):
+         * Preserves cross-lingual YTM semantic hits ("one love" -> "1TINHYEU"), prioritizes Official Studio
+         * Audio (ATV) over TV/Lyrics/Karaoke UGC clips, applies personal taste reranking, and keeps
+         * Video-only underground releases (e.g. "EM GHÉT CÔ ĐƠN") at #1 when no ATV song matches.
          */
         fun mergeUnifiedSearchResults(
             query: String,
@@ -261,59 +333,194 @@ class YouTubeMusicClient(
             songTracks: List<Track>,
             videoTracks: List<Track> = emptyList(),
             topResultId: String? = null,
-            limit: Int = 25
+            limit: Int = 25,
+            tasteVector: UserTasteVector? = null
         ): List<Track> {
             val songIdSet = songTracks.map { it.id }.toSet()
+            data class RankMeta(var songRank: Int = Int.MAX_VALUE, var broadRank: Int = Int.MAX_VALUE, var videoRank: Int = Int.MAX_VALUE)
             val byId = LinkedHashMap<String, Track>()
-            fun absorb(t: Track) {
+            val rankMeta = HashMap<String, RankMeta>()
+
+            fun absorb(t: Track, streamKind: String, idx: Int) {
+                val r = rankMeta.getOrPut(t.id) { RankMeta() }
+                when (streamKind) {
+                    "song" -> r.songRank = min(r.songRank, idx)
+                    "broad" -> r.broadRank = min(r.broadRank, idx)
+                    "video" -> r.videoRank = min(r.videoRank, idx)
+                }
+                val markedTop = t.isTopResult || (topResultId != null && t.id == topResultId)
                 val prev = byId[t.id]
                 if (prev == null) {
-                    byId[t.id] = t
+                    byId[t.id] = t.copy(
+                        musicVideoType = t.musicVideoType.ifBlank { if (streamKind == "song") "MUSIC_VIDEO_TYPE_ATV" else "" },
+                        isTopResult = markedTop
+                    )
                 } else {
+                    val bestMvType = if (musicVideoTypePriority(t.musicVideoType) > musicVideoTypePriority(prev.musicVideoType)) {
+                        t.musicVideoType
+                    } else {
+                        prev.musicVideoType.ifBlank { if (streamKind == "song") "MUSIC_VIDEO_TYPE_ATV" else "" }
+                    }
+                    val bestPlays = max(prev.playCountApprox, t.playCountApprox)
+                    val bestPlaysLabel = if (t.playCountApprox > prev.playCountApprox) {
+                        t.playCountLabel.ifBlank { prev.playCountLabel }
+                    } else {
+                        prev.playCountLabel.ifBlank { t.playCountLabel }
+                    }
                     byId[t.id] = prev.copy(
                         durationMs = if (prev.durationMs > 0L) prev.durationMs else t.durationMs,
                         album = prev.album.ifBlank { t.album },
-                        artworkUrl = prev.artworkUrl?.takeIf { it.isNotBlank() } ?: t.artworkUrl
+                        artworkUrl = prev.artworkUrl?.takeIf { it.isNotBlank() } ?: t.artworkUrl,
+                        musicVideoType = bestMvType,
+                        playCountApprox = bestPlays,
+                        playCountLabel = bestPlaysLabel,
+                        isTopResult = prev.isTopResult || markedTop
                     )
                 }
             }
-            for (t in songTracks + videoTracks + generalTracks) absorb(t)
-            fun bestCopy(t: Track): Track = byId[t.id] ?: t
 
-            val out = ArrayList<Track>(limit)
-            val seen = HashSet<String>()
-            fun push(t: Track) {
-                if (out.size >= limit || !seen.add(t.id)) return
-                out.add(bestCopy(t))
+            songTracks.forEachIndexed { i, t -> absorb(t, "song", i) }
+            videoTracks.forEachIndexed { i, t -> absorb(t, "video", i) }
+            generalTracks.forEachIndexed { i, t -> absorb(t, "broad", i) }
+
+            val normQuery = normalizeSearchText(query)
+            val queryTokens = normQuery.split(" ").filter { it.length >= 2 }
+            val queryWantsSevere = SEARCH_SEVERE_NOISE_REGEX.containsMatchIn(normQuery)
+            val queryWantsLyrics = SEARCH_LYRICS_NOISE_REGEX.containsMatchIn(normQuery)
+            val queryWantsSpam = SEARCH_SPAM_NOISE_REGEX.containsMatchIn(normQuery)
+            val queryWantsDerivative = SEARCH_DERIVATIVE_REGEX.containsMatchIn(normQuery)
+            val queryWantsStage = SEARCH_STAGE_CLIP_REGEX.containsMatchIn(normQuery)
+
+            val titleStreamKinds = HashMap<String, HashSet<String>>()
+            fun markStream(t: Track, kind: String) {
+                val bt = SmartRecommendationEngine.extractNormalizedBaseTitle(t.title)
+                if (bt.length >= 3) {
+                    titleStreamKinds.getOrPut(bt) { HashSet() }.add(kind)
+                }
             }
+            songTracks.forEach { markStream(it, "song") }
+            videoTracks.forEach { markStream(it, "video") }
+            generalTracks.forEach { markStream(it, "broad") }
 
-            val strongSongs = songTracks.filter { queryMatchScore(query, it) >= 0.65 }
-            val topCard = topResultId?.let { id -> generalTracks.firstOrNull { it.id == id } }
+            val strongAtvBaseTitles = HashSet<String>()
+            val strongAtvTrackKeys = HashSet<String>()
+            var hasStrongAtvQueryMatch = false
 
-            if (topCard != null) {
-                val topScore = queryMatchScore(query, topCard)
-                val bestSongScore = strongSongs.firstOrNull()?.let { queryMatchScore(query, it) } ?: 0.0
-                if (topScore >= 0.60 || topScore >= bestSongScore) {
-                    push(topCard)
+            for (t in byId.values) {
+                val r = rankMeta[t.id] ?: continue
+                val isAtv = t.musicVideoType.equals("MUSIC_VIDEO_TYPE_ATV", true) || t.id in songIdSet
+                if (!isAtv) continue
+                val rawHay = "${t.title} ${t.artist}"
+                val hayFolded = SmartRecommendationEngine.stripDiacritics(rawHay)
+                val isClean = !SEARCH_SEVERE_NOISE_REGEX.containsMatchIn(hayFolded) && !SEARCH_DERIVATIVE_REGEX.containsMatchIn(hayFolded)
+                val bt = SmartRecommendationEngine.extractNormalizedBaseTitle(t.title)
+                val tk = SmartRecommendationEngine.normalizeTrackKey(t)
+                val hayNorm = normalizeSearchText(rawHay)
+                val tokMatched = if (queryTokens.isNotEmpty()) countMatchedTokens(queryTokens, hayNorm).toDouble() / queryTokens.size else 0.0
+                if (isClean && (tokMatched >= 0.65 || r.songRank <= 5)) {
+                    if (bt.length >= 3) strongAtvBaseTitles.add(bt)
+                    if (tk.isNotBlank()) strongAtvTrackKeys.add(tk)
+                    if (tokMatched >= 0.65) hasStrongAtvQueryMatch = true
                 }
             }
 
-            val strongAll = byId.values
-                .filter { queryMatchScore(query, it) >= 0.65 }
-                .sortedByDescending { t -> queryMatchScore(query, t) + if (t.id in songIdSet) 0.06 else 0.0 }
-            strongAll.forEach(::push)
+            val scored = ArrayList<Pair<Track, Double>>(byId.size)
+            for (t in byId.values) {
+                val r = rankMeta[t.id] ?: continue
+                val rawHay = "${t.title} ${t.artist}"
+                val hayFolded = SmartRecommendationEngine.stripDiacritics(rawHay)
+                val hayNorm = normalizeSearchText(rawHay)
+                val titleNorm = normalizeSearchText(t.title)
+                val bt = SmartRecommendationEngine.extractNormalizedBaseTitle(t.title)
+                val tk = SmartRecommendationEngine.normalizeTrackKey(t)
+                val mvUpper = t.musicVideoType.uppercase(Locale.ROOT)
+                val isAtv = mvUpper == "MUSIC_VIDEO_TYPE_ATV" || t.id in songIdSet
+                val isOmv = mvUpper == "MUSIC_VIDEO_TYPE_OMV" || mvUpper == "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC"
+                val isUgc = !isAtv && !isOmv
+                val hasAtvSibling = bt.isNotBlank() && bt in strongAtvBaseTitles
+                val hasExactAtvCopy = !isAtv && tk.isNotBlank() && tk in strongAtvTrackKeys
+                val crossStreamCount = if (bt.isNotBlank()) titleStreamKinds[bt]?.size ?: 1 else 1
 
-            val sRest = songTracks.filter { it.id !in seen }
-            val vRest = videoTracks.filter { it.id !in seen }
-            var si = 0
-            var vi = 0
-            while (out.size < limit && (si < sRest.size || vi < vRest.size)) {
-                if (si < sRest.size) push(sRest[si++])
-                if (si < sRest.size) push(sRest[si++])
-                if (vi < vRest.size) push(vRest[vi++])
+                val tokRatio = if (queryTokens.isNotEmpty()) countMatchedTokens(queryTokens, hayNorm).toDouble() / queryTokens.size else 0.0
+                val exactTitleBonus = if (normQuery.isNotBlank() && titleNorm.isNotBlank() && (titleNorm == normQuery || normQuery in titleNorm)) 0.30 else 0.0
+                var lexicalScore = tokRatio * 0.75 + exactTitleBonus
+
+                val isSemanticYtmHit =
+                    tokRatio == 0.0 &&
+                        isAtv &&
+                        r.songRank <= 5 &&
+                        (crossStreamCount >= 2 || (r.broadRank <= 2 && t.playCountApprox >= 500_000L))
+                if (isSemanticYtmHit) lexicalScore += 0.80
+
+                var ytmRankScore = 0.0
+                if (r.songRank < Int.MAX_VALUE) {
+                    val songWeight = if (tokRatio >= 0.5 || isSemanticYtmHit) 1.55 else 0.65
+                    ytmRankScore += songWeight / (1.0 + 0.28 * r.songRank)
+                }
+                if (r.broadRank < Int.MAX_VALUE) {
+                    ytmRankScore += 0.75 / (1.0 + 0.30 * r.broadRank)
+                }
+                if (r.videoRank < Int.MAX_VALUE) {
+                    val videoWeight = if (hasStrongAtvQueryMatch) 0.55 else 1.25
+                    ytmRankScore += videoWeight / (1.0 + 0.35 * r.videoRank)
+                }
+                if (t.isTopResult) {
+                    val topCardBoost = when {
+                        isUgc && hasAtvSibling -> 0.15
+                        !hasStrongAtvQueryMatch && tokRatio >= 0.85 -> 1.75
+                        else -> 1.15
+                    }
+                    ytmRankScore += topCardBoost
+                }
+                if (crossStreamCount >= 2) ytmRankScore += 0.35
+
+                val relevantAtv = isAtv && (tokRatio >= 0.5 || isSemanticYtmHit)
+                var typeScore = when {
+                    relevantAtv -> 0.95
+                    isAtv -> 0.25
+                    isOmv -> 0.30
+                    else -> -0.20
+                }
+                if (isUgc && hasAtvSibling) typeScore -= 0.60
+                else if (hasExactAtvCopy) typeScore -= 0.55
+
+                val popScore = if (t.playCountApprox > 0L) {
+                    min(0.75, log10(max(10L, t.playCountApprox).toDouble()) * 0.085)
+                } else 0.0
+
+                var noisePenalty = 0.0
+                if (!queryWantsSevere && SEARCH_SEVERE_NOISE_REGEX.containsMatchIn(hayFolded)) noisePenalty -= 2.15
+                if (!queryWantsLyrics && SEARCH_LYRICS_NOISE_REGEX.containsMatchIn(hayFolded)) noisePenalty -= 1.30
+                if (!queryWantsSpam && SEARCH_SPAM_NOISE_REGEX.containsMatchIn(hayFolded)) noisePenalty -= 1.45
+                if (!queryWantsDerivative && SEARCH_DERIVATIVE_REGEX.containsMatchIn(hayFolded)) {
+                    noisePenalty -= if (isAtv) 0.45 else 0.70
+                }
+                if (!queryWantsStage && SEARCH_STAGE_CLIP_REGEX.containsMatchIn(hayFolded) && hasAtvSibling) {
+                    noisePenalty -= 0.55
+                }
+
+                val dur = t.durationMs
+                when {
+                    dur > 10L * 60_000L -> noisePenalty -= 1.30
+                    dur > 450_000L && !isAtv -> noisePenalty -= 0.65
+                    dur in 1L..44_999L -> noisePenalty -= 0.90
+                }
+
+                var personalScore = if (tasteVector != null) {
+                    SmartRecommendationEngine.scoreTrackPersonalAffinity(t, tasteVector)
+                } else 0.0
+                if (isSemanticYtmHit && personalScore >= 0.85) {
+                    personalScore += 0.45
+                }
+
+                val totalScore = lexicalScore + ytmRankScore + typeScore + popScore + noisePenalty + personalScore
+                scored.add(t to totalScore)
             }
-            generalTracks.forEach(::push)
-            return out.take(limit)
+
+            return scored
+                .sortedWith(compareByDescending<Pair<Track, Double>> { it.second }.thenByDescending { it.first.playCountApprox })
+                .take(limit)
+                .mapIndexed { idx, (track, _) -> track.copy(isTopResult = idx == 0) }
         }
 
         fun parseDurationToMs(text: String?): Long {
@@ -679,40 +886,55 @@ class YouTubeMusicClient(
         }
     }
 
-    suspend fun getSearchSuggestions(input: String): SearchSuggestionsResult = withContext(Dispatchers.IO) {
+    suspend fun getSearchSuggestions(
+        input: String,
+        tasteVector: UserTasteVector? = null
+    ): SearchSuggestionsResult = withContext(Dispatchers.IO) {
         val clean = input.trim()
         if (clean.isBlank()) return@withContext SearchSuggestionsResult()
         val cacheKey = clean.lowercase()
         val now = System.currentTimeMillis()
-        suggestionsCache[cacheKey]?.let { (ts, cached) ->
-            if (now - ts < 5L * 60L * 1000L) return@withContext cached
-        }
-        ensureVisitorData()
-        val body = buildJsonObject {
-            put("context", webRemixContext())
-            put("input", clean)
-        }.toString()
-        val root = postJson("${YTM_API}music/get_search_suggestions?prettyPrint=false", body, ytmHeaders())
-            ?: return@withContext SearchSuggestionsResult()
+        val rawResult = suggestionsCache[cacheKey]?.takeIf { now - it.first < 5L * 60L * 1000L }?.second ?: run {
+            ensureVisitorData()
+            val body = buildJsonObject {
+                put("context", webRemixContext())
+                put("input", clean)
+            }.toString()
+            val root = postJson("${YTM_API}music/get_search_suggestions?prettyPrint=false", body, ytmHeaders())
+                ?: return@withContext SearchSuggestionsResult()
 
-        val suggestionNodes = mutableListOf<JsonObject>()
-        findObjectsByKey(root, "searchSuggestionRenderer", suggestionNodes)
-        val queries = mutableListOf<String>()
-        val seenQ = HashSet<String>()
-        for (node in suggestionNodes) {
-            val text = node["suggestion"]?.jsonObject?.let { extractRunsText(it) }?.trim().orEmpty()
-            if (text.isNotBlank() && seenQ.add(text.lowercase())) {
-                queries.add(text)
+            val suggestionNodes = mutableListOf<JsonObject>()
+            findObjectsByKey(root, "searchSuggestionRenderer", suggestionNodes)
+            val queries = mutableListOf<String>()
+            val seenQ = HashSet<String>()
+            for (node in suggestionNodes) {
+                val text = node["suggestion"]?.jsonObject?.let { extractRunsText(it) }?.trim().orEmpty()
+                if (text.isNotBlank() && seenQ.add(text.lowercase())) {
+                    queries.add(text)
+                }
             }
+            val tracks = mutableListOf<Track>()
+            collectMusicRenderers(root, tracks)
+            val fresh = SearchSuggestionsResult(
+                queries = queries.take(7),
+                tracks = tracks.distinctBy { it.id }.take(8)
+            )
+            suggestionsCache[cacheKey] = now to fresh
+            fresh
         }
-        val tracks = mutableListOf<Track>()
-        collectMusicRenderers(root, tracks)
-        val result = SearchSuggestionsResult(
-            queries = queries.take(7),
-            tracks = tracks.distinctBy { it.id }.take(4)
-        )
-        suggestionsCache[cacheKey] = now to result
-        result
+
+        val rankedTracks = rawResult.tracks.mapIndexed { idx, t ->
+            val mvBonus = when (t.musicVideoType.uppercase(Locale.ROOT)) {
+                "MUSIC_VIDEO_TYPE_ATV" -> 0.85
+                "MUSIC_VIDEO_TYPE_OMV" -> 0.25
+                else -> -0.25
+            }
+            val popBonus = if (t.playCountApprox > 0L) min(0.5, log10(max(10L, t.playCountApprox).toDouble()) * 0.06) else 0.0
+            val tasteBonus = if (tasteVector != null) SmartRecommendationEngine.scoreTrackPersonalAffinity(t, tasteVector) * 0.85 else 0.0
+            t to (1.0 / (1.0 + 0.25 * idx) + mvBonus + popBonus + tasteBonus)
+        }.sortedByDescending { it.second }.take(4).map { it.first }
+
+        SearchSuggestionsResult(queries = rawResult.queries, tracks = rankedTracks)
     }
 
     suspend fun getMoodsAndGenres(): List<MoodGenreGroup> = withContext(Dispatchers.IO) {
@@ -953,7 +1175,11 @@ class YouTubeMusicClient(
         runCatching { searchYoutubeWebFallback(cleanQuery, limit) }.getOrDefault(emptyList())
     }
 
-    suspend fun searchSongs(query: String, limit: Int = 25): List<Track> = withContext(Dispatchers.IO) {
+    suspend fun searchSongs(
+        query: String,
+        limit: Int = 25,
+        tasteVector: UserTasteVector? = null
+    ): List<Track> = withContext(Dispatchers.IO) {
         val cleanQuery = query.trim()
         if (cleanQuery.isBlank()) return@withContext emptyList()
         ensureVisitorData()
@@ -981,7 +1207,8 @@ class YouTubeMusicClient(
                 songTracks = songTracks,
                 videoTracks = videoTracks,
                 topResultId = topCardId,
-                limit = limit
+                limit = limit,
+                tasteVector = tasteVector
             )
             // Automatic regular youtube.com fallback ONLY when music.youtube.com has zero strong matches
             val bestScore = merged.take(5).maxOfOrNull { queryMatchScore(cleanQuery, it) } ?: 0.0
@@ -994,7 +1221,8 @@ class YouTubeMusicClient(
                         songTracks = songTracks,
                         videoTracks = videoTracks + ytWeb,
                         topResultId = topCardId,
-                        limit = limit
+                        limit = limit,
+                        tasteVector = tasteVector
                     )
                 }
             }
@@ -1161,21 +1389,110 @@ class YouTubeMusicClient(
         }
     }
 
-    suspend fun getRelatedTracks(videoId: String, limit: Int = 15): List<Track> = withContext(Dispatchers.IO) {
+    /**
+     * Two-Graph YouTube Music Smart Radio harvester (1:1 parity with Auralis Desktop):
+     *  1) Calls `/next` (`RDAMVM<videoId>`) to extract AutoMix tracks (with musicVideoType & album),
+     *     native Radio Tuner chips (`Khám phá`, `Đình đám`, `Ít phổ biến`, mood/genre chips),
+     *     and the `Related` tab `browseId` (`MPTRt_...`).
+     *  2) Optionally fetches `browse(MPTRt_...)` (2.6s timeout cap) to harvest YTM's
+     *     "Có thể bạn cũng thích" curated studio songs for Dual-Graph Consensus scoring.
+     */
+    suspend fun getSmartRadioBundle(
+        videoId: String,
+        limit: Int = 24,
+        includeRelatedTab: Boolean = true,
+        chipParams: String = ""
+    ): SmartRadioBundle = withContext(Dispatchers.IO) {
+        if (videoId.length != 11) return@withContext SmartRadioBundle()
+        ensureVisitorData()
+
         val body = buildJsonObject {
             put("context", webRemixContext())
             put("videoId", videoId)
             put("playlistId", "RDAMVM$videoId")
             put("isAudioOnly", true)
+            put("enablePersistentPlaylistPanel", true)
+            put("tunerSettingValue", "AUTOMIX_SETTING_NORMAL")
+            if (chipParams.isNotBlank()) put("params", chipParams)
         }.toString()
 
-        val root = postJson("${YTM_API}next?prettyPrint=false", body, ytmHeaders()) ?: return@withContext emptyList()
-        val results = mutableListOf<Track>()
-        collectPlaylistPanelTracks(root, results)
-        results.filter { it.id != videoId && it.id.length == 11 }
+        val root = postJson("${YTM_API}next?prettyPrint=false", body, ytmHeaders())
+            ?: return@withContext SmartRadioBundle()
+
+        val automix = mutableListOf<Track>()
+        collectPlaylistPanelTracks(root, automix)
+        val cleanAutomix = automix
+            .filter { it.id != videoId && it.id.length == 11 }
             .distinctBy { it.id }
             .take(limit)
+
+        // Extract Radio Tuner Chips
+        val chipNodes = mutableListOf<JsonObject>()
+        findObjectsByKey(root, "chipCloudChipRenderer", chipNodes)
+        val tunerChips = ArrayList<RadioTunerChip>()
+        val seenChips = HashSet<String>()
+        for (c in chipNodes) {
+            val label = c["text"]?.jsonObject?.let { extractRunsText(it) }?.trim().orEmpty()
+            val nav = c["navigationEndpoint"]?.jsonObject
+            val params = nav?.get("queueUpdateCommand")?.jsonObject
+                ?.get("fetchContentsCommand")?.jsonObject
+                ?.get("watchEndpoint")?.jsonObject
+                ?.get("params")?.jsonPrimitive?.contentOrNull
+                ?: nav?.get("watchEndpoint")?.jsonObject?.get("params")?.jsonPrimitive?.contentOrNull
+                ?: ""
+            if (label.isNotBlank() && params.isNotBlank() && seenChips.add(label.lowercase(Locale.ROOT))) {
+                tunerChips.add(RadioTunerChip(label = label, params = params))
+            }
+        }
+
+        // Extract Related tab browseId (MPTRt_...)
+        val tabNodes = mutableListOf<JsonObject>()
+        findObjectsByKey(root, "tabRenderer", tabNodes)
+        val relatedBrowseId = tabNodes.firstNotNullOfOrNull { tab ->
+            tab["endpoint"]?.jsonObject
+                ?.get("browseEndpoint")?.jsonObject
+                ?.get("browseId")?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.startsWith("MPTRt") }
+        }
+
+        val relatedTabTracks = if (includeRelatedTab && !relatedBrowseId.isNullOrBlank() && chipParams.isBlank()) {
+            withTimeoutOrNull(2_600L) {
+                runCatching {
+                    val relBody = buildJsonObject {
+                        put("context", webRemixContext())
+                        put("browseId", relatedBrowseId)
+                    }.toString()
+                    val relRoot = postJson("${YTM_API}browse?prettyPrint=false", relBody, ytmHeaders())
+                        ?: return@runCatching emptyList<Track>()
+                    val carousels = mutableListOf<JsonObject>()
+                    findObjectsByKey(relRoot, "musicCarouselShelfRenderer", carousels)
+                    for (car in carousels) {
+                        val listItems = mutableListOf<JsonObject>()
+                        findObjectsByKey(car, "musicResponsiveListItemRenderer", listItems)
+                        if (listItems.size >= 3) {
+                            val parsed = listItems.mapNotNull { parseResponsiveListItem(it) }
+                                .filter { it.id != videoId }
+                                .distinctBy { it.id }
+                                .map { t -> t.copy(musicVideoType = t.musicVideoType.ifBlank { "MUSIC_VIDEO_TYPE_ATV" }) }
+                                .take(16)
+                            if (parsed.isNotEmpty()) return@runCatching parsed
+                        }
+                    }
+                    emptyList()
+                }.getOrDefault(emptyList())
+            }.orEmpty()
+        } else emptyList()
+
+        SmartRadioBundle(
+            automixTracks = cleanAutomix,
+            relatedTabTracks = relatedTabTracks,
+            tunerChips = tunerChips.take(8),
+            relatedBrowseId = relatedBrowseId
+        )
     }
+
+    suspend fun getRelatedTracks(videoId: String, limit: Int = 15): List<Track> =
+        getSmartRadioBundle(videoId, limit = limit, includeRelatedTab = false).automixTracks.take(limit)
 
     /**
      * Fetches a public YouTube / YouTube Music playlist directly via InnerTube browse (no login needed).
@@ -1743,6 +2060,48 @@ class YouTubeMusicClient(
         }
     }
 
+    private fun extractMusicVideoType(node: JsonObject): String {
+        fun fromWatch(ep: JsonObject?): String? =
+            ep?.get("watchEndpointMusicSupportedConfigs")?.jsonObject
+                ?.get("watchEndpointMusicConfig")?.jsonObject
+                ?.get("musicVideoType")?.jsonPrimitive?.contentOrNull
+
+        val overlayWatch = node["overlay"]?.jsonObject
+            ?.get("musicItemThumbnailOverlayRenderer")?.jsonObject
+            ?.get("content")?.jsonObject
+            ?.get("musicPlayButtonRenderer")?.jsonObject
+            ?.get("playNavigationEndpoint")?.jsonObject
+            ?.get("watchEndpoint")?.jsonObject
+        fromWatch(overlayWatch)?.let { return it }
+
+        val thumbOverlayWatch = node["thumbnailOverlay"]?.jsonObject
+            ?.get("musicItemThumbnailOverlayRenderer")?.jsonObject
+            ?.get("content")?.jsonObject
+            ?.get("musicPlayButtonRenderer")?.jsonObject
+            ?.get("playNavigationEndpoint")?.jsonObject
+            ?.get("watchEndpoint")?.jsonObject
+        fromWatch(thumbOverlayWatch)?.let { return it }
+
+        fromWatch(node["navigationEndpoint"]?.jsonObject?.get("watchEndpoint")?.jsonObject)?.let { return it }
+        fromWatch(node["onTap"]?.jsonObject?.get("watchEndpoint")?.jsonObject)?.let { return it }
+
+        val flexRunWatch = node["flexColumns"]?.jsonArray?.getOrNull(0)?.jsonObject
+            ?.get("musicResponsiveListItemFlexColumnRenderer")?.jsonObject
+            ?.get("text")?.jsonObject
+            ?.get("runs")?.jsonArray?.getOrNull(0)?.jsonObject
+            ?.get("navigationEndpoint")?.jsonObject
+            ?.get("watchEndpoint")?.jsonObject
+        fromWatch(flexRunWatch)?.let { return it }
+
+        node["title"]?.jsonObject?.get("runs")?.jsonArray?.forEach { run ->
+            fromWatch(run.jsonObject["navigationEndpoint"]?.jsonObject?.get("watchEndpoint")?.jsonObject)?.let { return it }
+        }
+        node["buttons"]?.jsonArray?.forEach { btn ->
+            fromWatch(btn.jsonObject["buttonRenderer"]?.jsonObject?.get("command")?.jsonObject?.get("watchEndpoint")?.jsonObject)?.let { return it }
+        }
+        return ""
+    }
+
     private fun parseCardShelfItem(card: JsonObject): Track? {
         val titleObj = card["title"]?.jsonObject
         val videoId = titleObj?.get("runs")?.jsonArray?.firstNotNullOfOrNull { run ->
@@ -1763,19 +2122,28 @@ class YouTubeMusicClient(
 
         val title = titleObj?.let { extractRunsText(it) }?.trim()?.takeIf { it.isNotBlank() } ?: return null
         val subRaw = card["subtitle"]?.jsonObject?.let { extractRunsText(it) }.orEmpty()
-        val subParts = subRaw.split("•", "·").map { it.trim() }.filter { it.isNotBlank() }
+        val subParts = subRaw.split("•", "·").map { it.replace('\u00A0', ' ').trim() }.filter { it.isNotBlank() }
         var durationMs = 0L
+        var playCountApprox = 0L
+        var playCountLabel = ""
         val cleanArtists = mutableListOf<String>()
         val durationRegex = Regex("""^\d{1,2}:\d{2}(:\d{2})?$""")
-        val metaNoiseRegex = Regex("""^(bài hát|song|video|lượt xem|views|lượt phát|plays|album|single|ep|\d[\d.,\s\u00A0]*[kmbtr]+)""", RegexOption.IGNORE_CASE)
+        val metaNoiseRegex = Regex("""^(bài hát|song|video|album|đĩa nhạc|single|ep|\d[\d.,\s]*[kmbtrngỳy]+)$""", RegexOption.IGNORE_CASE)
         for (part in subParts) {
             if (durationRegex.matches(part)) {
                 durationMs = parseDurationToMs(part)
-            } else if (!metaNoiseRegex.containsMatchIn(part)) {
+            } else if (COUNT_META_REGEX.containsMatchIn(part)) {
+                val (cnt, lbl) = parseApproxPlayCount(part)
+                if (cnt > playCountApprox) {
+                    playCountApprox = cnt
+                    playCountLabel = lbl
+                }
+            } else if (!metaNoiseRegex.matches(part)) {
                 cleanArtists.add(part.replace(Regex("""\s*©\uFE0F?\s*$"""), "").trim())
             }
         }
         val artist = (cleanArtists.firstOrNull() ?: "Auralis").replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
+        val musicVideoType = extractMusicVideoType(card)
         val thumb = card["thumbnail"]?.jsonObject
             ?.get("musicThumbnailRenderer")?.jsonObject
             ?.get("thumbnail")?.jsonObject
@@ -1788,7 +2156,11 @@ class YouTubeMusicClient(
             artist = artist,
             durationMs = durationMs,
             artworkUrl = upscaleArtworkUrl(thumb) ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
-            source = TrackSource.YOUTUBE
+            source = TrackSource.YOUTUBE,
+            musicVideoType = musicVideoType,
+            playCountApprox = playCountApprox,
+            playCountLabel = playCountLabel,
+            isTopResult = true
         )
     }
 
@@ -1798,20 +2170,26 @@ class YouTubeMusicClient(
                 element["playlistPanelVideoRenderer"]?.jsonObject?.let { item ->
                     val videoId = item["videoId"]?.jsonPrimitive?.contentOrNull ?: return@let
                     val title = item["title"]?.jsonObject?.let { extractRunsText(it) } ?: return@let
-                    val byline = item["shortBylineText"]?.jsonObject?.let { extractRunsText(it) }
-                        ?: item["longBylineText"]?.jsonObject?.let { extractRunsText(it) }.orEmpty()
+                    val bylineRaw = item["longBylineText"]?.jsonObject?.let { extractRunsText(it) }
+                        ?: item["shortBylineText"]?.jsonObject?.let { extractRunsText(it) }.orEmpty()
+                    val bylineParts = bylineRaw.split("•", "·").map { it.trim() }.filter { it.isNotBlank() }
+                    val artist = bylineParts.firstOrNull().orEmpty().replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
+                    val album = bylineParts.getOrNull(1)?.takeUnless { Regex("""^\d{4}$""").matches(it) }.orEmpty()
                     val durationText = item["lengthText"]?.jsonObject?.let { extractRunsText(it) }
+                    val mvType = extractMusicVideoType(item)
                     val thumb = item["thumbnail"]?.jsonObject?.get("thumbnails")?.jsonArray
                         ?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
                     out.add(
                         Track(
                             id = videoId,
                             title = title,
-                            artist = byline.substringBefore(" • ").trim(),
+                            artist = artist,
+                            album = album,
                             durationMs = parseDurationToMs(durationText),
                             artworkUrl = upscaleArtworkUrl(thumb)
                                 ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
-                            source = TrackSource.YOUTUBE
+                            source = TrackSource.YOUTUBE,
+                            musicVideoType = mvType
                         )
                     )
                 }
@@ -1833,33 +2211,42 @@ class YouTubeMusicClient(
         if (videoId.length != 11) return null
 
         val flexColumns = item["flexColumns"]?.jsonArray.orEmpty()
-        val title = flexColumns.getOrNull(0)?.jsonObject
-            ?.get("musicResponsiveListItemFlexColumnRenderer")?.jsonObject
-            ?.get("text")?.jsonObject
-            ?.let { extractRunsText(it) }
-            ?.takeIf { it.isNotBlank() }
-            ?: return null
-
-        val metaRuns = flexColumns.getOrNull(1)?.jsonObject
-            ?.get("musicResponsiveListItemFlexColumnRenderer")?.jsonObject
-            ?.get("text")?.jsonObject
-            ?.get("runs")?.jsonArray
-            ?.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull }
-            .orEmpty()
-
-        val cleanedMeta = metaRuns.filter { it.trim() != "•" && it.trim() != "·" && it.isNotBlank() }
-        val durationPart = cleanedMeta.lastOrNull { it.matches(Regex("""\d+:\d{2}(:\d{2})?""")) }
-        val nonDuration = cleanedMeta.filterNot {
-            it == durationPart ||
-                it.equals("Song", true) ||
-                it.equals("Video", true) ||
-                it.equals("Bài hát", true) ||
-                it.contains("plays", true) ||
-                it.contains("views", true) ||
-                it.contains("lượt", true)
+        val texts = flexColumns.mapNotNull { col ->
+            col.jsonObject["musicResponsiveListItemFlexColumnRenderer"]?.jsonObject
+                ?.get("text")?.jsonObject
+                ?.let { extractRunsText(it) }
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
         }
-        val artist = nonDuration.firstOrNull().orEmpty()
-        val album = nonDuration.getOrNull(1).orEmpty()
+        val title = texts.firstOrNull() ?: return null
+        val metaParts = texts.drop(1)
+            .joinToString(" • ")
+            .split("•", "·")
+            .map { it.replace('\u00A0', ' ').trim() }
+            .filter { it.isNotBlank() }
+
+        val durationRegex = Regex("""^\d{1,2}:\d{2}(:\d{2})?$""")
+        val metaNoiseRegex = Regex("""^(bài hát|song|video|album|đĩa nhạc|single|ep|\d[\d.,\s]*[kmbtrngỳy]+)$""", RegexOption.IGNORE_CASE)
+        var durationMs = 0L
+        var playCountApprox = 0L
+        var playCountLabel = ""
+        val cleanArtists = mutableListOf<String>()
+        for (part in metaParts) {
+            if (durationRegex.matches(part)) {
+                durationMs = parseDurationToMs(part)
+            } else if (COUNT_META_REGEX.containsMatchIn(part)) {
+                val (cnt, lbl) = parseApproxPlayCount(part)
+                if (cnt > playCountApprox) {
+                    playCountApprox = cnt
+                    playCountLabel = lbl
+                }
+            } else if (!metaNoiseRegex.matches(part)) {
+                cleanArtists.add(part.replace(Regex("""\s*©\uFE0F?\s*$"""), "").trim())
+            }
+        }
+        val artist = cleanArtists.firstOrNull().orEmpty().replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
+        val album = cleanArtists.getOrNull(1).orEmpty()
+        val musicVideoType = extractMusicVideoType(item)
 
         val thumb = item["thumbnail"]?.jsonObject
             ?.get("musicThumbnailRenderer")?.jsonObject
@@ -1872,9 +2259,12 @@ class YouTubeMusicClient(
             title = title,
             artist = artist,
             album = album,
-            durationMs = parseDurationToMs(durationPart),
+            durationMs = durationMs,
             artworkUrl = upscaleArtworkUrl(thumb) ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
-            source = TrackSource.YOUTUBE
+            source = TrackSource.YOUTUBE,
+            musicVideoType = musicVideoType,
+            playCountApprox = playCountApprox,
+            playCountLabel = playCountLabel
         )
     }
 

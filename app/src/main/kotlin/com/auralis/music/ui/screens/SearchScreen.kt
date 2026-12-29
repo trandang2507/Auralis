@@ -40,6 +40,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.Person
@@ -463,19 +464,44 @@ fun SearchScreen(
                     }
                 }
             } else {
-                itemsIndexed(onlineResults, key = { _, t -> "sr_${t.id}" }) { idx, track ->
-                    TrackRowItem(
-                        track = track,
-                        isActive = track.id == activeTrackId,
+                val topResult = onlineResults.first()
+                val remaining = onlineResults.drop(1)
+                item(key = "sr_top_card_${topResult.id}") {
+                    SearchTopResultCard(
+                        track = topResult,
+                        isActive = topResult.id == activeTrackId,
                         isPlaying = isPlaying,
-                        downloadProgress = activeDownloads[track.id],
-                        onClick = {
+                        onPlay = {
                             haptics.trigger(HapticCue.PLAY)
-                            onPlayTrackRadio(track)
+                            onPlayTrackRadio(topResult)
                         },
-                        onMoreClick = { onTrackMore(track) },
-                        modifier = Modifier.padding(horizontal = 8.dp)
+                        onMoreClick = { onTrackMore(topResult) },
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
                     )
+                }
+                if (remaining.isNotEmpty()) {
+                    item(key = "sr_more_header") {
+                        Text(
+                            text = "Bài hát & Kết quả liên quan",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = ext.subtleText,
+                            modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 10.dp, bottom = 4.dp)
+                        )
+                    }
+                    itemsIndexed(remaining, key = { _, t -> "sr_${t.id}" }) { _, track ->
+                        TrackRowItem(
+                            track = track,
+                            isActive = track.id == activeTrackId,
+                            isPlaying = isPlaying,
+                            downloadProgress = activeDownloads[track.id],
+                            onClick = {
+                                haptics.trigger(HapticCue.PLAY)
+                                onPlayTrackRadio(track)
+                            },
+                            onMoreClick = { onTrackMore(track) },
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        )
+                    }
                 }
             }
         } else {
@@ -811,6 +837,140 @@ private fun BoxScope.TiltedMiniCover(
             TrackArtwork(artworkUrl = url, contentDescription = null, size = size, cornerRadius = 9.dp)
         } else {
             Icon(Icons.Rounded.MusicNote, null, tint = Color.White.copy(alpha = 0.25f), modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun SearchTopResultCard(
+    track: Track,
+    isActive: Boolean,
+    isPlaying: Boolean,
+    onPlay: () -> Unit,
+    onMoreClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ext = LocalAuralisColors.current
+    val typeLabel = when {
+        track.musicVideoType.equals("MUSIC_VIDEO_TYPE_ATV", ignoreCase = true) -> "Bài hát"
+        track.musicVideoType.equals("MUSIC_VIDEO_TYPE_OMV", ignoreCase = true) -> "MV chính thức"
+        else -> "Video"
+    }
+    val metaLine = buildList {
+        add(typeLabel)
+        if (track.album.isNotBlank()) add(track.album)
+        if (track.playCountLabel.isNotBlank()) add(track.playCountLabel)
+        if (track.durationMs > 0L) add(track.formattedDuration)
+    }.joinToString(" • ")
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Text(
+            text = "KẾT QUẢ HÀNG ĐẦU",
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.08.em
+            ),
+            color = ext.subtleText,
+            modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
+        )
+        SpringPressable(
+            onClick = onPlay,
+            shape = RoundedCornerShape(22.dp),
+            pressedScale = 0.98f,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.primary.copy(alpha = if (ext.isDark) 0.16f else 0.10f),
+                            ext.cardSurface
+                        )
+                    )
+                )
+                .border(
+                    width = if (isActive) 1.2.dp else 0.7.dp,
+                    color = if (isActive) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f) else ext.chromeHairline,
+                    shape = RoundedCornerShape(22.dp)
+                )
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                TrackArtwork(
+                    artworkUrl = track.artworkUrl,
+                    contentDescription = track.title,
+                    size = 76.dp,
+                    cornerRadius = 15.dp
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = metaLine,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = track.displayArtist,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ext.subtleText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(ext.chipSelectedBg)
+                                .clickable(onClick = onPlay)
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = "Phát",
+                                tint = ext.chipSelectedFg,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (isActive && isPlaying) "Đang phát" else "Phát ngay",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = ext.chipSelectedFg
+                            )
+                        }
+                        IconButton(onClick = onMoreClick, modifier = Modifier.size(30.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreHoriz,
+                                contentDescription = "Tùy chọn",
+                                tint = ext.subtleText,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

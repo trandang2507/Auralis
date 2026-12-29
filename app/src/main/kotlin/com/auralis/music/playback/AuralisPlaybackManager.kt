@@ -44,7 +44,8 @@ data class PlaybackUiState(
     val repeatMode: RepeatModeState = RepeatModeState.OFF,
     val playbackSpeed: Float = 1.0f,
     val sleepTimerRemainingMs: Long? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val radioMode: RadioTunerMode = RadioTunerMode.BALANCED
 )
 
 class AuralisPlaybackManager(
@@ -649,6 +650,14 @@ class AuralisPlaybackManager(
         _state.update { it.copy(errorMessage = null) }
     }
 
+    fun setRadioTunerMode(mode: RadioTunerMode) {
+        if (_state.value.radioMode == mode) return
+        _state.update { it.copy(radioMode = mode) }
+        val current = _state.value.currentTrack ?: return
+        val nonce = ++radioRequestNonce
+        appendSmartRadio(current, expectedNonce = nonce, mode = mode, replaceUpcoming = true)
+    }
+
     private fun scheduleNearbyPrefetch(queue: List<Track>, currentIndex: Int) {
         if (queue.isEmpty() || currentIndex !in queue.indices) return
         prefetchJob?.cancel()
@@ -674,7 +683,12 @@ class AuralisPlaybackManager(
         }
     }
 
-    private fun appendSmartRadio(seedTrack: Track, expectedNonce: Long?) {
+    private fun appendSmartRadio(
+        seedTrack: Track,
+        expectedNonce: Long?,
+        mode: RadioTunerMode = _state.value.radioMode,
+        replaceUpcoming: Boolean = false
+    ) {
         radioJob?.cancel()
         radioJob = scope.launch(Dispatchers.IO) {
             var seedVideoId = if (seedTrack.source == TrackSource.YOUTUBE && seedTrack.id.length == 11) {
@@ -687,35 +701,83 @@ class AuralisPlaybackManager(
                 if (hit != null && hit.id.length == 11) seedVideoId = hit.id
             }
 
-            val related = if (seedVideoId != null) {
-                runCatching { ytClient.getRelatedTracks(seedVideoId, limit = 24) }.getOrDefault(emptyList())
-            } else emptyList()
+            var automixTracks = emptyList<Track>()
+            var relatedTabTracks = emptyList<Track>()
+            if (seedVideoId != null) {
+                val baseBundle = runCatching {
+                    ytClient.getSmartRadioBundle(seedVideoId, limit = 24, includeRelatedTab = true)
+                }.getOrNull()
+                if (baseBundle != null) {
+                    automixTracks = baseBundle.automixTracks
+                    relatedTabTracks = baseBundle.relatedTabTracks
+
+                    if ((mode == RadioTunerMode.DISCOVER || mode == RadioTunerMode.POPULAR) && baseBundle.tunerChips.isNotEmpty()) {
+                        val matcher = if (mode == RadioTunerMode.DISCOVER) {
+                            Regex("khám phá|discover|ít phổ biến|deep", RegexOption.IGNORE_CASE)
+                        } else {
+                            Regex("đình đám|popular|quen", RegexOption.IGNORE_CASE)
+                        }
+                        val chip = baseBundle.tunerChips.firstOrNull { matcher.containsMatchIn(it.label) }
+                        if (chip != null) {
+                            val tuned = runCatching {
+                                ytClient.getSmartRadioBundle(
+                                    videoId = seedVideoId,
+                                    limit = 24,
+                                    includeRelatedTab = false,
+                                    chipParams = chip.params
+                                )
+                            }.getOrNull()
+                            if (tuned != null && tuned.automixTracks.size >= 4) {
+                                automixTracks = tuned.automixTracks
+                            }
+                        }
+                    }
+                }
+            }
 
             val frequent = runCatching {
                 dao.getFrequentlyCompletedSnapshot().map { it.toModel() }
             }.getOrDefault(emptyList())
+            val favorites = runCatching {
+                dao.getFavoritesSnapshot().map { it.toModel() }
+            }.getOrDefault(emptyList())
+            val history = runCatching {
+                dao.getHistorySnapshot().map { it.toModel() }
+            }.getOrDefault(emptyList())
             val heavilySkipped = runCatching {
                 dao.getHeavilySkippedIdsSnapshot().toSet()
             }.getOrDefault(emptySet())
-            val recentIds = runCatching {
-                dao.getHistorySnapshot().take(4).map { it.id }
-            }.getOrDefault(emptyList())
+            val recentIds = history.take(6).map { it.id }
 
             launch(Dispatchers.Main.immediate) {
                 if (expectedNonce != null && expectedNonce != radioRequestNonce) return@launch
                 val ctrl = controller ?: return@launch
-                val existingIds = (0 until ctrl.mediaItemCount).map { ctrl.getMediaItemAt(it).mediaId }.toSet()
+                val curIdx = ctrl.currentMediaItemIndex.coerceAtLeast(0)
+                val existingIds = if (replaceUpcoming) {
+                    (0..curIdx.coerceAtMost((ctrl.mediaItemCount - 1).coerceAtLeast(0)))
+                        .mapNotNull { i -> if (i < ctrl.mediaItemCount) ctrl.getMediaItemAt(i).mediaId else null }
+                        .toSet()
+                } else {
+                    (0 until ctrl.mediaItemCount).map { ctrl.getMediaItemAt(it).mediaId }.toSet()
+                }
                 val blended = SmartRecommendationEngine.buildSmartUpNextQueue(
                     seedTrack = seedTrack,
-                    relatedTracks = related,
+                    relatedTracks = automixTracks,
+                    relatedTabTracks = relatedTabTracks,
                     frequentTracks = frequent,
+                    favorites = favorites,
+                    history = history,
                     existingIds = existingIds,
                     recentIds = recentIds,
                     heavilySkippedIds = heavilySkipped,
+                    mode = mode,
                     limit = 16
                 )
                 blended.forEach { trackRegistry[it.id] = it }
                 if (blended.isNotEmpty()) {
+                    if (replaceUpcoming && ctrl.mediaItemCount > curIdx + 1) {
+                        ctrl.removeMediaItems(curIdx + 1, ctrl.mediaItemCount)
+                    }
                     ctrl.addMediaItems(blended.map { AuralisMediaService.trackToMediaItem(it) })
                     syncFromController(ctrl)
                     val st = _state.value

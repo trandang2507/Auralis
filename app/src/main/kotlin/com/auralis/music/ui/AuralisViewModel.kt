@@ -30,7 +30,9 @@ import com.auralis.music.data.remote.MoodGenreItem
 import com.auralis.music.data.remote.SearchSuggestionsResult
 import com.auralis.music.data.remote.YouTubeMusicClient
 import com.auralis.music.playback.PlaybackUiState
+import com.auralis.music.playback.RadioTunerMode
 import com.auralis.music.playback.SmartRecommendationEngine
+import com.auralis.music.playback.UserTasteVector
 import com.auralis.music.ui.components.ConnectRemoteUiState
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -333,35 +335,62 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
             favorites = favs,
             history = hist,
             heavilySkippedIds = heavilySkipped,
-            maxSeeds = 3
+            maxSeeds = 4
         )
         val seedIds = LinkedHashSet<String>().apply {
             taste.seeds.forEach { add(it.id) }
             taste.topArtist?.seed?.id?.let { add(it) }
-        }
+        }.toList()
 
         coroutineScope {
             val generalDef = async { runCatching { container.ytClient.getHomeFeed() }.getOrDefault(emptyList()) }
             val newRelDef = async { runCatching { container.ytClient.getNewReleases() }.getOrNull() }
-            val radioDefs = seedIds.map { sid ->
+            val radioDefs = seedIds.mapIndexed { idx, sid ->
                 async {
-                    sid to runCatching { container.ytClient.getRelatedTracks(sid, limit = 18) }.getOrDefault(emptyList())
+                    sid to runCatching {
+                        container.ytClient.getSmartRadioBundle(sid, limit = 18, includeRelatedTab = idx < 2)
+                    }.getOrNull()
                 }
             }
 
-            val radioBySeedId = radioDefs.associate { it.await() }
+            val bundles = radioDefs.map { it.await() }
+            val radioBySeedId = LinkedHashMap<String, List<Track>>()
+            val relatedBySeedId = LinkedHashMap<String, List<Track>>()
+            for ((sid, bundle) in bundles) {
+                radioBySeedId[sid] = bundle?.automixTracks.orEmpty()
+                if (!bundle?.relatedTabTracks.isNullOrEmpty()) {
+                    relatedBySeedId[sid] = bundle!!.relatedTabTracks
+                }
+            }
             val newRelTracks = withTimeoutOrNull(3_500L) { newRelDef.await() }?.combinedTracks.orEmpty()
             SmartRecommendationEngine.buildPersonalizedHomeShelves(
                 seeds = taste.seeds,
                 topArtist = taste.topArtist,
                 radioBySeedId = radioBySeedId,
+                relatedBySeedId = relatedBySeedId,
                 frequentTracks = taste.frequentTracks,
                 favorites = taste.cleanFavorites,
+                history = hist,
                 newReleaseTracks = newRelTracks,
                 generalHomeSections = generalDef.await(),
-                heavilySkippedIds = taste.heavilySkippedIds
+                heavilySkippedIds = taste.heavilySkippedIds,
+                tasteVector = taste.tasteVector
             )
         }
+    }
+
+    private suspend fun buildCurrentTasteVector(): UserTasteVector = withContext(Dispatchers.IO) {
+        val dao = container.database.dao()
+        val frequent = runCatching { dao.getFrequentlyCompletedSnapshot().map { it.toModel() } }.getOrDefault(emptyList())
+        val favs = runCatching { dao.getFavoritesSnapshot().map { it.toModel() } }.getOrDefault(emptyList())
+        val hist = runCatching { dao.getHistorySnapshot().map { it.toModel() } }.getOrDefault(emptyList())
+        val skipped = runCatching { dao.getHeavilySkippedIdsSnapshot().toSet() }.getOrDefault(emptySet())
+        SmartRecommendationEngine.buildUserTasteVector(
+            frequentTracks = frequent,
+            favorites = favs,
+            history = hist,
+            heavilySkippedIds = skipped
+        )
     }
 
     fun updateSearchQuery(query: String) {
@@ -379,7 +408,8 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
         val clean = query.trim()
         suggestJob = viewModelScope.launch {
             delay(160L)
-            val sug = runCatching { container.ytClient.getSearchSuggestions(clean) }
+            val taste = buildCurrentTasteVector()
+            val sug = runCatching { container.ytClient.getSearchSuggestions(clean, tasteVector = taste) }
                 .getOrDefault(SearchSuggestionsResult())
             if (_searchQuery.value.trim() == clean) {
                 _searchSuggestions.value = sug
@@ -422,7 +452,8 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
     private suspend fun executeSearch(query: String) {
         _isSearching.value = true
         searchPrefetchJob?.cancel()
-        val results = runCatching { container.ytClient.searchSongs(query, limit = 25) }
+        val taste = buildCurrentTasteVector()
+        val results = runCatching { container.ytClient.searchSongs(query, limit = 25, tasteVector = taste) }
             .getOrDefault(emptyList())
         _searchResults.value = results
         _isSearching.value = false
@@ -471,6 +502,10 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
 
     fun removeFromQueue(index: Int) = container.playbackManager.removeFromQueue(index)
     fun jumpToQueueIndex(index: Int) = container.playbackManager.jumpToQueueIndex(index)
+    fun setRadioTunerMode(mode: RadioTunerMode) {
+        container.playbackManager.setRadioTunerMode(mode)
+        showToast("Đã chỉnh Radio theo gu \"${mode.labelVi}\"")
+    }
     fun togglePlayPause() = container.playbackManager.togglePlayPause()
     fun skipNext() = container.playbackManager.skipNext()
     fun skipPrevious() = container.playbackManager.skipPrevious()

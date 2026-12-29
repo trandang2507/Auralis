@@ -499,4 +499,104 @@ class AuralisUnitTests {
         val fullBleed = IntArray(w * h) { 0xFF607080.toInt() }
         assertNull(detectLetterboxCropBounds(fullBleed, w, h))
     }
+
+    @Test
+    fun ytmGradeSearchRanking_preservesSemanticTopResultAndPrioritizesAtvStudioSongs() {
+        assertEquals(9_000_000L, YouTubeMusicClient.parseApproxPlayCount("9\u00A0Tr lượt phát").first)
+        assertEquals(7_800_000L, YouTubeMusicClient.parseApproxPlayCount("7,8\u00A0Tr lượt xem").first)
+        assertEquals(275_000L, YouTubeMusicClient.parseApproxPlayCount("275\u00A0N lượt xem").first)
+        assertEquals(502_000L, YouTubeMusicClient.parseApproxPlayCount("502K views").first)
+
+        // Scenario A: "1TINHYEU" -> Studio ATV (3:41) MUST beat 5:02 Performance UGC, 14:18 Live Stage, 8:03 [LYRICS], and Karaoke
+        val perfClip = Track(
+            id = "4FMKF6dDEBo",
+            title = "1TINHYEU - Robber rủ YoungPuppy kể câu chuyện tình yêu cực cuốn | Rap Việt 2024 [Performance]",
+            artist = "Vie Channel - MUSIC",
+            durationMs = 302_000L,
+            musicVideoType = "MUSIC_VIDEO_TYPE_UGC",
+            playCountApprox = 7_800_000L,
+            isTopResult = true
+        )
+        val liveStage14m = Track(
+            id = "e2A5b-OBpgY",
+            title = "1TINHYEU - Robber ft. YoungPuppy unlock với bản rap love cực yêu | Rap Việt 2024 [Live Stage]",
+            artist = "Vie Channel",
+            durationMs = 858_000L,
+            musicVideoType = "MUSIC_VIDEO_TYPE_UGC",
+            playCountApprox = 275_000L
+        )
+        val studioSong = Track(
+            id = "HshxXPNeurg",
+            title = "1TINHYEU (cùng với Robber)",
+            artist = "RAP VIỆT",
+            album = "RAP VIỆT 2024 - Tập 13",
+            durationMs = 221_000L,
+            musicVideoType = "MUSIC_VIDEO_TYPE_ATV",
+            playCountApprox = 9_000_000L
+        )
+        val lyricsClip = Track(
+            id = "bSyDwzX9d4c",
+            title = "[LYRICS] 1TINHYEU - Robber ft.Young Puppy | RAP VIỆT 2024",
+            artist = "VieShows",
+            durationMs = 483_000L,
+            musicVideoType = "MUSIC_VIDEO_TYPE_UGC",
+            playCountApprox = 217_000L
+        )
+        val karaokeClip = Track(
+            id = "GhlE8uJid3Q",
+            title = "Karaoke 1TINHYEU (Có Hook) - Robber, YoungPuppy | Beat Chuẩn",
+            artist = "ZKN Music",
+            durationMs = 221_000L,
+            musicVideoType = "MUSIC_VIDEO_TYPE_UGC",
+            playCountApprox = 82_000L
+        )
+
+        val ranked1 = YouTubeMusicClient.mergeUnifiedSearchResults(
+            query = "1TINHYEU",
+            generalTracks = listOf(perfClip, liveStage14m),
+            songTracks = listOf(studioSong),
+            videoTracks = listOf(perfClip, liveStage14m, lyricsClip, karaokeClip),
+            topResultId = perfClip.id,
+            limit = 10
+        )
+        assertEquals("HshxXPNeurg", ranked1.first().id)
+        assertEquals("GhlE8uJid3Q", ranked1.last().id)
+
+        // Scenario B: "one love" -> cross-lingual 1TINHYEU survives in Top 4 anonymously & hits #1 with user taste!
+        val songsOL = listOf(
+            Track(id = "82aNWc1iNcM", title = "One Love", artist = "ARASHI", durationMs = 286_000L, musicVideoType = "MUSIC_VIDEO_TYPE_ATV", playCountApprox = 45_000_000L),
+            Track(id = "Rc7cK0jjpL8", title = "One Love", artist = "Blue", durationMs = 208_000L, musicVideoType = "MUSIC_VIDEO_TYPE_ATV", playCountApprox = 325_000_000L),
+            Track(id = "1FdMm_O7it8", title = "One Love", artist = "Shubh", durationMs = 160_000L, musicVideoType = "MUSIC_VIDEO_TYPE_ATV", playCountApprox = 478_000_000L),
+            studioSong,
+            Track(id = "tfy6FSvGgfA", title = "One Love (cùng với Kae Wax)", artist = "Emiky RSA", durationMs = 196_000L, musicVideoType = "MUSIC_VIDEO_TYPE_ATV", playCountApprox = 162_000L)
+        )
+        val videosOL = listOf(
+            perfClip,
+            Track(id = "GFGPSx6cPN0", title = "One Love", artist = "Blue", durationMs = 211_000L, musicVideoType = "MUSIC_VIDEO_TYPE_OMV", playCountApprox = 230_000_000L)
+        )
+
+        val anonOL = YouTubeMusicClient.mergeUnifiedSearchResults(
+            query = "one love",
+            generalTracks = emptyList(),
+            songTracks = songsOL,
+            videoTracks = videosOL,
+            limit = 10
+        )
+        val anonIdx = anonOL.indexOfFirst { it.id == "HshxXPNeurg" }
+        assertTrue("Expected 1TINHYEU in Top 4 for anonymous VN user, got $anonIdx", anonIdx in 0..3)
+
+        val taste = com.auralis.music.playback.SmartRecommendationEngine.buildUserTasteVector(
+            history = listOf(perfClip),
+            favorites = listOf(Track(id = "favRap", title = "để dành cho em", artist = "Dangrangto", isFavorite = true))
+        )
+        val persOL = YouTubeMusicClient.mergeUnifiedSearchResults(
+            query = "one love",
+            generalTracks = emptyList(),
+            songTracks = songsOL,
+            videoTracks = videosOL,
+            limit = 10,
+            tasteVector = taste
+        )
+        assertEquals("HshxXPNeurg", persOL.first().id)
+    }
 }

@@ -10,6 +10,7 @@ const {
   YouTubeMusicClient,
   upscaleArtworkUrl,
   parseDurationToMs,
+  parseApproxPlayCount,
   extractVideoIdFromUrl,
   argbIntToRgb,
   computeProbeOffset,
@@ -53,6 +54,7 @@ const {
   isUnwantedRadioVariant,
   shouldCountCompletedListen,
   isQuickSkip,
+  buildUserTasteVector,
   rankFrequentlyCompleted,
   buildSmartUpNextQueue,
   selectTasteSeeds,
@@ -653,8 +655,9 @@ test('Recommendation engine filters beat/karaoke junk, counts only true >=75% li
     recentIds: [],
     limit: 10
   });
-  // First 2 are clean genre-matched Radio tracks, 3rd is user's truly most-completed song, zero beat spam or skipped tracks!
-  assert.deepEqual(upNext.map((t) => t.id), ['r2', 'r3', 'trueFav', 'r4']);
+  // MMR artist diversity spaces RHYDER (r3) ahead of another WREN EVANS track (r2) right after seed WREN EVANS,
+  // weaves in user's truly most-completed song at slot #3, and strips beat spam & quick-skipped tracks!
+  assert.deepEqual(upNext.map((t) => t.id), ['r3', 'r2', 'trueFav', 'r4']);
 });
 
 test('Taste-personalized Home Engine builds For You + Similar Artist + New Releases above trends & selects taste-first Hero', () => {
@@ -1076,4 +1079,113 @@ test('StreamProxy upgrades blurry YouTube hqdefault?sqp thumbnails to 1280x720 m
   );
   const gUrl = 'https://lh3.googleusercontent.com/abc=w1200-h1200-l90-rj';
   assert.deepEqual(buildYouTubeHdThumbCandidates(gUrl), [gUrl]);
+});
+
+test('YTM-grade search ranking: preserves cross-lingual Top Result ("one love" -> 1TINHYEU), ranks ATV studio above TV/Lyrics/Karaoke clips', () => {
+  // Play count parser handles Vietnamese NBSP units & English units cleanly
+  assert.equal(parseApproxPlayCount('9\u00a0Tr lượt phát').count, 9_000_000);
+  assert.equal(parseApproxPlayCount('7,8\u00a0Tr lượt xem').count, 7_800_000);
+  assert.equal(parseApproxPlayCount('275\u00a0N lượt xem').count, 275_000);
+  assert.equal(parseApproxPlayCount('1,4 Tỷ lượt xem').count, 1_400_000_000);
+  assert.equal(parseApproxPlayCount('502K views').count, 502_000);
+
+  // Scenario A: "1TINHYEU" — Studio ATV (3:41) MUST rank #1 above 5:02 Performance UGC, 14:18 Live Stage, 8:03 [LYRICS], and Karaoke!
+  const general1 = [
+    { id: '4FMKF6dDEBo', title: '1TINHYEU - Robber rủ YoungPuppy kể câu chuyện tình yêu cực cuốn | Rap Việt 2024 [Performance]', artist: 'Vie Channel - MUSIC', durationMs: 302_000, musicVideoType: 'MUSIC_VIDEO_TYPE_UGC', playCountApprox: 7_800_000, isTopResult: true },
+    { id: 'e2A5b-OBpgY', title: '1TINHYEU - Robber ft. YoungPuppy unlock với bản rap love cực yêu | Rap Việt 2024 [Live Stage]', artist: 'Vie Channel', durationMs: 858_000, musicVideoType: 'MUSIC_VIDEO_TYPE_UGC', playCountApprox: 275_000 }
+  ];
+  const songs1 = [
+    { id: 'HshxXPNeurg', title: '1TINHYEU (cùng với Robber)', artist: 'RAP VIỆT', album: 'RAP VIỆT 2024 - Tập 13', durationMs: 221_000, musicVideoType: 'MUSIC_VIDEO_TYPE_ATV', playCountApprox: 9_000_000 },
+    { id: '0Q__H59P-cY', title: 'Tình Yêu Bận Bịu (cùng với tlinh và Anh Tú)', artist: 'RAP VIỆT', album: 'Rap Việt Mùa 1', durationMs: 193_000, musicVideoType: 'MUSIC_VIDEO_TYPE_ATV', playCountApprox: 225_000 }
+  ];
+  const videos1 = [
+    general1[0],
+    general1[1],
+    { id: 'bSyDwzX9d4c', title: '[LYRICS] 1TINHYEU - Robber ft.Young Puppy | RAP VIỆT 2024', artist: 'VieShows', durationMs: 483_000, musicVideoType: 'MUSIC_VIDEO_TYPE_UGC', playCountApprox: 217_000 },
+    { id: 'GhlE8uJid3Q', title: 'Karaoke 1TINHYEU (Có Hook) - Robber, YoungPuppy | Beat Chuẩn', artist: 'ZKN Music', durationMs: 221_000, musicVideoType: 'MUSIC_VIDEO_TYPE_UGC', playCountApprox: 82_000 }
+  ];
+  const ranked1 = mergeUnifiedSearchResults('1TINHYEU', general1, songs1, videos1, 10);
+  assert.equal(ranked1[0].id, 'HshxXPNeurg', 'Official 3:41 ATV studio song must beat 5:02 TV Performance clip');
+  assert.ok(
+    ranked1.findIndex((t) => t.id === 'e2A5b-OBpgY') > ranked1.findIndex((t) => t.id === 'HshxXPNeurg'),
+    '14:18 Live Stage episode must be demoted below studio songs'
+  );
+  assert.ok(
+    ranked1.findIndex((t) => t.id === 'GhlE8uJid3Q') === ranked1.length - 1,
+    'Karaoke must sink to the bottom'
+  );
+
+  // Scenario B: "one love" — cross-lingual YTM semantic hit 1TINHYEU (songRank=3, 9M plays, videoRank=0)
+  // MUST survive in Top 4 for anonymous users AND jump to #1 when user listens to 1TINHYEU / Rap Việt!
+  const songsOL = [
+    { id: '82aNWc1iNcM', title: 'One Love', artist: 'ARASHI', album: 'One Love', durationMs: 286_000, musicVideoType: 'MUSIC_VIDEO_TYPE_ATV', playCountApprox: 45_000_000 },
+    { id: 'Rc7cK0jjpL8', title: 'One Love', artist: 'Blue', album: 'One Love', durationMs: 208_000, musicVideoType: 'MUSIC_VIDEO_TYPE_ATV', playCountApprox: 325_000_000 },
+    { id: '1FdMm_O7it8', title: 'One Love', artist: 'Shubh', album: 'One Love', durationMs: 160_000, musicVideoType: 'MUSIC_VIDEO_TYPE_ATV', playCountApprox: 478_000_000 },
+    { id: 'HshxXPNeurg', title: '1TINHYEU (cùng với Robber)', artist: 'RAP VIỆT', album: 'RAP VIỆT 2024 - Tập 13', durationMs: 221_000, musicVideoType: 'MUSIC_VIDEO_TYPE_ATV', playCountApprox: 9_000_000 },
+    { id: 'tfy6FSvGgfA', title: 'One Love (cùng với Kae Wax)', artist: 'Emiky RSA', album: 'Dabi Lisempini', durationMs: 196_000, musicVideoType: 'MUSIC_VIDEO_TYPE_ATV', playCountApprox: 162_000 }
+  ];
+  const videosOL = [
+    general1[0],
+    { id: 'GFGPSx6cPN0', title: 'One Love', artist: 'Blue', durationMs: 211_000, musicVideoType: 'MUSIC_VIDEO_TYPE_OMV', playCountApprox: 230_000_000 }
+  ];
+
+  const anonOL = mergeUnifiedSearchResults('one love', [], songsOL, videosOL, { limit: 10 });
+  const anonIdx = anonOL.findIndex((t) => t.id === 'HshxXPNeurg');
+  assert.ok(anonIdx >= 0 && anonIdx <= 3, `Expected 1TINHYEU in Top 4 for anonymous VN user, got index ${anonIdx}`);
+
+  const taste = buildUserTasteVector({
+    history: [general1[0]],
+    favorites: [{ id: 'favRap', title: 'để dành cho em', artist: 'Dangrangto' }]
+  });
+  const persOL = mergeUnifiedSearchResults('one love', [], songsOL, videosOL, { limit: 10, tasteVector: taste });
+  assert.equal(persOL[0].id, 'HshxXPNeurg', 'Personalized search for "one love" must crown 1TINHYEU #1 like YouTube Music');
+});
+
+test('Dual-graph Up-Next Radio honors Dual-Graph consensus, Discover unheard mode, MMR artist spacing, and UI Top-Result + Radio Tuner wiring', () => {
+  const seed = { id: 'HshxXPNeurg', title: '1TINHYEU (cùng với Robber)', artist: 'RAP VIỆT', durationMs: 221_000, source: 'YOUTUBE' };
+  const automix = [
+    { id: 'a1', title: 'Track A1', artist: 'RAP VIỆT', durationMs: 200_000, musicVideoType: 'MUSIC_VIDEO_TYPE_ATV' },
+    { id: 'a2', title: 'Track A2', artist: 'RAP VIỆT', durationMs: 205_000, musicVideoType: 'MUSIC_VIDEO_TYPE_ATV' },
+    { id: 'shared1', title: 'Không Thể Say', artist: 'HIEUTHUHAI', durationMs: 229_000, musicVideoType: 'MUSIC_VIDEO_TYPE_ATV' },
+    { id: 'a3', title: 'PHÓNG ZÌN ZÌN', artist: 'tlinh và Low G', durationMs: 203_000, musicVideoType: 'MUSIC_VIDEO_TYPE_ATV' },
+    { id: 'longClip', title: 'Full Show 14 Min', artist: 'Vie Channel', durationMs: 860_000, musicVideoType: 'MUSIC_VIDEO_TYPE_UGC' }
+  ];
+  const relatedTab = [
+    { id: 'shared1', title: 'Không Thể Say', artist: 'HIEUTHUHAI', durationMs: 229_000, musicVideoType: 'MUSIC_VIDEO_TYPE_ATV' },
+    { id: 'rel2', title: 'Window Shopper', artist: 'HURRYKNG', durationMs: 195_000, musicVideoType: 'MUSIC_VIDEO_TYPE_ATV' }
+  ];
+  const knownFav = { id: 'a3', title: 'PHÓNG ZÌN ZÌN', artist: 'tlinh và Low G', durationMs: 203_000 };
+
+  const balanced = buildSmartUpNextQueue({
+    seedTrack: seed,
+    relatedTracks: automix,
+    relatedTabTracks: relatedTab,
+    limit: 6
+  });
+  // Dual-graph consensus track 'shared1' (HIEUTHUHAI) jumps to #1, and 14-min clip is rejected!
+  assert.equal(balanced[0].id, 'shared1');
+  assert.equal(balanced.some((t) => t.id === 'longClip'), false);
+  // No consecutive RAP VIỆT tracks due to MMR artist spacing
+  for (let i = 1; i < balanced.length; i++) {
+    assert.notEqual(balanced[i].artist, balanced[i - 1].artist, 'MMR must prevent back-to-back same primary artist');
+  }
+
+  // Discover mode excludes already-known tracks cleanly
+  const discover = buildSmartUpNextQueue({
+    seedTrack: seed,
+    relatedTracks: automix,
+    relatedTabTracks: relatedTab,
+    favorites: [knownFav],
+    mode: 'discover',
+    limit: 6
+  });
+  assert.equal(discover.some((t) => t.id === 'a3'), false, 'Discover mode must only serve unheard songs');
+
+  // Verify Desktop UI wires Top Result Card & Radio Tuner Chips
+  const html = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
+  assert.match(html, /id="searchTopResultWrap"/);
+  assert.match(html, /id="radioTunerRow"/);
+  assert.match(appJs, /function renderSearchTopResult\(/);
+  assert.match(appJs, /function setRadioTunerMode\(/);
 });

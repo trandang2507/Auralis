@@ -12,7 +12,9 @@ const GLOBAL_NEW_MUSIC_FRIDAY_ID = 'PL9tY0BWXOZFtwzdsm2-EL-4tiR0EqRPz1';
 const {
   isUnwantedRadioVariant,
   normalizeTrackKey,
-  formatReleaseDateLabel
+  formatReleaseDateLabel,
+  extractNormalizedBaseTitle,
+  scoreTrackPersonalAffinity
 } = require('./recommendationEngine');
 
 function isLikelyStaticStillVideo(desc, contentLength, durationSec) {
@@ -272,7 +274,75 @@ function normalizeSearchText(str) {
     .trim();
 }
 
-const SEARCH_NOISE_RE = /\b(karaoke|beat goc|beat chuan|beat chuẩn|nhac nen|nhạc nền|sped up|speed up|nightcore|8d audio)\b/i;
+const SEARCH_SEVERE_NOISE_RE = /\b(karaoke|beat goc|beat chuan|beat chuẩn|nhac nen|nhạc nền|instrumental|off vocal|sped up|speed up|nightcore|8d audio|16d audio|ringtone|nhac chuong|nhạc chuông)\b/i;
+const SEARCH_LYRICS_NOISE_RE = /\b(lyrics?\s*video|vietsub|engsub|kara)\b|\[lyrics?\]|\(lyrics?\)/i;
+const SEARCH_SPAM_NOISE_RE = /\b(reaction|teaser|trailer|parody|nhac che|nhạc chế|full tap|full tập|tap full|tập full|1 hour|1 gio|1 giờ|nonstop|tuyen tap|tuyển tập|lien khuc|liên khúc)\b/i;
+const SEARCH_DERIVATIVE_RE = /\b(remix|cover|mashup|slowed|reverb|vinahouse|lofi version|acoustic cover)\b/i;
+const SEARCH_STAGE_CLIP_RE = /\b(live stage|san khau|sân khấu)\b|\[performance\]/i;
+const COUNT_META_RE = /(?:lượt xem|lượt phát|views?|plays?)\b/i;
+
+function parseApproxPlayCount(rawText) {
+  const text = String(rawText || '').replace(/\u00a0/g, ' ').trim();
+  if (!text || !COUNT_META_RE.test(text)) return { count: 0, label: '' };
+  const m = text.match(/(\d+(?:[.,]\d+)?)\s*(tỷ|ty|tr|triệu|trieu|n|ng|nghìn|nghin|b|m|k)?\s*(?:lượt xem|lượt phát|views?|plays?)/i);
+  if (!m) return { count: 0, label: '' };
+  const numStr = m[1].replace(',', '.');
+  const num = Number.parseFloat(numStr);
+  if (!Number.isFinite(num) || num <= 0) return { count: 0, label: '' };
+  const unit = (m[2] || '').toLowerCase();
+  let mult = 1;
+  if (unit === 'tỷ' || unit === 'ty' || unit === 'b') mult = 1_000_000_000;
+  else if (unit === 'tr' || unit === 'triệu' || unit === 'trieu' || unit === 'm') mult = 1_000_000;
+  else if (unit === 'n' || unit === 'ng' || unit === 'nghìn' || unit === 'nghin' || unit === 'k') mult = 1_000;
+  return { count: Math.round(num * mult), label: text };
+}
+
+function extractMusicVideoType(node) {
+  if (!node || typeof node !== 'object') return '';
+  const direct =
+    node?.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchEndpoint?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType ||
+    node?.thumbnailOverlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer?.playNavigationEndpoint?.watchEndpoint?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType ||
+    node?.navigationEndpoint?.watchEndpoint?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType ||
+    node?.onTap?.watchEndpoint?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType ||
+    node?.flexColumns?.[0]?.musicResponsiveListItemFlexColumnRenderer?.text?.runs?.[0]?.navigationEndpoint?.watchEndpoint?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType ||
+    '';
+  if (direct) return String(direct);
+  if (Array.isArray(node?.title?.runs)) {
+    for (const run of node.title.runs) {
+      const mv = run?.navigationEndpoint?.watchEndpoint?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType;
+      if (mv) return String(mv);
+    }
+  }
+  if (Array.isArray(node?.buttons)) {
+    for (const b of node.buttons) {
+      const mv = b?.buttonRenderer?.command?.watchEndpoint?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType;
+      if (mv) return String(mv);
+    }
+  }
+  return '';
+}
+
+function musicVideoTypePriority(mvType) {
+  const upper = String(mvType || '').toUpperCase();
+  if (upper === 'MUSIC_VIDEO_TYPE_ATV') return 4;
+  if (upper === 'MUSIC_VIDEO_TYPE_OMV') return 3;
+  if (upper === 'MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC') return 2;
+  if (upper === 'MUSIC_VIDEO_TYPE_UGC') return 1;
+  return 0;
+}
+
+function countMatchedTokens(tokens, hayNorm) {
+  if (!tokens.length || !hayNorm) return 0;
+  const hayWords = new Set(hayNorm.split(' '));
+  let hit = 0;
+  for (const tok of tokens) {
+    // Word-boundary matching for short tokens (<=3 chars like "em", "co", "don") prevents false hits like "don" inside "dong"
+    if (tok.length <= 3 ? hayWords.has(tok) : hayNorm.includes(tok)) {
+      hit++;
+    }
+  }
+  return hit;
+}
 
 function queryMatchScore(query, track) {
   const normQuery = normalizeSearchText(query);
@@ -280,102 +350,240 @@ function queryMatchScore(query, track) {
   if (!tokens.length || !track) return 0;
   const hay = normalizeSearchText(`${track.title || ''} ${track.artist || ''}`);
   if (!hay) return 0;
-  let matched = 0;
-  for (const tok of tokens) {
-    if (hay.includes(tok)) matched++;
-  }
+  const matched = countMatchedTokens(tokens, hay);
   const titleNorm = normalizeSearchText(track.title || '');
   const exactTitleBonus = titleNorm && titleNorm.includes(normQuery) ? 0.25 : 0;
-  const noisePenalty = SEARCH_NOISE_RE.test(hay) && !SEARCH_NOISE_RE.test(normQuery) ? -0.28 : 0;
+  const noisePenalty = SEARCH_SEVERE_NOISE_RE.test(hay) && !SEARCH_SEVERE_NOISE_RE.test(normQuery) ? -0.35 : 0;
   return matched / tokens.length + exactTitleBonus + noisePenalty;
 }
 
 /**
- * Merges 3 YouTube Music streams — Unfiltered (Top Result card + mixed), Songs tab (studio audio),
- * and full Videos tab (VEVO / Raw / Demo / Live / Visualizer with exact durations) — plus optional
- * YouTube Web fallback tracks so EVERY upload type is caught with real durations and clean ranking.
+ * YouTube-Music-grade Learning-to-Rank Search Merger:
+ * Combines 3 parallel YTM streams (Unfiltered Top Card + Songs tab + Videos tab) using:
+ *  1) YTM neural semantic rank prior + cross-stream consensus (preserves cross-lingual hits like "one love" -> "1TINHYEU")
+ *  2) Content quality tier: Official Studio Audio (ATV) strictly beats UGC TV clips / [LYRICS] / Karaoke
+ *  3) Smooth lexical match without killing semantic hits
+ *  4) Play/View popularity authority (log10 damped)
+ *  5) Anti-noise & bloated-duration penalties (demotes 14:18 show clips, 8:03 [LYRICS], Karaoke)
+ *  6) Personal taste affinity reranking (when tasteVector provided — boosts listened/liked songs & artists)
+ * Preserves Video-only underground releases (e.g. "EM GHÉT CÔ ĐƠN") at #1 when no ATV studio song matches.
  */
 function mergeUnifiedSearchResults(
   query,
   generalTracks = [],
   songTracks = [],
   videoTracks = [],
-  limit = 25
+  limitOrOpts = 25
 ) {
-  // Backward-compatible signature if caller passed (query, general, songs, limitNumber)
   let videos = videoTracks;
-  let maxOut = limit;
+  let maxOut = 25;
+  let tasteVector = null;
+
   if (typeof videoTracks === 'number') {
     maxOut = videoTracks;
     videos = [];
+  } else if (typeof limitOrOpts === 'number') {
+    maxOut = limitOrOpts;
+  } else if (limitOrOpts && typeof limitOrOpts === 'object') {
+    maxOut = Number(limitOrOpts.limit) || 25;
+    tasteVector = limitOrOpts.tasteVector || null;
   }
 
   const songIdSet = new Set((songTracks || []).map((t) => t?.id).filter(Boolean));
   const byId = new Map();
-  const absorb = (t) => {
+  const rankMeta = new Map(); // id -> { songRank, broadRank, videoRank }
+
+  const ensureRank = (id) => {
+    let r = rankMeta.get(id);
+    if (!r) {
+      r = { songRank: Infinity, broadRank: Infinity, videoRank: Infinity };
+      rankMeta.set(id, r);
+    }
+    return r;
+  };
+
+  const absorb = (t, streamKind, idx) => {
     if (!t || !t.id) return;
+    const r = ensureRank(t.id);
+    if (streamKind === 'song') r.songRank = Math.min(r.songRank, idx);
+    else if (streamKind === 'broad') r.broadRank = Math.min(r.broadRank, idx);
+    else if (streamKind === 'video') r.videoRank = Math.min(r.videoRank, idx);
+
     const prev = byId.get(t.id);
     if (!prev) {
-      byId.set(t.id, { ...t });
+      byId.set(t.id, {
+        ...t,
+        musicVideoType: t.musicVideoType || (streamKind === 'song' ? 'MUSIC_VIDEO_TYPE_ATV' : '')
+      });
       return;
     }
+    const bestMvType =
+      musicVideoTypePriority(t.musicVideoType) > musicVideoTypePriority(prev.musicVideoType)
+        ? t.musicVideoType
+        : prev.musicVideoType || (streamKind === 'song' ? 'MUSIC_VIDEO_TYPE_ATV' : '');
+    const bestPlays = Math.max(Number(prev.playCountApprox) || 0, Number(t.playCountApprox) || 0);
     byId.set(t.id, {
       ...prev,
       durationMs: prev.durationMs > 0 ? prev.durationMs : t.durationMs || 0,
       album: prev.album || t.album || '',
       artworkUrl: prev.artworkUrl || t.artworkUrl || '',
+      musicVideoType: bestMvType,
+      playCountApprox: bestPlays,
+      playCountLabel: (Number(t.playCountApprox) || 0) > (Number(prev.playCountApprox) || 0)
+        ? t.playCountLabel || prev.playCountLabel || ''
+        : prev.playCountLabel || t.playCountLabel || '',
       isTopResult: Boolean(prev.isTopResult || t.isTopResult)
     });
   };
-  for (const t of [...(songTracks || []), ...(videos || []), ...(generalTracks || [])]) {
-    absorb(t);
-  }
-  const bestCopy = (t) => byId.get(t.id) || t;
 
-  const out = [];
-  const seen = new Set();
-  const push = (t) => {
-    if (!t || !t.id || seen.has(t.id) || out.length >= maxOut) return;
-    seen.add(t.id);
-    out.push(bestCopy(t));
+  (songTracks || []).forEach((t, i) => absorb(t, 'song', i));
+  (videos || []).forEach((t, i) => absorb(t, 'video', i));
+  (generalTracks || []).forEach((t, i) => absorb(t, 'broad', i));
+
+  const normQuery = normalizeSearchText(query);
+  const queryTokens = normQuery.split(' ').filter((t) => t.length >= 2);
+  const queryWantsSevere = SEARCH_SEVERE_NOISE_RE.test(normQuery);
+  const queryWantsLyrics = SEARCH_LYRICS_NOISE_RE.test(normQuery);
+  const queryWantsSpam = SEARCH_SPAM_NOISE_RE.test(normQuery);
+  const queryWantsDerivative = SEARCH_DERIVATIVE_RE.test(normQuery);
+  const queryWantsStage = SEARCH_STAGE_CLIP_RE.test(normQuery);
+
+  // Track which normalized song titles appear across >=2 streams AND which already have a clean Studio ATV track
+  const titleStreamKinds = new Map(); // baseTitle -> Set('song'|'video'|'broad')
+  const strongAtvBaseTitles = new Set();
+  const strongAtvTrackKeys = new Set();
+  let hasStrongAtvQueryMatch = false;
+
+  const markTitleStream = (t, kind) => {
+    const bt = extractNormalizedBaseTitle(t?.title);
+    if (!bt || bt.length < 3) return;
+    let s = titleStreamKinds.get(bt);
+    if (!s) {
+      s = new Set();
+      titleStreamKinds.set(bt, s);
+    }
+    s.add(kind);
   };
+  (songTracks || []).forEach((t) => markTitleStream(t, 'song'));
+  (videos || []).forEach((t) => markTitleStream(t, 'video'));
+  (generalTracks || []).forEach((t) => markTitleStream(t, 'broad'));
 
-  const allUnique = [...byId.values()];
-  const strongSongs = (songTracks || []).filter((t) => queryMatchScore(query, t) >= 0.65);
-  const topCard = (generalTracks || []).find((t) => t?.isTopResult);
-
-  // 1. Place YouTube Music's own Top Result card at #1 whenever it matches cleanly
-  if (topCard) {
-    const topScore = queryMatchScore(query, topCard);
-    const bestSongScore = strongSongs.length ? queryMatchScore(query, strongSongs[0]) : 0;
-    if (topScore >= 0.60 || topScore >= bestSongScore) {
-      push(topCard);
+  for (const t of byId.values()) {
+    const r = rankMeta.get(t.id);
+    const isAtv = t.musicVideoType === 'MUSIC_VIDEO_TYPE_ATV' || songIdSet.has(t.id);
+    if (!isAtv) continue;
+    const rawHay = `${t.title || ''} ${t.artist || ''}`;
+    const isClean = !SEARCH_SEVERE_NOISE_RE.test(rawHay) && !SEARCH_DERIVATIVE_RE.test(rawHay);
+    const bt = extractNormalizedBaseTitle(t.title);
+    const tk = normalizeTrackKey(t);
+    const hayNorm = normalizeSearchText(rawHay);
+    const tokMatched = queryTokens.length ? countMatchedTokens(queryTokens, hayNorm) / queryTokens.length : 0;
+    if (isClean && (tokMatched >= 0.65 || r.songRank <= 5)) {
+      if (bt && bt.length >= 3) strongAtvBaseTitles.add(bt);
+      if (tk) strongAtvTrackKeys.add(tk);
+      if (tokMatched >= 0.65) hasStrongAtvQueryMatch = true;
     }
   }
 
-  // 2. Strong query matches across Songs + Videos + General (studio Songs get a gentle +0.06 tie-breaker)
-  const strongAll = allUnique
-    .filter((t) => queryMatchScore(query, t) >= 0.65)
-    .sort((a, b) => {
-      const sa = queryMatchScore(query, a) + (songIdSet.has(a.id) ? 0.06 : 0);
-      const sb = queryMatchScore(query, b) + (songIdSet.has(b.id) ? 0.06 : 0);
-      return sb - sa;
-    });
-  for (const t of strongAll) push(t);
+  const scored = [];
+  for (const t of byId.values()) {
+    const r = rankMeta.get(t.id);
+    const rawHay = `${t.title || ''} ${t.artist || ''}`;
+    const hayNorm = normalizeSearchText(rawHay);
+    const titleNorm = normalizeSearchText(t.title || '');
+    const bt = extractNormalizedBaseTitle(t.title);
+    const tk = normalizeTrackKey(t);
+    const mvType = String(t.musicVideoType || '').toUpperCase();
+    const isAtv = mvType === 'MUSIC_VIDEO_TYPE_ATV' || songIdSet.has(t.id);
+    const isOmv = mvType === 'MUSIC_VIDEO_TYPE_OMV' || mvType === 'MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC';
+    const isUgc = !isAtv && !isOmv;
+    const hasAtvSibling = Boolean(bt && strongAtvBaseTitles.has(bt));
+    const hasExactAtvCopy = Boolean(!isAtv && tk && strongAtvTrackKeys.has(tk));
+    const crossStreamCount = bt ? (titleStreamKinds.get(bt)?.size || 1) : 1;
 
-  // 3. Interleave remaining Songs + Videos + General so deep demos/live versions stay visible
-  const sRest = (songTracks || []).filter((t) => t && !seen.has(t.id));
-  const vRest = (videos || []).filter((t) => t && !seen.has(t.id));
-  let si = 0;
-  let vi = 0;
-  while (out.length < maxOut && (si < sRest.length || vi < vRest.length)) {
-    if (si < sRest.length) push(sRest[si++]);
-    if (si < sRest.length) push(sRest[si++]);
-    if (vi < vRest.length) push(vRest[vi++]);
+    // 1. Lexical relevance (word-boundary for short tokens, smooth so semantic hits survive!)
+    const tokRatio = queryTokens.length ? countMatchedTokens(queryTokens, hayNorm) / queryTokens.length : 0;
+    const exactTitleBonus = normQuery && titleNorm && (titleNorm === normQuery || titleNorm.includes(normQuery)) ? 0.30 : 0;
+    let lexicalScore = tokRatio * 0.75 + exactTitleBonus;
+
+    // Semantic cross-lingual bridge: when YTM itself surfaces a high-play studio song across >=2 streams
+    // (e.g. "one love" -> "1TINHYEU (cùng với Robber)" in Songs top-6 AND Videos #1!) despite 0 lexical overlap.
+    // Requiring crossStreamCount >= 2 (or top-3 broad shelf) prevents unrelated artist songs like
+    // "thế giới của anh" from overriding an exact Video-only Top Result ("EM GHÉT CÔ ĐƠN")!
+    const isSemanticYtmHit =
+      tokRatio === 0 &&
+      isAtv &&
+      r.songRank <= 5 &&
+      (crossStreamCount >= 2 || (r.broadRank <= 2 && (t.playCountApprox || 0) >= 500_000));
+    if (isSemanticYtmHit) {
+      lexicalScore += 0.80;
+    }
+
+    // 2. YTM Neural Semantic Rank Prior
+    let ytmRankScore = 0;
+    if (r.songRank < Infinity) {
+      const songWeight = tokRatio >= 0.5 || isSemanticYtmHit ? 1.55 : 0.65;
+      ytmRankScore += songWeight / (1 + 0.28 * r.songRank);
+    }
+    if (r.broadRank < Infinity) ytmRankScore += 0.75 / (1 + 0.30 * r.broadRank);
+    if (r.videoRank < Infinity) {
+      const videoWeight = hasStrongAtvQueryMatch ? 0.55 : 1.25;
+      ytmRankScore += videoWeight / (1 + 0.35 * r.videoRank);
+    }
+    if (t.isTopResult) {
+      // Trust YTM's Top Card strongly UNLESS it's a UGC clip while the exact Studio ATV song exists!
+      // When no Studio ATV matches the query and Top Card is an exact title match (e.g. "EM GHÉT CÔ ĐƠN"), give full crown.
+      const topCardBoost = isUgc && hasAtvSibling ? 0.15 : !hasStrongAtvQueryMatch && tokRatio >= 0.85 ? 1.75 : 1.15;
+      ytmRankScore += topCardBoost;
+    }
+    if (crossStreamCount >= 2) {
+      ytmRankScore += 0.35;
+    }
+
+    // 3. Content Type Tier (Official Studio Audio > Official MV > UGC Video)
+    const relevantAtv = isAtv && (tokRatio >= 0.5 || isSemanticYtmHit);
+    let typeScore = relevantAtv ? 0.95 : isAtv ? 0.25 : isOmv ? 0.30 : -0.20;
+    if (isUgc && hasAtvSibling) {
+      typeScore -= 0.60; // Studio song strictly dominates TV/fan upload of the exact same track!
+    } else if (hasExactAtvCopy) {
+      typeScore -= 0.55; // Avoid wasting top slots on OMV duplicate right underneath the exact ATV studio song
+    }
+
+    // 4. Play / View Popularity Authority (log10 damped)
+    const plays = Number(t.playCountApprox) || 0;
+    const popScore = plays > 0 ? Math.min(0.75, Math.log10(Math.max(10, plays)) * 0.085) : 0;
+
+    // 5. Anti-Noise & Duration Hygiene (unless query explicitly asked for it)
+    let noisePenalty = 0;
+    if (!queryWantsSevere && SEARCH_SEVERE_NOISE_RE.test(rawHay)) noisePenalty -= 2.15;
+    if (!queryWantsLyrics && SEARCH_LYRICS_NOISE_RE.test(rawHay)) noisePenalty -= 1.30;
+    if (!queryWantsSpam && SEARCH_SPAM_NOISE_RE.test(rawHay)) noisePenalty -= 1.45;
+    if (!queryWantsDerivative && SEARCH_DERIVATIVE_RE.test(rawHay)) noisePenalty -= isAtv ? 0.45 : 0.70;
+    if (!queryWantsStage && SEARCH_STAGE_CLIP_RE.test(rawHay) && hasAtvSibling) noisePenalty -= 0.55;
+
+    const dur = Number(t.durationMs) || 0;
+    if (dur > 10 * 60_000) noisePenalty -= 1.30; // demote 14:18 full episodes
+    else if (dur > 7.5 * 60_000 && !isAtv) noisePenalty -= 0.65; // demote 8:03 lyric/clip uploads
+    else if (dur > 0 && dur < 45_000) noisePenalty -= 0.90;
+
+    // 6. Personal Taste Affinity Reranking (like YouTube Music logged-in personalization!)
+    let personalScore = tasteVector ? scoreTrackPersonalAffinity(t, tasteVector) : 0;
+    if (isSemanticYtmHit && personalScore >= 0.85) {
+      // YTM semantic bridge + user's own listening taste agree -> crown as Top Result!
+      personalScore += 0.45;
+    }
+
+    const totalScore = lexicalScore + ytmRankScore + typeScore + popScore + noisePenalty + personalScore;
+    scored.push({ track: t, totalScore, isAtv, tokRatio });
   }
-  for (const t of generalTracks || []) push(t);
 
-  return out.slice(0, maxOut);
+  scored.sort((a, b) => b.totalScore - a.totalScore || (b.track.playCountApprox || 0) - (a.track.playCountApprox || 0));
+
+  const out = scored.slice(0, maxOut).map((entry, idx) => ({
+    ...entry.track,
+    isTopResult: idx === 0
+  }));
+  return out;
 }
 
 function argbIntToRgb(colorInt) {
@@ -497,18 +705,27 @@ class YouTubeMusicClient {
 
     const title = texts[0];
     const metaRaw = texts.slice(1).join(' • ');
-    const metaParts = metaRaw.split('•').map((s) => s.trim()).filter(Boolean);
+    const metaParts = metaRaw.split(/[•·]/).map((s) => s.replace(/\u00a0/g, ' ').trim()).filter(Boolean);
     let durationMs = 0;
+    let playCountApprox = 0;
+    let playCountLabel = '';
     const cleanArtists = [];
     for (const part of metaParts) {
       if (/^\d{1,2}:\d{2}(?::\d{2})?$/.test(part)) {
         durationMs = parseDurationToMs(part);
-      } else if (!/^(bài hát|song|video|lượt xem|views|lượt phát|plays|album|single|ep|\d[\d.,\s]*[kmbtr]+)/i.test(part)) {
-        cleanArtists.push(part);
+      } else if (COUNT_META_RE.test(part)) {
+        const parsed = parseApproxPlayCount(part);
+        if (parsed.count > playCountApprox) {
+          playCountApprox = parsed.count;
+          playCountLabel = parsed.label;
+        }
+      } else if (!/^(bài hát|song|video|album|đĩa nhạc|single|ep|\d[\d.,\s]*[kmbtrngỳy]+)$/i.test(part)) {
+        cleanArtists.push(part.replace(/\s*©\uFE0F?\s*$/g, '').trim());
       }
     }
     const artist = (cleanArtists[0] || 'Auralis').replace(/\s*-\s*Topic$/i, '');
     const album = cleanArtists[1] || '';
+    const musicVideoType = extractMusicVideoType(r);
 
     const thumbs =
       r?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails ||
@@ -523,6 +740,9 @@ class YouTubeMusicClient {
       album,
       durationMs,
       artworkUrl: upscaleArtworkUrl(bestThumb, 1200),
+      musicVideoType,
+      playCountApprox,
+      playCountLabel,
       source: 'YOUTUBE'
     };
   }
@@ -566,18 +786,27 @@ class YouTubeMusicClient {
 
     const subParts = extractRunsText(c?.subtitle)
       .split(/[•·]/)
-      .map((s) => s.trim())
+      .map((s) => s.replace(/\u00a0/g, ' ').trim())
       .filter(Boolean);
     let durationMs = 0;
+    let playCountApprox = 0;
+    let playCountLabel = '';
     const cleanArtists = [];
     for (const part of subParts) {
       if (/^\d{1,2}:\d{2}(?::\d{2})?$/.test(part)) {
         durationMs = parseDurationToMs(part);
-      } else if (!/^(bài hát|song|video|lượt xem|views|lượt phát|plays|album|single|ep|\d[\d.,\s]*[kmbtr\u00a0]+)/i.test(part)) {
+      } else if (COUNT_META_RE.test(part)) {
+        const parsed = parseApproxPlayCount(part);
+        if (parsed.count > playCountApprox) {
+          playCountApprox = parsed.count;
+          playCountLabel = parsed.label;
+        }
+      } else if (!/^(bài hát|song|video|album|đĩa nhạc|single|ep|\d[\d.,\s]*[kmbtrngỳy]+)$/i.test(part)) {
         cleanArtists.push(part.replace(/\s*©\uFE0F?\s*$/g, '').trim());
       }
     }
     const artist = (cleanArtists[0] || 'Auralis').replace(/\s*-\s*Topic$/i, '');
+    const musicVideoType = extractMusicVideoType(c);
     const thumbs =
       c?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails ||
       c?.thumbnailRenderer?.musicThumbnailRenderer?.thumbnail?.thumbnails ||
@@ -590,6 +819,9 @@ class YouTubeMusicClient {
       album: '',
       durationMs,
       artworkUrl: upscaleArtworkUrl(bestThumb, 1200),
+      musicVideoType,
+      playCountApprox,
+      playCountLabel,
       source: 'YOUTUBE',
       isTopResult: true
     };
@@ -628,42 +860,58 @@ class YouTubeMusicClient {
     return out;
   }
 
-  async getSearchSuggestions(input) {
+  async getSearchSuggestions(input, opts = {}) {
     const clean = String(input || '').trim();
     if (!clean) return { queries: [], tracks: [] };
+    const tasteVector = opts?.tasteVector || null;
     const key = clean.toLowerCase();
     const cached = this.suggestionsCache.get(key);
+    let rawData = null;
     if (cached && Date.now() - cached.fetchedAtMs < 5 * 60 * 1000) {
-      return cached.data;
-    }
-    await this.ensureVisitorData();
-    const root = await this.postJson(
-      `${YTM_API}music/get_search_suggestions?prettyPrint=false`,
-      { context: this.webRemixContext(), input: clean },
-      this.ytmHeaders(),
-      4500
-    );
-    if (!root) return { queries: [], tracks: [] };
+      rawData = cached.data;
+    } else {
+      await this.ensureVisitorData();
+      const root = await this.postJson(
+        `${YTM_API}music/get_search_suggestions?prettyPrint=false`,
+        { context: this.webRemixContext(), input: clean },
+        this.ytmHeaders(),
+        4500
+      );
+      if (!root) return { queries: [], tracks: [] };
 
-    const suggestionNodes = [];
-    findObjectsByKey(root, 'searchSuggestionRenderer', suggestionNodes);
-    const queries = [];
-    const seenQ = new Set();
-    for (const node of suggestionNodes) {
-      const text = extractRunsText(node?.suggestion).trim();
-      if (text && !seenQ.has(text.toLowerCase())) {
-        seenQ.add(text.toLowerCase());
-        queries.push(text);
+      const suggestionNodes = [];
+      findObjectsByKey(root, 'searchSuggestionRenderer', suggestionNodes);
+      const queries = [];
+      const seenQ = new Set();
+      for (const node of suggestionNodes) {
+        const text = extractRunsText(node?.suggestion).trim();
+        if (text && !seenQ.has(text.toLowerCase())) {
+          seenQ.add(text.toLowerCase());
+          queries.push(text);
+        }
+      }
+      const tracks = this.collectTracks(root).slice(0, 8);
+      rawData = { queries: queries.slice(0, 7), tracks };
+      this.suggestionsCache.set(key, { fetchedAtMs: Date.now(), data: rawData });
+      if (this.suggestionsCache.size > 80) {
+        const oldestKey = this.suggestionsCache.keys().next().value;
+        if (oldestKey) this.suggestionsCache.delete(oldestKey);
       }
     }
-    const tracks = this.collectTracks(root).slice(0, 4);
-    const data = { queries: queries.slice(0, 7), tracks };
-    this.suggestionsCache.set(key, { fetchedAtMs: Date.now(), data });
-    if (this.suggestionsCache.size > 80) {
-      const oldestKey = this.suggestionsCache.keys().next().value;
-      if (oldestKey) this.suggestionsCache.delete(oldestKey);
-    }
-    return data;
+
+    // Re-rank instant suggested tracks to favor Studio ATV + Play authority + Personal taste
+    const rankedTracks = [...(rawData.tracks || [])]
+      .map((t, idx) => {
+        const mvBonus = t.musicVideoType === 'MUSIC_VIDEO_TYPE_ATV' ? 0.85 : t.musicVideoType === 'MUSIC_VIDEO_TYPE_OMV' ? 0.25 : -0.25;
+        const popBonus = (t.playCountApprox || 0) > 0 ? Math.min(0.5, Math.log10(Math.max(10, t.playCountApprox)) * 0.06) : 0;
+        const tasteBonus = tasteVector ? scoreTrackPersonalAffinity(t, tasteVector) * 0.85 : 0;
+        return { track: t, score: 1.0 / (1 + 0.25 * idx) + mvBonus + popBonus + tasteBonus };
+      })
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 4)
+      .map((x) => x.track);
+
+    return { queries: rawData.queries, tracks: rankedTracks };
   }
 
   extractYtInitialData(html) {
@@ -811,9 +1059,10 @@ class YouTubeMusicClient {
     return ytWeb.slice(0, limit);
   }
 
-  async searchSongs(query, limit = 25) {
+  async searchSongs(query, limit = 25, opts = {}) {
     const clean = String(query || '').trim();
     if (!clean) return [];
+    const tasteVector = opts?.tasteVector || null;
     await this.ensureVisitorData();
     // Run 3 parallel YouTube Music streams (capped at 3.5s so POST /search tar-pitting fails over fast!)
     const [broadRoot, songsRoot, videosRoot] = await Promise.all([
@@ -847,7 +1096,10 @@ class YouTubeMusicClient {
     const generalTracks = broadRoot ? this.collectTracks(broadRoot) : [];
     const songTracks = songsRoot ? this.collectTracks(songsRoot) : [];
     const videoTracks = videosRoot ? this.collectTracks(videosRoot) : [];
-    let merged = mergeUnifiedSearchResults(clean, generalTracks, songTracks, videoTracks, limit);
+    let merged = mergeUnifiedSearchResults(clean, generalTracks, songTracks, videoTracks, {
+      limit,
+      tasteVector
+    });
 
     // Automatic regular youtube.com fallback ONLY when music.youtube.com has zero strong matches
     // (catches obscure underground / SoundCloud-reup tracks not categorized under Music!)
@@ -855,7 +1107,10 @@ class YouTubeMusicClient {
     if (bestScore < 0.70) {
       const ytWeb = await this.searchYoutubeWebFallback(clean, 10).catch(() => []);
       if (ytWeb.length) {
-        merged = mergeUnifiedSearchResults(clean, generalTracks, songTracks, [...videoTracks, ...ytWeb], limit);
+        merged = mergeUnifiedSearchResults(clean, generalTracks, songTracks, [...videoTracks, ...ytWeb], {
+          limit,
+          tasteVector
+        });
       }
     }
     return merged;
@@ -1173,49 +1428,137 @@ class YouTubeMusicClient {
     return sections.slice(0, 6);
   }
 
-  async getRelatedTracks(videoId, limit = 15) {
-    if (!videoId || videoId.length !== 11) return [];
+  /**
+   * Two-Graph YouTube Music Smart Radio harvester:
+   *  1) Calls `/next` (`RDAMVM<videoId>`) to extract AutoMix tracks (with musicVideoType),
+   *     native Radio Tuner chips (`Khám phá`, `Đình đám`, `Ít phổ biến`, mood/genre chips),
+   *     and the `Related` tab `browseId` (`MPTRt_...`).
+   *  2) Optionally fetches `browse(MPTRt_...)` (2.4s cap) to harvest YTM's "Có thể bạn cũng thích"
+   *     curated studio songs for Dual-Graph Consensus scoring!
+   */
+  async getSmartRadioBundle(videoId, opts = {}) {
+    const empty = { automixTracks: [], relatedTabTracks: [], tunerChips: [], relatedBrowseId: null };
+    if (!videoId || videoId.length !== 11) return empty;
+    const limit = Number(opts.limit) || 24;
+    const includeRelatedTab = opts.includeRelatedTab !== false;
+    const chipParams = opts.chipParams || '';
+
     await this.ensureVisitorData();
-    const root = await this.postJson(
-      `${YTM_API}next?prettyPrint=false`,
-      {
-        context: this.webRemixContext(),
-        videoId,
-        playlistId: `RDAMVM${videoId}`,
-        isAudioOnly: true
-      },
-      this.ytmHeaders()
-    );
-    if (!root) return [];
+    const payload = {
+      context: this.webRemixContext(),
+      videoId,
+      playlistId: `RDAMVM${videoId}`,
+      isAudioOnly: true,
+      enablePersistentPlaylistPanel: true,
+      tunerSettingValue: 'AUTOMIX_SETTING_NORMAL'
+    };
+    if (chipParams) payload.params = chipParams;
+
+    const root = await this.postJson(`${YTM_API}next?prettyPrint=false`, payload, this.ytmHeaders(), 6000);
+    if (!root) return empty;
+
     const panels = [];
     findObjectsByKey(root, 'playlistPanelVideoRenderer', panels);
-    const results = [];
+    const automixTracks = [];
     const seen = new Set([videoId]);
     for (const p of panels) {
       const id = p?.videoId;
       if (!id || id.length !== 11 || seen.has(id)) continue;
       seen.add(id);
       const title = extractRunsText(p?.title).trim();
-      const artist = extractRunsText(p?.longBylineText || p?.shortBylineText)
-        .split('•')[0]
-        .trim()
-        .replace(/\s*-\s*Topic$/i, '');
+      const bylineParts = extractRunsText(p?.longBylineText || p?.shortBylineText)
+        .split(/[•·]/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const artist = (bylineParts[0] || 'Auralis').replace(/\s*-\s*Topic$/i, '');
+      const album = bylineParts[1] && !/^\d{4}$/.test(bylineParts[1]) ? bylineParts[1] : '';
       const durationMs = parseDurationToMs(extractRunsText(p?.lengthText));
+      const musicVideoType =
+        p?.navigationEndpoint?.watchEndpoint?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType || '';
       const thumbs = p?.thumbnail?.thumbnails || [];
       const bestThumb = thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
       if (title) {
-        results.push({
+        automixTracks.push({
           id,
           title,
           artist: artist || 'Auralis',
-          album: '',
+          album,
           durationMs,
           artworkUrl: upscaleArtworkUrl(bestThumb, 1200),
+          musicVideoType,
           source: 'YOUTUBE'
         });
       }
     }
-    return results.slice(0, limit);
+
+    // Harvest Radio Tuner chips (All / Popular / Discover / Deep Cuts / Mood / Genre)
+    const rawChips = [];
+    findObjectsByKey(root, 'chipCloudChipRenderer', rawChips);
+    const tunerChips = [];
+    const seenChip = new Set();
+    for (const c of rawChips) {
+      const label = extractRunsText(c?.text).trim();
+      const params =
+        c?.navigationEndpoint?.queueUpdateCommand?.fetchContentsCommand?.watchEndpoint?.params ||
+        c?.navigationEndpoint?.watchEndpoint?.params ||
+        '';
+      if (!label || !params || seenChip.has(label.toLowerCase())) continue;
+      seenChip.add(label.toLowerCase());
+      tunerChips.push({ label, params });
+    }
+
+    // Extract Related tab browseId (MPTRt_...)
+    const tabs = [];
+    findObjectsByKey(root, 'tabRenderer', tabs);
+    const relatedBrowseId =
+      tabs.find((t) => String(t?.endpoint?.browseEndpoint?.browseId || '').startsWith('MPTRt'))
+        ?.endpoint?.browseEndpoint?.browseId || null;
+
+    let relatedTabTracks = [];
+    if (includeRelatedTab && relatedBrowseId && !chipParams) {
+      const relRoot = await this.postJson(
+        `${YTM_API}browse?prettyPrint=false`,
+        { context: this.webRemixContext(), browseId: relatedBrowseId },
+        this.ytmHeaders(),
+        2600
+      );
+      if (relRoot) {
+        // Focus on the first "You might also like" ("Có thể bạn cũng thích") carousel of studio songs
+        const carousels = [];
+        findObjectsByKey(relRoot, 'musicCarouselShelfRenderer', carousels);
+        for (const car of carousels) {
+          const items = [];
+          findObjectsByKey(car, 'musicResponsiveListItemRenderer', items);
+          if (items.length >= 3) {
+            const parsed = [];
+            const seenRel = new Set([videoId]);
+            for (const it of items) {
+              const t = this.parseTrackFromListItem(it);
+              if (t && !seenRel.has(t.id)) {
+                seenRel.add(t.id);
+                parsed.push({ ...t, musicVideoType: t.musicVideoType || 'MUSIC_VIDEO_TYPE_ATV' });
+              }
+            }
+            if (parsed.length) {
+              relatedTabTracks = parsed.slice(0, 16);
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    return {
+      automixTracks: automixTracks.slice(0, limit),
+      relatedTabTracks,
+      tunerChips: tunerChips.slice(0, 8),
+      relatedBrowseId
+    };
+  }
+
+  async getRelatedTracks(videoId, limit = 15) {
+    const bundle = await this.getSmartRadioBundle(videoId, { limit, includeRelatedTab: false });
+    return bundle.automixTracks.slice(0, limit);
   }
 
   async fetchPlaylistTracks(rawPlaylistId, limit = 80) {
@@ -1549,6 +1892,7 @@ module.exports = {
   YouTubeMusicClient,
   upscaleArtworkUrl,
   parseDurationToMs,
+  parseApproxPlayCount,
   extractVideoIdFromUrl,
   argbIntToRgb,
   computeProbeOffset,

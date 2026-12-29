@@ -748,6 +748,7 @@ fun AuralisRoot(
                                         haptics.trigger(HapticCue.TAP)
                                         viewModel.removeFromQueue(it)
                                     },
+                                    onSelectRadioMode = { viewModel.setRadioTunerMode(it) },
                                     onSelectEqPreset = {
                                         haptics.trigger(HapticCue.TAP)
                                         viewModel.setEqPreset(it)

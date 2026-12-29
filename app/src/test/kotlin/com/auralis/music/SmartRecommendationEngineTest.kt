@@ -2,6 +2,7 @@ package com.auralis.music
 
 import com.auralis.music.data.model.HomeSection
 import com.auralis.music.data.model.Track
+import com.auralis.music.playback.RadioTunerMode
 import com.auralis.music.playback.SmartRecommendationEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -61,7 +62,52 @@ class SmartRecommendationEngineTest {
             nowMs = now
         )
 
-        assertEquals(listOf("r2", "r3", "fav1", "r4"), upNext.map { it.id })
+        // MMR artist diversity puts RHYDER (r3) ahead of another WREN EVANS track (r2) right after seed WREN EVANS
+        assertEquals(listOf("r3", "r2", "fav1", "r4"), upNext.map { it.id })
+    }
+
+    @Test
+    fun dualGraphUpNextRadio_honorsDualGraphConsensusMmrSpacingAndDiscoverMode() {
+        val seed = Track(id = "HshxXPNeurg", title = "1TINHYEU (cùng với Robber)", artist = "RAP VIỆT", durationMs = 221_000L)
+        val automix = listOf(
+            Track(id = "a1", title = "Track A1", artist = "RAP VIỆT", durationMs = 200_000L, musicVideoType = "MUSIC_VIDEO_TYPE_ATV"),
+            Track(id = "a2", title = "Track A2", artist = "RAP VIỆT", durationMs = 205_000L, musicVideoType = "MUSIC_VIDEO_TYPE_ATV"),
+            Track(id = "shared1", title = "Không Thể Say", artist = "HIEUTHUHAI", durationMs = 229_000L, musicVideoType = "MUSIC_VIDEO_TYPE_ATV"),
+            Track(id = "a3", title = "PHÓNG ZÌN ZÌN", artist = "tlinh và Low G", durationMs = 203_000L, musicVideoType = "MUSIC_VIDEO_TYPE_ATV"),
+            Track(id = "longClip", title = "Full Show 14 Min", artist = "Vie Channel", durationMs = 860_000L, musicVideoType = "MUSIC_VIDEO_TYPE_UGC")
+        )
+        val relatedTab = listOf(
+            Track(id = "shared1", title = "Không Thể Say", artist = "HIEUTHUHAI", durationMs = 229_000L, musicVideoType = "MUSIC_VIDEO_TYPE_ATV"),
+            Track(id = "rel2", title = "Window Shopper", artist = "HURRYKNG", durationMs = 195_000L, musicVideoType = "MUSIC_VIDEO_TYPE_ATV")
+        )
+        val knownFav = Track(id = "a3", title = "PHÓNG ZÌN ZÌN", artist = "tlinh và Low G", durationMs = 203_000L, isFavorite = true)
+
+        val balanced = SmartRecommendationEngine.buildSmartUpNextQueue(
+            seedTrack = seed,
+            relatedTracks = automix,
+            relatedTabTracks = relatedTab,
+            frequentTracks = emptyList(),
+            limit = 6
+        )
+        assertEquals("shared1", balanced.first().id)
+        assertFalse(balanced.any { it.id == "longClip" })
+        for (i in 1 until balanced.size) {
+            assertFalse(
+                "MMR must prevent back-to-back same primary artist",
+                balanced[i].artist == balanced[i - 1].artist
+            )
+        }
+
+        val discover = SmartRecommendationEngine.buildSmartUpNextQueue(
+            seedTrack = seed,
+            relatedTracks = automix,
+            relatedTabTracks = relatedTab,
+            frequentTracks = emptyList(),
+            favorites = listOf(knownFav),
+            mode = RadioTunerMode.DISCOVER,
+            limit = 6
+        )
+        assertFalse("Discover mode must only serve unheard songs", discover.any { it.id == "a3" })
     }
 
     @Test

@@ -199,6 +199,7 @@
               <div id="searchStatus" class="status-line"></div>
               <button id="searchBackToBrowse" class="btn-glass compact">← Quay lại khám phá</button>
             </div>
+            <div id="searchTopResultWrap" class="hidden"></div>
             <div id="searchResults" class="track-table"></div>
           </div>
           <div id="searchCategoryPanel" class="hidden"></div>
@@ -320,6 +321,12 @@
           <div class="queue-header">
             <span id="queueCountLabel">Hàng chờ trống</span>
             <button id="clearQueueBtn" class="text-btn">Xóa hàng chờ</button>
+          </div>
+          <div id="radioTunerRow" class="radio-tuner-row">
+            <button class="radio-tuner-chip active" data-rmode="balanced">Phù hợp</button>
+            <button class="radio-tuner-chip" data-rmode="discover">Khám phá</button>
+            <button class="radio-tuner-chip" data-rmode="popular">Đình đám</button>
+            <button class="radio-tuner-chip" data-rmode="familiar">Quen thuộc</button>
           </div>
           <div id="stageQueueList" class="queue-scroll"></div>
         </div>

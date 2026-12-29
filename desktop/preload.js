@@ -27,8 +27,8 @@ contextBridge.exposeInMainWorld('auralis', {
     playlistTracks: (browseId) => ipcRenderer.invoke('ytm:playlistTracks', browseId)
   },
   radio: {
-    buildQueue: (seedTrack, existingIds = [], recentIds = []) =>
-      ipcRenderer.invoke('radio:buildQueue', seedTrack, existingIds, recentIds)
+    buildQueue: (seedTrack, existingIds = [], recentIds = [], opts = {}) =>
+      ipcRenderer.invoke('radio:buildQueue', seedTrack, existingIds, recentIds, opts)
   },
   banner: {
     resolve: (track, preferTall = false) => ipcRenderer.invoke('banner:resolve', track, preferTall)

@@ -35,6 +35,7 @@ const {
   launchSelfUpdateAndQuit
 } = require('./services/desktopUpdater');
 const {
+  buildUserTasteVector,
   buildSmartUpNextQueue,
   selectTasteSeeds,
   buildPersonalizedHomeShelves
@@ -414,42 +415,58 @@ function registerIpcHandlers() {
     // Warm visitorData ONCE before fanning out so parallel branches share 1 session handshake
     await ytmClient.ensureVisitorData().catch(() => null);
 
-    // Personalized Home Feed: blend true completed listens + favorites Radio + live New Releases + Market Explore
+    // Personalized Home Feed: multi-seed RDAMVM + MPTRt_ Related graph + live New Releases + Market Explore
     const taste = selectTasteSeeds({
       playStats: storeData.playStats || {},
       favorites: storeData.favorites || [],
       history: storeData.history || [],
-      maxSeeds: 3
+      maxSeeds: 4
     });
 
-    const seedIdsToFetch = new Set(taste.seeds.map((s) => s.id));
-    if (taste.topArtist?.seed?.id) seedIdsToFetch.add(taste.topArtist.seed.id);
+    const seedIdsToFetch = [...new Set([
+      ...taste.seeds.map((s) => s.id),
+      ...(taste.topArtist?.seed?.id ? [taste.topArtist.seed.id] : [])
+    ])];
 
     const newRelPromise = ytmClient.getNewReleases().catch(() => ({ combinedTracks: [] }));
-    const [generalHomeSections, newReleases, radioEntries] = await Promise.all([
+    const [generalHomeSections, newReleases, radioBundles] = await Promise.all([
       ytmClient.getHomeFeed(null).catch(() => []),
       Promise.race([
         newRelPromise,
         new Promise((resolve) => setTimeout(() => resolve({ combinedTracks: [] }), 3500))
       ]),
       Promise.all(
-        [...seedIdsToFetch].map(async (sid) => {
-          const list = await ytmClient.getRelatedTracks(sid, 18).catch(() => []);
-          return [sid, list];
+        seedIdsToFetch.map(async (sid, idx) => {
+          const bundle = await ytmClient
+            .getSmartRadioBundle(sid, { limit: 18, includeRelatedTab: idx < 2 })
+            .catch(() => ({ automixTracks: [], relatedTabTracks: [] }));
+          return [sid, bundle];
         })
       )
     ]);
 
-    const radioBySeedId = Object.fromEntries(radioEntries);
+    const radioBySeedId = {};
+    const relatedBySeedId = {};
+    for (const [sid, bundle] of radioBundles) {
+      radioBySeedId[sid] = bundle?.automixTracks || [];
+      if (bundle?.relatedTabTracks?.length) {
+        relatedBySeedId[sid] = bundle.relatedTabTracks;
+      }
+    }
+
     const builtSections = buildPersonalizedHomeShelves({
       seeds: taste.seeds,
       topArtist: taste.topArtist,
       radioBySeedId,
+      relatedBySeedId,
       frequentTracks: taste.frequentTracks,
       favorites: taste.cleanFavorites,
+      history: storeData.history || [],
+      playStats: storeData.playStats || {},
       newReleaseTracks: newReleases?.combinedTracks || [],
       generalHomeSections,
-      heavilySkippedIds: taste.heavilySkippedIds
+      heavilySkippedIds: taste.heavilySkippedIds,
+      tasteVector: taste.tasteVector
     });
 
     if (builtSections.length) {
@@ -461,8 +478,22 @@ function registerIpcHandlers() {
     }
     return builtSections;
   });
-  ipcMain.handle('ytm:search', async (_e, query) => ytmClient.searchSongs(query, 28));
-  ipcMain.handle('ytm:suggest', async (_e, input) => ytmClient.getSearchSuggestions(input));
+  ipcMain.handle('ytm:search', async (_e, query) => {
+    const tasteVector = buildUserTasteVector({
+      playStats: storeData.playStats || {},
+      favorites: storeData.favorites || [],
+      history: storeData.history || []
+    });
+    return ytmClient.searchSongs(query, 28, { tasteVector });
+  });
+  ipcMain.handle('ytm:suggest', async (_e, input) => {
+    const tasteVector = buildUserTasteVector({
+      playStats: storeData.playStats || {},
+      favorites: storeData.favorites || [],
+      history: storeData.history || []
+    });
+    return ytmClient.getSearchSuggestions(input, { tasteVector });
+  });
   ipcMain.handle('ytm:related', async (_e, videoId) => ytmClient.getRelatedTracks(videoId, 16));
   ipcMain.handle('ytm:moodsGenres', async () => ytmClient.getMoodsAndGenres());
   ipcMain.handle('ytm:categoryDetail', async (_e, browseId, params) =>
@@ -472,8 +503,9 @@ function registerIpcHandlers() {
     ytmClient.fetchPlaylistTracks(browseId, 50)
   );
 
-  ipcMain.handle('radio:buildQueue', async (_e, seedTrack, existingIds = [], recentIds = []) => {
+  ipcMain.handle('radio:buildQueue', async (_e, seedTrack, existingIds = [], recentIds = [], opts = {}) => {
     if (!seedTrack) return [];
+    const mode = typeof opts?.mode === 'string' ? opts.mode : 'balanced';
     let seedVideoId = seedTrack.source === 'YOUTUBE' && seedTrack.id?.length === 11 ? seedTrack.id : null;
     if (!seedVideoId && seedTrack.title) {
       try {
@@ -484,20 +516,47 @@ function registerIpcHandlers() {
         // Offline local fallback will rely on personal completed favorites
       }
     }
-    let relatedTracks = [];
+    let automixTracks = [];
+    let relatedTabTracks = [];
     if (seedVideoId) {
       try {
-        relatedTracks = await ytmClient.getRelatedTracks(seedVideoId, 24);
+        const baseBundle = await ytmClient.getSmartRadioBundle(seedVideoId, {
+          limit: 24,
+          includeRelatedTab: true
+        });
+        automixTracks = baseBundle.automixTracks || [];
+        relatedTabTracks = baseBundle.relatedTabTracks || [];
+
+        // If user selected YTM native Radio Tuner mode ('discover' or 'popular'), apply YTM's matching chip!
+        if ((mode === 'discover' || mode === 'popular') && Array.isArray(baseBundle.tunerChips) && baseBundle.tunerChips.length) {
+          const matcher = mode === 'discover' ? /khám phá|discover|ít phổ biến|deep/i : /đình đám|popular|quen/i;
+          const chip = baseBundle.tunerChips.find((c) => matcher.test(c.label));
+          if (chip?.params) {
+            const tuned = await ytmClient.getSmartRadioBundle(seedVideoId, {
+              limit: 24,
+              includeRelatedTab: false,
+              chipParams: chip.params
+            }).catch(() => null);
+            if (tuned?.automixTracks?.length >= 4) {
+              automixTracks = tuned.automixTracks;
+            }
+          }
+        }
       } catch {
-        relatedTracks = [];
+        automixTracks = [];
+        relatedTabTracks = [];
       }
     }
     return buildSmartUpNextQueue({
       seedTrack,
-      relatedTracks,
+      relatedTracks: automixTracks,
+      relatedTabTracks,
       playStats: storeData.playStats || {},
+      favorites: storeData.favorites || [],
+      history: storeData.history || [],
       existingIds,
       recentIds,
+      mode,
       limit: 16
     });
   });
