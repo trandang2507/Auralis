@@ -129,6 +129,7 @@ function defaultStore() {
     playlists: [],
     history: [],
     playStats: {},
+    mvOffsets: {},
     recentSearches: ['Sơn Tùng M-TP', 'Wren Evans', 'Chill V-Pop', 'Lofi Study'],
     homeCache: {
       sections: [],
@@ -386,6 +387,17 @@ function registerIpcHandlers() {
     if (patch.playStats && typeof patch.playStats === 'object' && !Array.isArray(patch.playStats)) {
       storeData.playStats = patch.playStats;
     }
+    if (patch.mvOffsets && typeof patch.mvOffsets === 'object' && !Array.isArray(patch.mvOffsets)) {
+      const merged = { ...(storeData.mvOffsets || {}), ...patch.mvOffsets };
+      const keys = Object.keys(merged);
+      if (keys.length > 200) {
+        keys
+          .sort((a, b) => (merged[a]?.at || 0) - (merged[b]?.at || 0))
+          .slice(0, keys.length - 200)
+          .forEach((k) => delete merged[k]);
+      }
+      storeData.mvOffsets = merged;
+    }
     if (Array.isArray(patch.recentSearches)) storeData.recentSearches = patch.recentSearches.slice(0, 12);
     saveStore();
     return storeData;
@@ -565,8 +577,8 @@ function registerIpcHandlers() {
     animatedBanner.resolveForTrack(track, { preferTall: Boolean(preferTall) })
   );
 
-  ipcMain.handle('lyrics:fetch', async (_e, title, artist, durationMs) =>
-    lyricsService.fetchLyrics(title, artist, durationMs || 0)
+  ipcMain.handle('lyrics:fetch', async (_e, title, artist, durationMs, videoId) =>
+    lyricsService.fetchLyrics(title, artist, durationMs || 0, videoId || null)
   );
 
   ipcMain.handle('importer:run', async (event, rawInput) =>

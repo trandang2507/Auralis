@@ -191,20 +191,47 @@ class AuralisViewModel(private val container: AuralisContainer) : ViewModel() {
 
     private fun observeCurrentTrackForLyrics() {
         viewModelScope.launch {
+            var fetchedTrackId = ""
+            var fetchedDurSec = -1L
             playbackState
-                .distinctUntilChangedBy { it.currentTrack?.id }
+                .distinctUntilChangedBy { st ->
+                    val id = st.currentTrack?.id.orEmpty()
+                    val effectiveDurSec = (st.durationMs.takeIf { it > 5_000L } ?: st.currentTrack?.durationMs ?: 0L) / 1000L
+                    // Re-trigger ONLY on track switch OR when real player duration arrives (>5s delta from initial metadata!)
+                    val durBucket = if (id == fetchedTrackId && fetchedDurSec >= 0L && kotlin.math.abs(effectiveDurSec - fetchedDurSec) < 5L) {
+                        fetchedDurSec
+                    } else {
+                        effectiveDurSec
+                    }
+                    "$id|$durBucket"
+                }
                 .collect { st ->
                     val track = st.currentTrack
                     if (track == null) {
+                        fetchedTrackId = ""
+                        fetchedDurSec = -1L
                         _lyricsState.value = LyricsResult()
                         return@collect
                     }
-                    _isLoadingLyrics.value = true
+                    val effectiveDurMs = st.durationMs.takeIf { it > 5_000L } ?: track.durationMs
+                    val isNewTrack = track.id != fetchedTrackId
+                    fetchedTrackId = track.id
+                    fetchedDurSec = effectiveDurMs / 1000L
+                    if (isNewTrack) _isLoadingLyrics.value = true
                     val res = runCatching {
-                        container.lrcLibClient.fetchLyrics(track.title, track.artist, track.durationMs)
+                        container.lrcLibClient.fetchLyrics(
+                            title = track.title,
+                            artist = track.artist,
+                            durationMs = effectiveDurMs,
+                            videoId = track.id
+                        )
                     }.getOrDefault(LyricsResult())
-                    _lyricsState.value = res
-                    _isLoadingLyrics.value = false
+                    if (playbackState.value.currentTrack?.id == track.id) {
+                        if (isNewTrack || res.hasSynced || !_lyricsState.value.hasSynced) {
+                            _lyricsState.value = res
+                        }
+                        _isLoadingLyrics.value = false
+                    }
                 }
         }
     }

@@ -29,6 +29,13 @@ const {
 } = require('../services/animatedBanner');
 const { parseLrc } = require('../services/lyricsService');
 const {
+  computeEnvelopeAndFlux,
+  findAudioOffsetByCrossCorrelation,
+  computePllVideoSyncAction,
+  selectBestLrcLibCandidate,
+  shiftSyncedLines
+} = require('../services/syncMath');
+const {
   compareSemver,
   selectUpdateAsset,
   buildUpdateHandoffScript,
@@ -1188,4 +1195,98 @@ test('Dual-graph Up-Next Radio honors Dual-Graph consensus, Discover unheard mod
   assert.match(html, /id="radioTunerRow"/);
   assert.match(appJs, /function renderSearchTopResult\(/);
   assert.match(appJs, /function setRadioTunerMode\(/);
+});
+
+test('Universal Audio-MV-Lyrics Sync: waveform cross-correlation recovers exact ms offset, PLL keeps ±35ms lock, LRCLib ranks by exact duration', () => {
+  // 1) Synthetic beat/transient waveform shifted by +1.400s (SAIROI) and +16.550s (ĐLTAD) with unrelated intro audio
+  const sr = 8000;
+  const makeSong = (durSec) => {
+    const arr = new Float32Array(durSec * sr);
+    for (let t = 0; t < durSec; t += 0.37) {
+      // Deterministic pseudo-random kick/snare/vocal bursts at varying amplitudes & intervals
+      const amp = 0.25 + 0.70 * Math.abs(Math.sin(t * 7.13 + Math.cos(t * 2.31)));
+      const burstLen = Math.floor(sr * (0.06 + 0.08 * Math.abs(Math.sin(t * 4.7))));
+      const start = Math.floor(t * sr);
+      for (let i = 0; i < burstLen && start + i < arr.length; i++) {
+        arr[start + i] = amp * Math.exp(-i / (sr * 0.03)) * Math.sin(i * 0.2);
+      }
+    }
+    return arr;
+  };
+  const studio = makeSong(35);
+
+  for (const trueOffsetSec of [1.4, 16.55]) {
+    const padSamples = Math.round(trueOffsetSec * sr);
+    const mv = new Float32Array(padSamples + studio.length);
+    // Low ambient cinematic intro noise in MV before music starts
+    for (let i = 0; i < padSamples; i++) {
+      mv[i] = 0.04 * Math.sin(i * 0.03);
+    }
+    mv.set(studio, padSamples);
+
+    const sigA = computeEnvelopeAndFlux(studio, sr, 0.025, 35);
+    const sigB = computeEnvelopeAndFlux(mv, sr, 0.025, 60);
+    const res = findAudioOffsetByCrossCorrelation(sigA, sigB, { hopSec: 0.025, minLagSec: -5, maxLagSec: 25, minOverlapSec: 10 });
+    assert.equal(res.confident, true, `Expected confident lock for +${trueOffsetSec}s, got ${JSON.stringify(res)}`);
+    assert.ok(
+      Math.abs(res.offsetSec - trueOffsetSec) <= 0.05,
+      `Expected offset ~${trueOffsetSec}s (±0.05s), got ${res.offsetSec}s`
+    );
+  }
+
+  // 2) PLL Video Sync Controller: ±35ms hold, 45..280ms smooth micro-rate nudge, >280ms seek, end_pause at MV tail
+  const hold = computePllVideoSyncAction({ audioPosMs: 28000, mvOffsetMs: 1400, videoTimeSec: 29.42, videoDurationSec: 147, baseRate: 1.0 });
+  assert.equal(hold.action, 'hold');
+  assert.equal(hold.playbackRate, 1.0);
+
+  const behind = computePllVideoSyncAction({ audioPosMs: 28000, mvOffsetMs: 1400, videoTimeSec: 29.25, videoDurationSec: 147, baseRate: 1.0 });
+  assert.equal(behind.action, 'rate');
+  assert.ok(behind.playbackRate > 1.0 && behind.playbackRate <= 1.06, `Expected speed-up nudge, got ${behind.playbackRate}`);
+
+  const ahead = computePllVideoSyncAction({ audioPosMs: 28000, mvOffsetMs: 1400, videoTimeSec: 29.58, videoDurationSec: 147, baseRate: 1.0 });
+  assert.equal(ahead.action, 'rate');
+  assert.ok(ahead.playbackRate < 1.0 && ahead.playbackRate >= 0.94, `Expected slow-down nudge, got ${ahead.playbackRate}`);
+
+  const bigDrift = computePllVideoSyncAction({ audioPosMs: 28000, mvOffsetMs: 1400, videoTimeSec: 28.0, videoDurationSec: 147, baseRate: 1.0 });
+  assert.equal(bigDrift.action, 'seek');
+  assert.ok(Math.abs(bigDrift.targetSec - 29.4) < 1e-6);
+
+  const atEnd = computePllVideoSyncAction({ audioPosMs: 147500, mvOffsetMs: 1400, videoTimeSec: 146.9, videoDurationSec: 147, baseRate: 1.0 });
+  assert.equal(atEnd.action, 'end_pause');
+
+  // 3) Multi-timestamp LRC parser, duration-aware LRCLib selector & timestamp shifter
+  const multi = parseLrc('[00:20.00][01:05.50]Điệp khúc\n[00:10.00]Mở đầu');
+  assert.equal(multi.length, 3);
+  assert.equal(multi[0].timeMs, 10000);
+  assert.equal(multi[1].timeMs, 20000);
+  assert.equal(multi[2].timeMs, 65500);
+
+  const shifted = shiftSyncedLines(multi, 16400);
+  assert.equal(shifted[0].timeMs, 26400);
+
+  const bestLrc = selectBestLrcLibCandidate(
+    [
+      { id: 1, trackName: 'Chúng Ta Của Hiện Tại', artistName: 'Sơn Tùng M-TP', duration: 209, syncedLyrics: '[00:10.00]short' },
+      { id: 2, trackName: 'Chúng Ta Của Hiện Tại (Paused)', artistName: 'Sơn Tùng M-TP', duration: 302, syncedLyrics: '[00:10.00]paused' },
+      { id: 3, trackName: 'Chúng Ta Của Hiện Tại', artistName: 'Sơn Tùng M-TP', duration: 890, syncedLyrics: '[00:10.00]film' },
+      { id: 4, trackName: 'Chúng Ta Của Hiện Tại', artistName: 'Sơn Tùng M-TP', duration: 302, syncedLyrics: '[00:22.86]real' }
+    ],
+    'Chúng Ta Của Hiện Tại',
+    'Sơn Tùng M-TP',
+    302_000
+  );
+  assert.equal(bestLrc.id, 4);
+
+  // 4) Hyphenated stage alias match (Jack-J97 -> J97 Entertainment) & Renderer sync wiring
+  assert.equal(
+    isStrictOfficialMvMatch('Thiên Lý Ơi', 'Jack-J97', 'J97 - Thiên Lý Ơi | Official Music Video', 'J97 Entertainment', 221_000, 308),
+    true
+  );
+  const html = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
+  assert.match(html, /syncMath\.js/);
+  assert.match(appJs, /async function calibratePairedMvOffset\(/);
+  assert.match(appJs, /computePllVideoSyncAction/);
+  assert.match(appJs, /videoEl\.loop = !shouldSync/);
+  assert.match(appJs, /window\.auralis\.lyrics\.fetch\(track\.title, track\.artist, track\.durationMs, track\.id\)/);
 });

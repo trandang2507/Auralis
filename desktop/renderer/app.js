@@ -658,29 +658,122 @@
     videoEl.load();
   }
 
+  const mvOffsetInFlight = new Map();
+
+  async function calibratePairedMvOffset(track, banner) {
+    if (!track || !banner || !banner.syncToAudio || !banner.mvVideoId || banner.mvVideoId === track.id) return;
+    if (track.source !== 'YOUTUBE' || !state.proxyBaseUrl || !window.AuralisSyncMath) return;
+    const pairKey = `${track.id}:${banner.mvVideoId}`;
+    const cached = state.store?.mvOffsets?.[pairKey];
+    if (cached && Number.isFinite(cached.offsetMs)) {
+      if (banner.startOffsetMs !== cached.offsetMs) {
+        banner.startOffsetMs = cached.offsetMs;
+        applyMvOffsetToActiveVideos(cached.offsetMs);
+      }
+      return;
+    }
+    if (mvOffsetInFlight.has(pairKey)) return;
+
+    const job = (async () => {
+      try {
+        const fetchLow = async (id) => {
+          const resp = await fetch(`${state.proxyBaseUrl}/stream/audio?id=${encodeURIComponent(id)}&q=64`);
+          if (!resp.ok) return null;
+          return resp.arrayBuffer();
+        };
+        const [bufA, bufB] = await Promise.all([fetchLow(track.id), fetchLow(banner.mvVideoId)]);
+        if (!bufA || !bufB) return;
+
+        const AC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+        if (!AC) return;
+        const decoder = new AC(1, 1, 44100);
+        const [decA, decB] = await Promise.all([decoder.decodeAudioData(bufA), decoder.decodeAudioData(bufB)]);
+        if (!decA || !decB) return;
+
+        const { computeEnvelopeAndFlux, findAudioOffsetByCrossCorrelation } = window.AuralisSyncMath;
+        const maxLagSec = Math.min(150, Math.max(25, Math.ceil(decB.duration - decA.duration + 25)));
+        const sigA = computeEnvelopeAndFlux(decA.getChannelData(0), decA.sampleRate, 0.025, 75);
+        const sigB = computeEnvelopeAndFlux(decB.getChannelData(0), decB.sampleRate, 0.025, Math.min(200, maxLagSec + 75));
+        const res = findAudioOffsetByCrossCorrelation(sigA, sigB, {
+          hopSec: 0.025,
+          minLagSec: -12,
+          maxLagSec,
+          minOverlapSec: 10
+        });
+        if (!res.confident) return;
+
+        // Persist learned millisecond offset so every future play locks at 0ms
+        const entry = { offsetMs: res.offsetMs, corr: res.bestCorr, at: Date.now() };
+        if (state.store) {
+          state.store.mvOffsets = { ...(state.store.mvOffsets || {}), [pairKey]: entry };
+          scheduleSave({ mvOffsets: { [pairKey]: entry } });
+        }
+        if (engine?.currentTrack?.id === track.id && state.currentBanner?.mvVideoId === banner.mvVideoId) {
+          state.currentBanner.startOffsetMs = res.offsetMs;
+          applyMvOffsetToActiveVideos(res.offsetMs);
+        }
+      } catch {
+        // Ignore transient decode/network hiccups; initial offset remains active
+      } finally {
+        mvOffsetInFlight.delete(pairKey);
+      }
+    })();
+    mvOffsetInFlight.set(pairKey, job);
+  }
+
+  function applyMvOffsetToActiveVideos(offsetMs) {
+    const val = Number(offsetMs) || 0;
+    [$('#stageArtVideo'), $('#cinemaBgVideo'), $('#cinemaCardVideo')].forEach((v) => {
+      if (v && v._syncToAudio) {
+        v._mvOffsetMs = val;
+      }
+    });
+    syncAllActiveMvVideos(true);
+  }
+
   function syncMvVideoToAudio(videoEl, forceSeek = false) {
     if (!videoEl || !videoEl._syncToAudio || !engine) return;
     if (videoEl.readyState < 1) return;
     const snap = engine.getSnapshot();
     const audioPosMs = engine.getExactPositionMs();
-    const rawTargetSec = Math.max(0, (audioPosMs + (videoEl._mvOffsetMs || 0)) / 1000);
-    const maxDur = Number.isFinite(videoEl.duration) && videoEl.duration > 1 ? videoEl.duration - 0.25 : rawTargetSec;
-    const targetSec = Math.min(rawTargetSec, maxDur);
-    const rate = engine.playbackRate || 1.0;
+    const baseRate = engine.playbackRate || 1.0;
+    const now = performance.now();
+    const lastSeekAgeMs = now - (videoEl._lastSyncSeekMs || 0);
 
-    if (Math.abs(videoEl.playbackRate - rate) > 0.01) {
-      videoEl.playbackRate = rate;
+    const syncApi = window.AuralisSyncMath;
+    const decision = syncApi
+      ? syncApi.computePllVideoSyncAction({
+          audioPosMs,
+          mvOffsetMs: videoEl._mvOffsetMs || 0,
+          videoTimeSec: videoEl.currentTime || 0,
+          videoDurationSec: videoEl.duration || 0,
+          baseRate,
+          forceSeek,
+          isSeeking: Boolean(videoEl.seeking),
+          lastSeekAgeMs
+        })
+      : {
+          action: !videoEl.seeking && (forceSeek || Math.abs((videoEl.currentTime || 0) - Math.max(0, (audioPosMs + (videoEl._mvOffsetMs || 0)) / 1000)) > 0.28) ? 'seek' : 'hold',
+          targetSec: Math.max(0, (audioPosMs + (videoEl._mvOffsetMs || 0)) / 1000),
+          playbackRate: baseRate
+        };
+
+    if (decision.action === 'end_pause') {
+      if (Math.abs(videoEl.playbackRate - baseRate) > 0.01) videoEl.playbackRate = baseRate;
+      if (!videoEl.paused) videoEl.pause();
+      return;
     }
 
-    const drift = Math.abs(videoEl.currentTime - targetSec);
-    const now = performance.now();
-    if (!videoEl.seeking && (forceSeek || (drift > 0.45 && now - (videoEl._lastSyncSeekMs || 0) > 650))) {
+    if (decision.action === 'seek') {
       videoEl._lastSyncSeekMs = now;
+      if (Math.abs(videoEl.playbackRate - baseRate) > 0.01) videoEl.playbackRate = baseRate;
       try {
-        videoEl.currentTime = targetSec;
+        videoEl.currentTime = decision.targetSec;
       } catch {
         // ignore transient seek clamp
       }
+    } else if (Math.abs(videoEl.playbackRate - decision.playbackRate) > 0.004) {
+      videoEl.playbackRate = decision.playbackRate;
     }
 
     if (snap.isPlaying) {
@@ -732,11 +825,34 @@
     videoEl._syncToAudio = shouldSync;
     videoEl._mvOffsetMs = Number(banner.startOffsetMs) || 0;
     videoEl._lastSyncSeekMs = 0;
+    // Never loop synced Official MVs back to 0:00 if MV ends 1-2s before audio!
+    videoEl.loop = !shouldSync;
+
+    const revealReady = () => {
+      videoEl.classList.add('ready');
+      if (videoEl.id === 'cinemaBgVideo') {
+        $('#cinemaOverlay')?.classList.add('has-mv-ready');
+      }
+    };
 
     const markReady = () => {
       if (shouldSync) {
+        const expectedSec = Math.max(0, ((engine?.getExactPositionMs?.() || 0) + (videoEl._mvOffsetMs || 0)) / 1000);
+        const needsLargeSeek = Math.abs((videoEl.currentTime || 0) - expectedSec) > 0.35;
         syncMvVideoToAudio(videoEl, true);
-        videoEl.classList.add('ready');
+        if (needsLargeSeek) {
+          let revealed = false;
+          const finish = () => {
+            if (revealed) return;
+            revealed = true;
+            syncMvVideoToAudio(videoEl, false);
+            revealReady();
+          };
+          videoEl.addEventListener('seeked', finish, { once: true });
+          setTimeout(finish, 380);
+        } else {
+          revealReady();
+        }
       } else {
         if (previewOnly && banner.badgeLabel === 'MV' && videoEl.currentTime < 1) {
           try {
@@ -747,11 +863,8 @@
             // ignore
           }
         }
-        videoEl.classList.add('ready');
+        revealReady();
         videoEl.play().catch(() => {});
-      }
-      if (videoEl.id === 'cinemaBgVideo') {
-        $('#cinemaOverlay')?.classList.add('has-mv-ready');
       }
     };
 
@@ -1180,9 +1293,11 @@
     // Resolve lyrics + Motion Cover/MV concurrently
     state.lyrics = { hasSynced: false, syncedLines: [], plainLyrics: null };
     state.activeLyricIdx = -1;
+    state.lyricsTrackId = track.id;
+    state.lyricsFetchedDurSec = track.durationMs > 5000 ? Math.round(track.durationMs / 1000) : 0;
     renderLyrics();
 
-    window.auralis.lyrics.fetch(track.title, track.artist, track.durationMs).then((res) => {
+    window.auralis.lyrics.fetch(track.title, track.artist, track.durationMs, track.id).then((res) => {
       if (engine.currentTrack?.id !== track.id) return;
       state.lyrics = res || { hasSynced: false, syncedLines: [], plainLyrics: null };
       renderLyrics();
@@ -1196,15 +1311,26 @@
     if (!state.store.settings.dataSaver && (state.store.settings.animatedCoversEnabled || state.store.settings.ytVideoEnabled)) {
       window.auralis.banner.resolve(track, false).then((banner) => {
         if (engine.currentTrack?.id !== track.id || !banner) return;
+        // Apply cached millisecond-exact cross-correlation offset immediately at 0ms if already learned!
+        if (banner.syncToAudio && banner.mvVideoId && banner.mvVideoId !== track.id) {
+          const cachedOff = state.store?.mvOffsets?.[`${track.id}:${banner.mvVideoId}`];
+          if (cachedOff && Number.isFinite(cachedOff.offsetMs)) {
+            banner.startOffsetMs = cachedOff.offsetMs;
+          }
+        }
         state.currentBanner = banner;
         syncActiveMotionVideos();
+        if (banner.syncToAudio && banner.mvVideoId && banner.mvVideoId !== track.id) {
+          calibratePairedMvOffset(track, banner);
+        }
       }).catch(() => {});
     }
   }
 
   function syncActiveLyricAt(positionMs, instant = false) {
     if (!state.lyrics.hasSynced || !state.lyrics.syncedLines.length) return;
-    const adjustedMs = positionMs + (state.store?.settings?.lyricOffsetMs || 0);
+    // Subtle 120ms visual anticipation aligns spring-gliding active lyric crisp on the vocal onset
+    const adjustedMs = positionMs + 120 + (state.store?.settings?.lyricOffsetMs || 0);
     const lines = state.lyrics.syncedLines;
     let active = -1;
     for (let i = 0; i < lines.length; i++) {
@@ -1237,6 +1363,23 @@
     $('#seekRange').value = String(Math.round(ratio * 1000));
     $('#cinSeek').value = String(Math.round(ratio * 1000));
     if ($('#cinGlassSeek')) $('#cinGlassSeek').value = String(Math.round(ratio * 1000));
+
+    // Re-fetch lyrics ONCE with exact audio duration when initial track metadata had 0 or mismatched duration
+    if (snap.track && snap.durationMs > 10_000 && state.lyricsTrackId === snap.track.id) {
+      const realSec = Math.round(snap.durationMs / 1000);
+      if (Math.abs(realSec - (state.lyricsFetchedDurSec || 0)) >= 5) {
+        state.lyricsFetchedDurSec = realSec;
+        const targetId = snap.track.id;
+        window.auralis.lyrics.fetch(snap.track.title, snap.track.artist, snap.durationMs, targetId).then((res) => {
+          if (engine.currentTrack?.id !== targetId || !res) return;
+          if (res.hasSynced || !state.lyrics.hasSynced) {
+            state.lyrics = res;
+            state.activeLyricIdx = -1;
+            renderLyrics();
+          }
+        }).catch(() => {});
+      }
+    }
 
     // Sync active lyric line with user time offset
     syncActiveLyricAt(snap.positionMs, Boolean(snap.primed));

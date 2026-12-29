@@ -75,6 +75,16 @@ function channelMatchesAnyCreditedArtist(creditedArtists, candidateChannel) {
     const compactArt = normArt.replace(/\s+/g, '');
     // Match exact/contained full artist name (e.g. "Sơn Tùng M-TP Official", "Wren Evans Official", "TheWeekndVEVO")
     if (normChan.includes(normArt) || compactChan.includes(compactArt)) return true;
+    // Also match hyphenated stage aliases (e.g. "Jack-J97" -> channel "J97 Entertainment")
+    if (artist.includes('-')) {
+      const hyphenParts = artist
+        .split('-')
+        .map((p) => normalizeForMatch(p))
+        .filter((p) => p.length >= 3);
+      if (hyphenParts.some((p) => normChan.includes(p) || compactChan.includes(p.replace(/\s+/g, '')))) {
+        return true;
+      }
+    }
     const artTokens = normArt.split(' ').filter((t) => t.length >= 2);
     return artTokens.length >= 2 && artTokens.every((t) => normChan.includes(t));
   });
@@ -373,6 +383,8 @@ class AnimatedBannerService {
         isHls: false,
         syncToAudio: true,
         startOffsetMs: Math.round(introOffsetSec * 1000),
+        mvDurationSec: paired.durationSec || 0,
+        sponsorIntroEndSec: sbIntroSec || null,
         badgeLabel: 'MV'
       };
     }
@@ -417,6 +429,7 @@ module.exports = {
   isStrongTrackMatch,
   isStrictOfficialMvMatch,
   isDirectMotionVideoEligible,
+  fetchSponsorBlockIntroEndSec,
   estimatePairedMvIntroOffsetSec,
   splitCreditedArtists,
   normalizeForMatch

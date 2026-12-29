@@ -599,4 +599,24 @@ class AuralisUnitTests {
         )
         assertEquals("HshxXPNeurg", persOL.first().id)
     }
+
+    @Test
+    fun lrcLibDurationRanker_picksExactDurationOverWrongCutAndShiftsDirectMvLyrics() {
+        val candidates = listOf(
+            LrcLibClient.Companion.LrcCandidateMeta("Chúng Ta Của Hiện Tại", "Sơn Tùng M-TP", 209.0, hasSynced = true, hasPlain = true),
+            LrcLibClient.Companion.LrcCandidateMeta("Chúng Ta Của Hiện Tại (Paused)", "Sơn Tùng M-TP", 302.0, hasSynced = true, hasPlain = true),
+            LrcLibClient.Companion.LrcCandidateMeta("Chúng Ta Của Hiện Tại", "Sơn Tùng M-TP", 890.0, hasSynced = true, hasPlain = true),
+            LrcLibClient.Companion.LrcCandidateMeta("Chúng Ta Của Hiện Tại", "Sơn Tùng M-TP", 302.0, hasSynced = true, hasPlain = true)
+        )
+        assertEquals(
+            3,
+            LrcLibClient.selectBestCandidateIndex(candidates, "Chúng Ta Của Hiện Tại", "Sơn Tùng M-TP", 302_000L)
+        )
+
+        val shifted = LrcLibClient.shiftSyncedLines(
+            listOf(LyricLine(30_350L, "Hình như trong lòng anh")),
+            offsetMs = 16_430L
+        )
+        assertEquals(46_780L, shifted.first().timeMs)
+    }
 }

@@ -34,7 +34,8 @@ contextBridge.exposeInMainWorld('auralis', {
     resolve: (track, preferTall = false) => ipcRenderer.invoke('banner:resolve', track, preferTall)
   },
   lyrics: {
-    fetch: (title, artist, durationMs) => ipcRenderer.invoke('lyrics:fetch', title, artist, durationMs)
+    fetch: (title, artist, durationMs, videoId = null) =>
+      ipcRenderer.invoke('lyrics:fetch', title, artist, durationMs, videoId)
   },
   importer: {
     run: (rawInput) => ipcRenderer.invoke('importer:run', rawInput),
